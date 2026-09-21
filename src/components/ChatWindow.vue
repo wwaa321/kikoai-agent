@@ -178,7 +178,7 @@ interface Attachment {
 
 // Agent 步骤展示类型（与全局 AgentStepStatus 保持一致）
 interface AgentStepDisplay {
-  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'reasoning';
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'reasoning' | 'reasoning_delta';
   step: number;
   tool?: string;
   args?: string;
@@ -991,9 +991,56 @@ onMounted(() => {
     }
   });
 
+  // ★ 工具轮重置（真流式改造）：乐观转发的 content 被判定为工具调用前导文本，
+  // 主进程通知清空当前 assistant 消息正文，保持"工具轮 content 不进正文区"的现状语义。
+  // agentSteps（思维链/工具步骤）不受影响。
+  window.electron.llm.onContentReset(() => {
+    if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
+      return;
+    }
+    const lastMsg = messages.value[messages.value.length - 1];
+    if (lastMsg && lastMsg.role === 'assistant') {
+      lastMsg.content = '';
+    }
+  });
+
   // 监听 Agent 执行步骤
   window.electron.llm.onAgentStatus((status) => {
     if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
+      return;
+    }
+
+    // ★ 真流式：思维链增量追加（type=reasoning_delta，设计方案 docs/Agent真流式改造设计方案.md）
+    // 找同 step 号最后一个 reasoning 步骤拼接增量文本；无则创建新步骤。
+    // agentSteps 内部始终只存 type='reasoning'（合并后全量文本），delta 类型不落库、
+    // 渲染层（getStepIcon/getStepDescription/details 模板）自动复用，无需任何改动。
+    if (status.type === 'reasoning_delta') {
+      const deltaText = status.reasoning || '';
+      if (deltaText) {
+        // 逆序查找当前步骤列表中同 step 号的最后一个 reasoning 步骤
+        let lastReasoning: AgentStepDisplay | undefined;
+        for (let k = currentAgentSteps.value.length - 1; k >= 0; k--) {
+          const s = currentAgentSteps.value[k];
+          if (s.step === status.step && s.type === 'reasoning') {
+            lastReasoning = s;
+            break;
+          }
+        }
+        if (lastReasoning) {
+          // 增量拼接（节流合并后的片段，顺序有保证）
+          lastReasoning.reasoning = (lastReasoning.reasoning || '') + deltaText;
+        } else {
+          // 本 step 首片：创建 reasoning 步骤
+          currentAgentSteps.value.push({ type: 'reasoning', step: status.step, reasoning: deltaText });
+        }
+        const lastMsg = messages.value[messages.value.length - 1];
+        if (lastMsg && lastMsg.role === 'assistant') {
+          lastMsg.agentSteps = [...currentAgentSteps.value];
+        }
+        scrollToBottom();
+      }
+      // 增量属 Agent 活动信号：重置安全计时器，长思考（>120s）不再误触发空闲超时
+      resetSafetyTimer();
       return;
     }
 
@@ -1101,6 +1148,7 @@ onMounted(() => {
     document.removeEventListener('click', handleGlobalClick);
     window.electron.llm.removeListener('llm-chunk');
     window.electron.llm.removeListener('llm-done');
+    window.electron.llm.removeListener('llm-content-reset');
     window.electron.llm.removeListener('agent-status');
   });
 });

@@ -2,7 +2,7 @@ export {};
 
 // Agent 步骤状态类型
 interface AgentStepStatus {
-  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response';
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'reasoning' | 'reasoning_delta';
   step: number;
   tool?: string;
   args?: string;
@@ -10,6 +10,8 @@ interface AgentStepStatus {
   content?: string;
   /** 工具已执行时长（毫秒，仅 type=tool_progress 时存在，用于展示"已执行 Xs"） */
   elapsed?: number;
+  /** 推理模型思考过程（type=reasoning 时为全量；type=reasoning_delta 时为本片增量，前端追加显示） */
+  reasoning?: string;
   /** HITL 请求对象（仅 type=hitl_request 时存在） */
   hitl?: {
     id: string;
@@ -39,6 +41,8 @@ declare global {
         onChunk: (callback: (chunk: string) => void) => void;
         onDone: (callback: () => void) => void;
         onAgentStatus: (callback: (status: AgentStepStatus) => void) => void;
+        /** 工具轮重置：乐观转发的 content 被判定为工具调用前导文本，通知前端清空正文 */
+        onContentReset: (callback: () => void) => void;
         removeListener: (channel: string) => void;
         chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; content?: string; error?: string }>;
         chatAbort: () => Promise<{ success: boolean; error?: string }>;
