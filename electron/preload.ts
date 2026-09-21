@@ -36,9 +36,6 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.on('llm-done', () => callback()),
     onAgentStatus: (callback: (status: any) => void) =>
       ipcRenderer.on('agent-status', (_event, status) => callback(status)),
-    /** 工具轮重置：乐观转发的 content 被判定为工具调用前导文本，通知前端清空正文 */
-    onContentReset: (callback: () => void) =>
-      ipcRenderer.on('llm-content-reset', () => callback()),
     removeListener: (channel: string) => ipcRenderer.removeAllListeners(channel),
     chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) =>
       ipcRenderer.invoke('llm-chat-once', { providerId, messages, model, agentMode }),

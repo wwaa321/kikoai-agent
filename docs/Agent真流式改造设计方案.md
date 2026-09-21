@@ -89,17 +89,16 @@ export class StreamAccumulator {
 3. **协议不落库**：`reasoning_delta` 只是传输协议，前端追加到单个 reasoning 步骤对象上；`agentSteps` 中每 step 始终只有一个 reasoning 步骤，DB 无 schema 变化。
 4. **保留 `reasoning` 全量类型**：向后兼容其他调用方。
 
-### 3.4 最终回复：乐观转发 + 工具轮重置
+### 3.4 最终回复：保守缓冲（V1 实测修订，原乐观转发方案已废弃）
 
-技术矛盾：content delta 到达时无法预知本轮是否工具轮（tool_calls 可能后到），而现状语义是工具轮 content 不进正文区。
+原方案（乐观转发 + `llm-content-reset`）在实测中暴露实质缺陷：**模型先输出大段实质回复、之后才发起 tool_calls** 的场景下，已打印的回复前半段被 reset 误清空，下一轮仅输出后半段 → **实质内容丢失**（2026-09-21 三轮对话实测第三轮复现）。流中无法预知 content 之后是否还有 tool_calls，该风险不可根除。
 
-V1 方案：
+修订方案：
 
-1. content delta **乐观转发** `llm-chunk`（推理模型工具轮 content 为空，纯回复轮即真流式，零闪现）
-2. 流结束若有 tool_calls → 推送新增控制事件 **`llm-content-reset`**，前端清空当前 assistant 消息正文（保留 agentSteps）
-3. 非推理模型工具轮短 content（"让我查一下…"类）短暂闪现后消失，换取纯回复轮真流式——权衡可接受（与 ChatGPT 保留语义的差异记录于 2.2）
-
-前端配套：ChatWindow 新增 `llm-content-reset` 监听（`lastMsg.content = ''`，agentSteps 不动）；`preload.ts` 补 `onContentReset` 桥接；`vite-env.d.ts` 加类型声明。
+1. content delta 流中**仅累积不转发**
+2. 流结束后判定：纯回复轮 → 打字机播放（8 字符/10ms，与改造前一致）；工具轮 → 静默丢弃（改造前语义）
+3. `llm-content-reset` 事件链路整体移除
+4. 首字延迟零损失：非流式下 content 播放起点本就是"全文到手"，两种方案一致；思维链流式收益（核心痛点）完整保留
 
 ### 3.5 `assistantMessage` 重建（正确性关键）
 
@@ -167,8 +166,8 @@ const assistantMessage: any = {
 2. **运行时降级**：Phase 1 内置非流式降级重试，不支持流式+tools 的服务商自动退回现状
 3. **数据无迁移**：DB schema 无变化（reasoning_delta 不落库），无数据回滚需求
 
-## 7. 待用户确认的决策点
+## 7. 决策点（已确认 2026-09-21）
 
-1. **3.4 乐观转发**：是否接受非推理模型工具轮短 content 闪现后清空（vs ChatGPT 的保留语义）？
-2. **节流参数**：50ms / 64 字符是否合适（体验 vs IPC 频率折中）？
-3. **ollama `‹think›` 内嵌拆分**：V1 不做，是否接受为已知限制？
+1. **3.4 乐观转发**：✅ 初版采用乐观转发+工具轮重置；**当日实测发现实质内容丢失，已修订为保守缓冲**（见 3.4 修订记录）
+2. **节流参数**：✅ 50ms / 64 字符
+3. **ollama `‹think›` 内嵌拆分**：✅ V1 不支持，标记为已知限制

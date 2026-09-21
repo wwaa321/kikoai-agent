@@ -991,19 +991,6 @@ onMounted(() => {
     }
   });
 
-  // ★ 工具轮重置（真流式改造）：乐观转发的 content 被判定为工具调用前导文本，
-  // 主进程通知清空当前 assistant 消息正文，保持"工具轮 content 不进正文区"的现状语义。
-  // agentSteps（思维链/工具步骤）不受影响。
-  window.electron.llm.onContentReset(() => {
-    if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
-      return;
-    }
-    const lastMsg = messages.value[messages.value.length - 1];
-    if (lastMsg && lastMsg.role === 'assistant') {
-      lastMsg.content = '';
-    }
-  });
-
   // 监听 Agent 执行步骤
   window.electron.llm.onAgentStatus((status) => {
     if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
@@ -1148,7 +1135,6 @@ onMounted(() => {
     document.removeEventListener('click', handleGlobalClick);
     window.electron.llm.removeListener('llm-chunk');
     window.electron.llm.removeListener('llm-done');
-    window.electron.llm.removeListener('llm-content-reset');
     window.electron.llm.removeListener('agent-status');
   });
 });

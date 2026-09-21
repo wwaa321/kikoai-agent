@@ -622,17 +622,14 @@ export class LLMService {
       console.log(`[Agent] Step ${i + 1}: Thinking...`);
 
       // ★ 真流式改造（docs/Agent真流式改造设计方案.md）：
-      // stream:true 消费 delta，reasoning 增量节流推送（前端逐段追加），
-      // content 乐观转发（工具轮结束时由 llm-content-reset 清空正文，保持现状语义）。
+      // stream:true 消费 delta，reasoning 增量节流推送（前端逐段追加）。
+      // content 不在流中转发（工具轮误判防护，见流循环注释），统一在流结束后处理。
       // 兼容性兜底：服务商不支持 stream+tools 时（流启动即失败、零数据）降级重试非流式。
       const acc = new StreamAccumulator();
       const reasoningThrottle = new ReasoningDeltaThrottle((text) => {
         sender.send('agent-status', { type: 'reasoning_delta', step: i + 1, reasoning: text } as AgentStep);
       });
-      // 标记本轮是否走了流式路径（降级路径保留打字机播放与全量 reasoning 推送）
-      let streamed = true;
-      // 标记是否已切换 speaking 状态（首个 content 片转发时切换，避免重复发送）
-      let speakingNotified = false;
+
       // 本轮 LLM 响应结果（流式路径由累积器重建；降级路径取非流式 message）
       let assistantMessage: any;
       let finishReason: string | null | undefined;
@@ -650,24 +647,20 @@ export class LLMService {
           stream: true, // ★ 真流式：delta 实时下发，主进程不再整块等待
         }, resolveAgentMaxTokens(settings.max_tokens)), { signal: abortSignal });
 
-        // 流式消费：reasoning 增量节流推送，content 乐观转发
+        // 流式消费：reasoning 增量节流推送；content 仅累积不转发。
+        // 流中无法预知是否工具轮——tool_calls 可能在 content 之后到达，
+        // 乐观转发会把工具轮前置的实质回复正文误清空（V1 实测内容丢失）。
+        // 修订为保守方案：content 统一在流结束后处理（纯回复轮打字机播放/工具轮静默丢弃），
+        // 首字延迟与非流式一致（content 播放起点本就是"全文到手"），思维链流式收益完整保留。
         for await (const chunk of stream) {
           // 用户中断：跳出循环后走下方统一中断处理
           if (abortSignal.aborted) break;
           const choice = chunk.choices?.[0];
           if (!choice) continue;
           if (choice.finish_reason) acc.finishReason = choice.finish_reason;
-          const { reasoningDelta, contentDelta } = acc.ingest(choice.delta);
+          const { reasoningDelta } = acc.ingest(choice.delta);
           // 思维链增量 → 节流推送，前端实时追加（真流式核心链路）
           if (reasoningDelta) reasoningThrottle.push(reasoningDelta);
-          // 最终回复增量 → 乐观转发；首片时切换 speaking 状态
-          if (contentDelta) {
-            if (!speakingNotified) {
-              speakingNotified = true;
-              sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
-            }
-            sender.send('llm-chunk', contentDelta);
-          }
         }
 
         // 用户在流消费期间中断：flush 已缓冲增量后正常收尾（与改造前中断语义一致）
@@ -688,13 +681,7 @@ export class LLMService {
         // 重建与非流式结构完全一致的 assistant message（messages 历史回填依赖）
         assistantMessage = acc.buildAssistantMessage();
         finishReason = acc.finishReason;
-
-        // ★ 工具轮重置：乐观转发的 content 本轮被判定为工具调用前导文本，
-        // 按现状语义（工具轮 content 不进正文区）通知前端清空正文，agentSteps 保留
-        if (acc.content && assistantMessage.tool_calls) {
-          sender.send('llm-content-reset');
-          console.log(`[Agent] Step ${i + 1}: Tool round, reset ${acc.content.length} chars of speculative content`);
-        }
+        // 工具轮 content 静默丢弃（与改造前语义一致），无乐观转发即无需前端重置
       } catch (err: any) {
         // 用户主动中断，正常结束
         if (err.name === 'AbortError' || abortSignal.aborted) {
@@ -722,7 +709,6 @@ export class LLMService {
             if (!fallbackChoice) {
               throw new Error('LLM 未返回有效响应');
             }
-            streamed = false;
             finishReason = fallbackChoice.finish_reason;
             assistantMessage = fallbackChoice.message;
             // 降级路径：思维链无法流式，保持改造前全量推送协议
@@ -772,22 +758,20 @@ export class LLMService {
       // 此时必须走下方工具执行路径 + JSON 解析失败自愈，而非误判为最终回复导致 Agent 中途终止
       if (!assistantMessage.tool_calls || assistantMessage.tool_calls.length === 0) {
         const finalContent = assistantMessage.content || '';
-        console.log(`[Agent] Step ${i + 1}: Final response (length: ${finalContent.length}, streamed: ${streamed})`);
+        console.log(`[Agent] Step ${i + 1}: Final response (length: ${finalContent.length})`);
 
-        if (streamed) {
-          // 流式路径：content 已在流消费中逐片实时转发（乐观转发），
-          // speaking 状态已在首片时切换，此处无需再发送正文
-        } else {
-          // 降级路径：content 尚未发送，保留改造前打字机播放（模拟流式，分块发送）
-          sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
-          if (finalContent) {
-            const chunkSize = 8;
-            for (let offset = 0; offset < finalContent.length; offset += chunkSize) {
-              const chunk = finalContent.substring(offset, offset + chunkSize);
-              sender.send('llm-chunk', chunk);
-              // 微小延迟模拟流式效果
-              await new Promise(resolve => setTimeout(resolve, 10));
-            }
+        // 通知前端：系统状态切换为 speaking
+        sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
+
+        // 流式发送最终内容（模拟流式输出，分块发送）
+        // 流式/降级路径统一：content 均未在流中转发（工具轮误判防护），此处播放为唯一出口
+        if (finalContent) {
+          const chunkSize = 8;
+          for (let offset = 0; offset < finalContent.length; offset += chunkSize) {
+            const chunk = finalContent.substring(offset, offset + chunkSize);
+            sender.send('llm-chunk', chunk);
+            // 微小延迟模拟流式效果
+            await new Promise(resolve => setTimeout(resolve, 10));
           }
         }
 

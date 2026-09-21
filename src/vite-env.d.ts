@@ -41,8 +41,6 @@ declare global {
         onChunk: (callback: (chunk: string) => void) => void;
         onDone: (callback: () => void) => void;
         onAgentStatus: (callback: (status: AgentStepStatus) => void) => void;
-        /** 工具轮重置：乐观转发的 content 被判定为工具调用前导文本，通知前端清空正文 */
-        onContentReset: (callback: () => void) => void;
         removeListener: (channel: string) => void;
         chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; content?: string; error?: string }>;
         chatAbort: () => Promise<{ success: boolean; error?: string }>;
