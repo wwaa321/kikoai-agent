@@ -1,0 +1,211 @@
+:root {
+  --bg: #111315;
+  --panel: #17191c;
+  --soft: #1f2226;
+  --line: rgba(255, 255, 255, 0.06);
+  --text: #f3f4f6;
+  --muted: #8b9097;
+  --secondary: #c8ccd2;
+  --accent: #d6d0c4;
+  --accent-glow: rgba(214, 208, 196, 0.15);
+  
+  --neon-purple: #b8b1a3;
+  --glass-bg: rgba(20, 22, 25, 0.92);
+  --border-glow: rgba(255, 255, 255, 0.05);
+  /* D-1 修复：已移除冗余变量 --text-primary/--text-secondary/--bg-dark/--bg-primary/--bg-secondary，
+     统一使用 --text/--muted/--bg/--panel（旧变量使用频率更高，详见审查报告统计） */
+  --card-bg: rgba(255, 255, 255, 0.03);
+  --card-border: rgba(255, 255, 255, 0.05);
+  --input-bg: rgba(255, 255, 255, 0.035);
+  --input-border: rgba(255, 255, 255, 0.06);
+  --modal-bg: #17191c;
+  --toast-bg: #1f2226;
+  --hover-bg: rgba(255, 255, 255, 0.05);
+  --chip-bg: rgba(255, 255, 255, 0.04);
+  --chip-border: rgba(255, 255, 255, 0.06);
+  
+  --success: #7dd3a8;
+  --warning: #e8c468;
+  --error: #e87878;
+  --info: #78a8e8;
+
+  /* ========== 语义色透明叠加（D-9：success/error 背景与边框，配合提示组件使用） ========== */
+  --success-bg: rgba(125, 211, 168, 0.12);
+  --success-border: rgba(125, 211, 168, 0.3);
+  --success-text: var(--success);
+  --error-bg: rgba(232, 120, 120, 0.12);
+  --error-border: rgba(232, 120, 120, 0.3);
+  --error-text: var(--error);
+
+  /* ========== 强调色衍生（D-9：accent 悬浮态与背景，配合按钮/Chip 使用） ========== */
+  --accent-bg: var(--accent-glow);
+  --accent-hover: #c4bdb1;
+
+  /* ========== z-index 层级令牌（D-3：统一层叠顺序，防止冲突） ========== */
+  --z-base: 0;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-modal: 1000;
+  --z-modal-high: 1500;
+  --z-overlay: 2000;
+  --z-toast: 3000;
+  --z-popover: 9000;
+  --z-max: 9999;
+
+  /* ========== 间距系统（D-5：统一 padding/margin 尺度） ========== */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ========== 圆角系统（D-4：统一 border-radius 尺度，归并相近值） ========== */
+  --radius-xs: 3px;      /* 3px/2px → 3px */
+  --radius-sm: 4px;      /* 4px/5px → 4px */
+  --radius-md: 6px;      /* 6px/8px → 6px */
+  --radius-lg: 12px;     /* 10px/11px/12px/14px → 12px */
+  --radius-xl: 16px;     /* 16px/18px/20px → 16px */
+  --radius-2xl: 22px;    /* 22px/24px → 22px */
+  --radius-full: 999px;  /* 胶囊形 */
+
+  /* ========== 字号系统（D-7：统一 font-size 尺度，归并相近值） ========== */
+  --fs-xs: 10px;         /* 10px/8px → 10px */
+  --fs-sm: 12px;         /* 11px/12px → 12px */
+  --fs-base: 13px;       /* 13px（基准字号） */
+  --fs-md: 14px;         /* 14px/15px → 14px */
+  --fs-lg: 16px;         /* 16px/17px → 16px */
+  --fs-xl: 18px;         /* 18px/20px → 18px */
+  --fs-2xl: 24px;        /* 22px/24px/26px → 24px */
+  --fs-3xl: 36px;        /* 28px/32px/36px → 36px */
+
+  /* ========== 语义色扩展（D-2：补充紫色变量） ========== */
+  --purple: #8b5cf6;
+
+  /* ========== 缺失变量别名（D-2：统一到现有变量，消除 fallback 污染） ========== */
+  --warn-text: var(--warning);
+  --border-color: var(--card-border);
+  --bg-tertiary: var(--soft);
+  --primary-color: var(--accent);
+  --border: var(--line);
+
+  --color-scheme: dark;
+}
+
+:root.light-theme {
+  --bg: #f3efe7;
+  --panel: #ffffff;
+  --soft: #ece7df;
+  --line: rgba(0, 0, 0, 0.06);
+  --text: #151515;
+  --muted: #7a7a7a;
+  --secondary: #444;
+  --accent: #8c7b67;
+  --accent-glow: rgba(140, 123, 103, 0.1);
+  
+  --neon-purple: #8c7b67;
+  --glass-bg: rgba(255, 255, 255, 0.85);
+  --border-glow: rgba(0, 0, 0, 0.05);
+  /* D-1 修复：已移除冗余变量定义，统一使用旧变量命名体系 */
+  --card-bg: rgba(0, 0, 0, 0.02);
+  --card-border: rgba(0, 0, 0, 0.05);
+  --input-bg: rgba(0, 0, 0, 0.03);
+  --input-border: rgba(0, 0, 0, 0.08);
+  --modal-bg: #ffffff;
+  --toast-bg: #ffffff;
+  --hover-bg: rgba(0, 0, 0, 0.04);
+  --chip-bg: rgba(0, 0, 0, 0.03);
+  --chip-border: rgba(0, 0, 0, 0.06);
+  
+  --success: #4a9d6b;
+  --warning: #b8963a;
+  --error: #c45a5a;
+  --info: #5a8ac4;
+  --purple: #7c3aed;
+
+  /* 语义色透明叠加（亮色：基于亮色语义色派生） */
+  --success-bg: rgba(74, 157, 107, 0.12);
+  --success-border: rgba(74, 157, 107, 0.3);
+  --success-text: var(--success);
+  --error-bg: rgba(196, 90, 90, 0.12);
+  --error-border: rgba(196, 90, 90, 0.3);
+  --error-text: var(--error);
+
+  /* 强调色衍生（亮色：accent #8c7b67 略深） */
+  --accent-bg: var(--accent-glow);
+  --accent-hover: #7a6a57;
+
+  --color-scheme: light;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background: radial-gradient(circle at top, #1a1d21 0%, var(--bg) 50%);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:root.light-theme body {
+  background: radial-gradient(circle at top, #ffffff 0%, #f3efe7 55%);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: var(--radius-xs);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+:root.light-theme ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15);
+}
+
+:root.light-theme ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+::selection {
+  background: var(--accent-glow);
+  color: var(--text);
+}
+
+button {
+  font-family: inherit;
+}
+
+input, textarea {
+  font-family: inherit;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+  transition: opacity 0.2s;
+}
+
+a:hover {
+  opacity: 0.8;
+}

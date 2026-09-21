@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-electron
+release
+*.local
+.vscode
+.idea
+*.log
+*.db
+*.db-journal
+.DS_Store
+local_node
+.cache

@@ -1,0 +1,208 @@
+/**
+ * Vault Search - 基于 FlexSearch 的内存级全文检索引擎
+ *
+ * 启动应用时扫描 Vault 并构建内存索引，实现毫秒级"敲击即搜索"。
+ * 结合 VaultWatcher 实现动态同步：当外部修改了文件，自动更新索引。
+ */
+
+import FlexSearch from 'flexsearch';
+import * as fs from 'fs';
+import * as path from 'path';
+import matter from 'gray-matter';
+import { vaultService } from './vault-service';
+
+/** 搜索结果项 */
+export interface VaultSearchResult {
+  path: string;
+  title: string;
+  preview: string;
+  score: number;
+}
+
+/** FlexSearch 索引创建选项 */
+const INDEX_OPTIONS: any = {
+  tokenize: 'forward',    // 支持中文前缀匹配
+  resolution: 9,          // 搜索精度
+  context: {
+    depth: 2,             // 上下文深度，提升短语搜索质量
+  },
+};
+
+class VaultSearchEngine {
+  /** FlexSearch 索引 */
+  private index: any;
+  /** 文档元数据缓存 */
+  private docMap: Map<string, { title: string; path: string; preview: string }> = new Map();
+  /** 路径 → FlexSearch 文档 ID 的映射 */
+  private pathToId: Map<string, number> = new Map();
+  /** 自增文档 ID */
+  private nextId: number = 1;
+  private isInitialized = false;
+
+  constructor() {
+    this.index = new FlexSearch.Index(INDEX_OPTIONS);
+  }
+
+  /** 从 vault 目录构建索引（启动时调用） */
+  async buildIndex(): Promise<void> {
+    if (!vaultService.isReady()) {
+      console.warn('[VaultSearch] 仓库未配置，跳过索引构建');
+      return;
+    }
+
+    console.log('[VaultSearch] 开始构建索引...');
+    const startTime = Date.now();
+
+    // 清空旧索引
+    this.index = new FlexSearch.Index(INDEX_OPTIONS);
+    this.docMap.clear();
+    this.pathToId.clear();
+    this.nextId = 1;
+
+    const vaultPath = vaultService.getVaultPath()!;
+    const notes = this.walkMdFiles(vaultPath, '');
+
+    // 冷启动优化：按修改时间排序，优先索引最近修改的文件
+    notes.sort((a, b) => {
+      try {
+        const statA = fs.statSync(path.join(vaultPath, a));
+        const statB = fs.statSync(path.join(vaultPath, b));
+        return statB.mtimeMs - statA.mtimeMs;
+      } catch {
+        return 0;
+      }
+    });
+
+    let indexedCount = 0;
+    for (const notePath of notes) {
+      try {
+        this.indexNote(notePath);
+        indexedCount++;
+      } catch (err) {
+        console.warn(`[VaultSearch] 索引失败: ${notePath}`, err);
+      }
+    }
+
+    this.isInitialized = true;
+    const elapsed = Date.now() - startTime;
+    console.log(`[VaultSearch] 索引构建完成: ${indexedCount} 篇笔记, 耗时 ${elapsed}ms`);
+  }
+
+  /** 递归扫描目录下所有 .md 文件 */
+  private walkMdFiles(dir: string, relativeTo: string): string[] {
+    const results: string[] = [];
+
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue;
+
+        const fullPath = path.join(dir, entry.name);
+        const relPath = relativeTo ? `${relativeTo}/${entry.name}` : entry.name;
+
+        if (entry.isDirectory()) {
+          // 跳过特殊目录
+          if (entry.name === '.obsidian' || entry.name === '.trash' || entry.name === 'node_modules') continue;
+          results.push(...this.walkMdFiles(fullPath, relPath));
+        } else if (entry.isFile() && entry.name.endsWith('.md')) {
+          results.push(relPath.replace(/\\/g, '/'));
+        }
+      }
+    } catch (err) {
+      console.warn(`[VaultSearch] 扫描目录失败: ${dir}`, err);
+    }
+
+    return results;
+  }
+
+  /** 索引单篇笔记 */
+  private indexNote(notePath: string): void {
+    const content = vaultService.getNotePlainText(notePath);
+    const fullPath = vaultService.resolvePath(notePath);
+    let title = path.basename(notePath, '.md');
+
+    // 尝试从 frontmatter 获取标题
+    try {
+      const rawContent = fs.readFileSync(fullPath, 'utf-8');
+      const parsed = matter(rawContent);
+      if (parsed.data.title) {
+        title = parsed.data.title;
+      }
+    } catch {
+      // 使用文件名作为标题
+    }
+
+    // 生成内容预览（前 200 字符）
+    const preview = content.replace(/\n/g, ' ').substring(0, 200);
+
+    // 如果已存在旧索引，先移除
+    const oldId = this.pathToId.get(notePath);
+    if (oldId !== undefined) {
+      this.index.remove(oldId);
+    }
+
+    // 添加到索引
+    const docId = this.nextId++;
+    this.index.add(docId, `${title} ${content}`);
+    this.docMap.set(String(docId), { title, path: notePath, preview });
+    this.pathToId.set(notePath, docId);
+  }
+
+  /** 增量更新：单文件变更时调用 */
+  async updateNote(notePath: string): Promise<void> {
+    try {
+      this.indexNote(notePath);
+    } catch (err) {
+      console.warn(`[VaultSearch] 更新索引失败: ${notePath}`, err);
+    }
+  }
+
+  /** 增量删除：文件被删除时调用 */
+  async removeNote(notePath: string): Promise<void> {
+    const docId = this.pathToId.get(notePath);
+    if (docId !== undefined) {
+      this.index.remove(docId);
+      this.docMap.delete(String(docId));
+      this.pathToId.delete(notePath);
+    }
+  }
+
+  /** 搜索笔记 */
+  async search(query: string, limit: number = 10): Promise<VaultSearchResult[]> {
+    if (!this.isInitialized) {
+      return [];
+    }
+
+    try {
+      // FlexSearch 搜索返回文档 ID 数组
+      const results = this.index.search(query, { limit });
+
+      return (results as number[])
+        .map(id => {
+          const doc = this.docMap.get(String(id));
+          if (!doc) return null;
+          return {
+            path: doc.path,
+            title: doc.title,
+            preview: doc.preview,
+            score: 1.0, // FlexSearch 不直接返回分数，统一设为 1.0
+          };
+        })
+        .filter((r): r is VaultSearchResult => r !== null);
+    } catch (err) {
+      console.error('[VaultSearch] 搜索失败:', err);
+      return [];
+    }
+  }
+
+  /** 获取索引状态 */
+  getStatus(): { isInitialized: boolean; docCount: number } {
+    return {
+      isInitialized: this.isInitialized,
+      docCount: this.docMap.size,
+    };
+  }
+}
+
+// 导出单例
+export const vaultSearchEngine = new VaultSearchEngine();

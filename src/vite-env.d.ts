@@ -1,0 +1,572 @@
+export {};
+
+// Agent 步骤状态类型
+interface AgentStepStatus {
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response';
+  step: number;
+  tool?: string;
+  args?: string;
+  result?: string;
+  content?: string;
+  /** 工具已执行时长（毫秒，仅 type=tool_progress 时存在，用于展示"已执行 Xs"） */
+  elapsed?: number;
+  /** HITL 请求对象（仅 type=hitl_request 时存在） */
+  hitl?: {
+    id: string;
+    type: 'confirm' | 'input' | 'select';
+    title: string;
+    message: string;
+    options?: string[];
+    placeholder?: string;
+    defaultInput?: string;
+    timeout?: number;
+  };
+  /** HITL 响应结果（仅 type=hitl_response 时存在） */
+  approved?: boolean;
+}
+
+declare global {
+  interface Window {
+    /** Polyfill: Buffer for gray-matter and other Node libs（main.ts 注入） */
+    Buffer: typeof Buffer;
+    ipcRenderer: import('electron').IpcRenderer;
+    electron: {
+      db: {
+        query: (sql: string, params?: any[]) => Promise<any>;
+      };
+      llm: {
+        chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; error?: string }>;
+        onChunk: (callback: (chunk: string) => void) => void;
+        onDone: (callback: () => void) => void;
+        onAgentStatus: (callback: (status: AgentStepStatus) => void) => void;
+        removeListener: (channel: string) => void;
+        chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; content?: string; error?: string }>;
+        chatAbort: () => Promise<{ success: boolean; error?: string }>;
+        /** 响应 HITL 请求，将用户确认/拒绝结果发送回主进程 */
+        respondHITL: (response: { id: string; approved: boolean; value?: string }) => Promise<void>;
+      };
+      vault: {
+        selectDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
+        setVaultPath: (dirPath: string) => Promise<{ success: boolean; error?: string }>;
+        getVaultPath: () => Promise<string | null>;
+        isReady: () => Promise<boolean>;
+        readNote: (notePath: string) => Promise<{ success: boolean; data?: { title: string; path: string; tags: string[]; aliases: string[]; wordCount: number; modifiedAt: string; createdAt: string; content: string; rawContent: string; frontmatter: any }; error?: string }>;
+        saveNote: (notePath: string, content: string) => Promise<{ success: boolean; error?: string }>;
+        createNote: (title: string, content: string, folder?: string) => Promise<{ success: boolean; path?: string; error?: string }>;
+        appendToNote: (notePath: string, content: string) => Promise<{ success: boolean; error?: string }>;
+        deleteNote: (notePath: string) => Promise<{ success: boolean; error?: string }>;
+        moveNote: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string }>;
+        createFolder: (folderPath: string) => Promise<{ success: boolean; path?: string; error?: string }>;
+        deleteFolder: (folderPath: string) => Promise<{ success: boolean; error?: string }>;
+        renameFolder: (oldPath: string, newName: string) => Promise<{ success: boolean; newPath?: string; error?: string }>;
+        listNotes: (folder?: string, shallow?: boolean) => Promise<{ success: boolean; notes?: Array<{ title: string; path: string; wordCount: number; modifiedAt: string }>; error?: string }>;
+        listFolders: () => Promise<{ success: boolean; folders?: string[]; error?: string }>;
+        findByTitle: (title: string) => Promise<{ success: boolean; path?: string | null; error?: string }>;
+        search: (query: string, limit?: number) => Promise<{ success: boolean; results?: Array<{ path: string; title: string; preview: string; score: number }>; error?: string }>;
+        checkConcurrentEdit: (notePath: string, readTimestamp: string) => Promise<boolean>;
+        onChanged: (callback: (data: { event: string; path: string }) => void) => void;
+        removeChangedListener: () => void;
+        getSearchStatus: () => Promise<{ isInitialized: boolean; totalDocs: number }>;
+        rebuildIndex: () => Promise<{ success: boolean; error?: string }>;
+        /** 选择外部图片并插入到 vault 的 attachments 目录，返回相对路径 */
+        selectAndInsertImage: () => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>;
+        /** 将剪贴板粘贴的 base64 图片保存到 attachments 目录，返回相对路径 */
+        saveClipboardImage: (base64: string, format?: string) => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** 设置附件目录名（仅同步内存值，持久化由调用方负责） */
+        setAttachmentsFolder: (folder: string) => Promise<{ success: boolean; folder?: string; error?: string }>;
+      };
+      history: {
+        getSessions: (limit?: number, offset?: number, keyword?: string, startDate?: string, endDate?: string) => Promise<any[]>;
+        /** 统计符合条件的会话总数 */
+        countSessions: (keyword?: string, startDate?: string, endDate?: string) => Promise<number>;
+        getMessages: (sessionId: string) => Promise<any[]>;
+        createSession: (title?: string) => Promise<{ id: string; title: string; created_at: string; updated_at: string }>;
+        saveMessage: (sessionId: string, role: string, content: string, metadata?: any) => Promise<{ id: string; created_at: string }>;
+        updateSessionTitle: (sessionId: string, title: string) => Promise<{ success: boolean }>;
+        deleteSession: (sessionId: string) => Promise<{ success: boolean }>;
+        clearAll: () => Promise<{ success: boolean }>;
+        search: (keyword: string) => Promise<any[]>;
+      };
+      kb: {
+        fetchFolders: () => Promise<{ success: boolean; folders?: string[]; error?: string }>;
+        saveFolders: (folders: { path: string; name: string; is_selected: number }[]) => Promise<{ success: boolean; error?: string }>;
+        getFolders: () => Promise<{ success: boolean; folders?: any[]; error?: string }>;
+        scanNotes: () => Promise<{ success: boolean; totalNotes?: number; newNotes?: number; deletedNotes?: number; error?: string }>;
+        getNotes: (options?: { isIndexed?: number; limit?: number; offset?: number }) => Promise<{ success: boolean; notes?: any[]; total?: number; error?: string }>;
+        indexNotes: (noteIds: string[]) => Promise<{ success: boolean; indexedCount?: number; successCount?: number; failCount?: number; results?: any[]; error?: string }>;
+        search: (query: string, limit?: number) => Promise<{ success: boolean; notes?: any[]; error?: string }>;
+        stats: () => Promise<{ success: boolean; stats?: any; error?: string }>;
+        getNoteContent: (notePath: string) => Promise<{ success: boolean; content?: string; error?: string }>;
+        regenerateSummary: (notePath: string) => Promise<{ success: boolean; summary?: string; keywords?: string; error?: string }>;
+        checkUpdates: () => Promise<{ success: boolean; newNotes?: number; deletedNotes?: number; updatedNotes?: number; error?: string }>;
+        syncUpdates: () => Promise<{ success: boolean; indexedCount?: number; failedCount?: number; results?: any[]; error?: string }>;
+        removeFromIndex: (noteId: string) => Promise<{ success: boolean; error?: string }>;
+        onIndexProgress: (callback: (data: {
+          current: number;
+          total: number;
+          successCount: number;
+          failCount: number;
+          /** 索引阶段：'indexing' 进行中（含开始事件），'completed' 全部完成 */
+          phase: 'indexing' | 'completed';
+          /** 当前正在处理的笔记 ID（开始事件为 undefined） */
+          currentNoteId?: string;
+          /** 当前正在处理的笔记标题（用于浮层显示「正在索引：xxx」） */
+          currentNoteTitle?: string;
+        }) => void) => void;
+      };
+      workspace: {
+        /** 选择工作空间目录（弹出系统目录选择对话框） */
+        selectDirectory: () => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** 设置工作空间路径及配置 */
+        setPath: (dirPath: string, subdirPolicy?: string, maxFileSizeMB?: number, downloadTimeoutSec?: number) => Promise<{ success: boolean; error?: string }>;
+        /** 获取当前工作空间路径 */
+        getPath: () => Promise<string | null>;
+        /** 检查工作空间是否已配置 */
+        isReady: () => Promise<boolean>;
+        /** 列出工作空间中的文件（支持递归子目录） */
+        listFiles: (subdir?: string, recursive?: boolean) => Promise<{ success: boolean; files?: Array<{ name: string; path: string; size: number; modifiedAt: string; ext: string }>; error?: string }>;
+      };
+      window: {
+        minimize: () => void;
+        maximize: () => void;
+        close: () => void;
+        toggleAlwaysOnTop: () => Promise<boolean>;
+      };
+      emotion: {
+        onEmotionUpdate: (callback: (data: { emotion: string; timestamp: number }) => void) => void;
+        onSystemStateUpdate: (callback: (data: { state: string; timestamp: number }) => void) => void;
+        removeListener: (channel: string) => void;
+      };
+      profile: {
+        list: () => Promise<any[]>;
+        get: (id: string) => Promise<any | null>;
+        save: (profile: any) => Promise<{ id?: string; changes?: number; success?: boolean; error?: string }>;
+        delete: (id: string) => Promise<{ success: boolean; error?: string; changes?: number }>;
+        activate: (id: string) => Promise<{ success: boolean; changes?: number }>;
+        active: () => Promise<any | null>;
+        duplicate: (id: string) => Promise<{ success: boolean; id?: string; error?: string }>;
+      };
+      toolbox: {
+        syncAgentTools: (functionNames: string[]) => Promise<{ success: boolean }>;
+        getRegisteredTools: () => Promise<Array<{ name: string; description: string }>>;
+        getAgentToolList: () => Promise<Array<{ name: string; tools: Array<{ name: string; description: string }> }>>;
+      };
+      memo: {
+        create: (title: string, content: string, remindAt?: string) => Promise<void>;
+        delete: (id: string) => Promise<void>;
+        list: () => Promise<any[]>;
+        update: (id: string, fields: Record<string, any>) => Promise<void>;
+        onRemind: (callback: (data: { id: string; title: string; content: string; remind_at: string }) => void) => void;
+        removeRemindListener: () => void;
+      };
+      todo: {
+        add: (content: string, priority?: number, dueDate?: string) => Promise<void>;
+        complete: (id: string) => Promise<void>;
+        list: (category?: string) => Promise<any[]>;
+        delete: (id: string) => Promise<void>;
+        update: (id: string, fields: Record<string, any>) => Promise<void>;
+      };
+      pomodoro: {
+        start: (duration?: number, type?: string) => Promise<any>;
+        stop: () => Promise<{ isRunning: boolean }>;
+        getStatus: () => Promise<any>;
+        onFinished: (callback: (data: { type: string; duration: number }) => void) => void;
+      };
+      scheduler: {
+        createTask: (args: {
+          title: string;
+          instruction: string;
+          model?: string;
+          provider_id?: string;
+          frequency: string;
+          cron_expr?: string;
+          next_run_at: string;
+        }) => Promise<{ id: string }>;
+        updateTask: (id: string, fields: Record<string, any>) => Promise<void>;
+        deleteTask: (id: string) => Promise<void>;
+        listTasks: () => Promise<any[]>;
+        toggleTask: (id: string, enabled: boolean) => Promise<void>;
+        listLogs: (filters?: { status?: string; keyword?: string; task_id?: string }) => Promise<any[]>;
+        getLog: (id: string) => Promise<any>;
+        getModels: () => Promise<{ provider_id: string | null; provider_name: string | null; models: string[] }>;
+        /** 切换调度器全局启停（不修改已存在任务的状态） */
+        toggleGlobal: (enabled: boolean) => Promise<{ success: boolean }>;
+        onTaskExecuted: (callback: (data: { title: string; message: string }) => void) => void;
+        removeTaskExecutedListener: () => void;
+      };
+      communication: {
+        getConfig: () => Promise<any | null>;
+        createConfig: (args: {
+          imap_server: string;
+          imap_port: number;
+          imap_username: string;
+          imap_password: string;
+          smtp_server: string;
+          smtp_port: number;
+          smtp_username: string;
+          smtp_password: string;
+          monitor_enabled: boolean;
+          monitor_interval: number;
+          mail_folder: string;
+          allowed_senders: string;
+        }) => Promise<{ success: boolean; error?: string }>;
+        updateConfig: (args: Record<string, any>) => Promise<{ success: boolean; error?: string }>;
+        testConnection: (args: {
+          test_type: 'imap' | 'smtp' | 'all';
+          imap_server: string;
+          imap_port: number;
+          imap_username: string;
+          imap_password: string;
+          smtp_server: string;
+          smtp_port: number;
+          smtp_username: string;
+          smtp_password: string;
+        }) => Promise<{
+          imap?: { success: boolean; error?: string };
+          smtp?: { success: boolean; error?: string };
+        }>;
+        startMonitor: () => Promise<{ success: boolean; error?: string }>;
+        stopMonitor: () => Promise<{ success: boolean }>;
+        getMonitorStatus: () => Promise<{
+          isRunning: boolean;
+          isEnabled: boolean;
+          monitorInterval: number;
+          lastCheckAt: string | null;
+          nextCheckAt: string | null;
+          successCount: number;
+          failCount: number;
+        }>;
+        listFolders: () => Promise<{ success: boolean; folders?: any[]; error?: string }>;
+        checkEmails: (args?: { include_read?: boolean }) => Promise<{
+          success: boolean;
+          count: number;
+          emails: any[];
+          error?: string;
+        }>;
+        sendEmail: (args: { to: string; subject: string; body: string }) => Promise<{
+          success: boolean;
+          error?: string;
+        }>;
+        listLogs: (filters?: { direction?: string; status?: string; limit?: number; offset?: number }) => Promise<any[]>;
+        getLog: (id: string) => Promise<any>;
+        getLogCount: (filters?: { direction?: string; status?: string }) => Promise<number>;
+        clearLogs: () => Promise<{ success: boolean; error?: string }>;
+        onMonitorEvent: (callback: (data: any) => void) => void;
+        removeMonitorEventListener: () => void;
+      };
+      license: {
+        check: () => Promise<{ status: 'trial' | 'active' | 'expired'; daysRemaining: number; isPremium: boolean }>;
+        activate: (code: string) => Promise<{ success: boolean; message: string }>;
+        getStatus: () => Promise<{ isActivated: boolean; activatedAt?: string; deviceId?: string }>;
+      };
+      memory: {
+        search: (args: { query: string; category?: string; includeArchive?: boolean; limit?: number }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        write: (args: { category: string; content: string; priority?: number; tags?: string[]; sourceConversationId?: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;
+        reflect: (args: { domain: string; focus: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;
+        listCore: (args?: { category?: string }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        listActive: (args?: { category?: string; page?: number; pageSize?: number }) => Promise<{ success: boolean; data?: { items: any[]; total: number }; error?: string }>;
+        listArchive: (args?: { retention?: string; page?: number; pageSize?: number }) => Promise<{ success: boolean; data?: { items: any[]; total: number }; error?: string }>;
+        listReflection: (args?: { type?: string }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        getStats: () => Promise<{ success: boolean; data?: any; error?: string }>;
+        update: (args: { id: string; memoryType: string; fields: Record<string, any> }) => Promise<{ success: boolean; error?: string }>;
+        delete: (args: { id: string; memoryType: string }) => Promise<{ success: boolean; error?: string }>;
+        restore: (args: { id: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;
+        syncProfile: () => Promise<{ success: boolean; error?: string }>;
+        runDecay: () => Promise<{ success: boolean; error?: string }>;
+        searchRelations: (args: { memoryId: string; depth?: number }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        writeCore: (args: { category: string; key: string; value: string; source?: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;
+        confirmCore: (args: { id: string }) => Promise<{ success: boolean; error?: string }>;
+        isEnabled: () => Promise<{ success: boolean; data?: { enabled: boolean }; error?: string }>;
+        getSettings: () => Promise<{ success: boolean; data?: any; error?: string }>;
+        updateSettings: (changes: Record<string, any>) => Promise<{ success: boolean; error?: string }>;
+        getAllRelations: (includeArchived?: boolean) => Promise<{ success: boolean; data?: any; error?: string }>;
+        getByIds: (ids: string[]) => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        createRelation: (args: { sourceId: string; targetId: string; relationType: string; strength: number }) => Promise<{ success: boolean; data?: { created: boolean; id?: string }; error?: string }>;
+        updateRelation: (args: { relationId: string; strength: number }) => Promise<{ success: boolean; error?: string }>;
+        deleteRelation: (relationId: string) => Promise<{ success: boolean; error?: string }>;
+        archive: (args: { id: string }) => Promise<{ success: boolean; error?: string }>;
+        // 认知模型
+        cognitiveList: (args?: { dimension?: string }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        cognitiveStats: () => Promise<{ success: boolean; data?: any; error?: string }>;
+        cognitiveSummary: () => Promise<{ success: boolean; data?: { summary: string; token_estimate: number } | null; error?: string }>;
+        cognitiveUpdate: (model?: string) => Promise<{ success: boolean; data?: { summary?: string }; error?: string }>;
+        cognitiveEdit: (args: { id: string; fields: { title?: string; content?: string; confidence?: number } }) => Promise<{ success: boolean; error?: string }>;
+        cognitiveToggleFreeze: (id: string) => Promise<{ success: boolean; data?: { is_frozen: number }; error?: string }>;
+        cognitiveDelete: (id: string) => Promise<{ success: boolean; error?: string }>;
+        cognitiveRollback: () => Promise<{ success: boolean; error?: string }>;
+      };
+      browser: {
+        open: (url?: string) => Promise<any>;
+        close: () => Promise<any>;
+        navigate: (url: string) => Promise<any>;
+        goBack: () => Promise<any>;
+        goForward: () => Promise<any>;
+        reload: () => Promise<any>;
+        getCurrentUrl: () => Promise<string>;
+        isOpen: () => Promise<boolean>;
+        openExternal: (url: string) => Promise<any>;
+        fetchUrl: (url: string, format?: string, maxLength?: number) => Promise<{ success: boolean; data?: string; error?: string }>;
+        search: (query: string, count?: number) => Promise<{ success: boolean; data?: any[]; backend?: string; error?: string }>;
+        onNavigationEvent: (callback: (data: any) => void) => void;
+        onClosed: (callback: () => void) => void;
+        removeListener: (channel: string) => void;
+        // 内嵌浏览器视图
+        embeddedShow: (bounds: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
+        embeddedHide: () => Promise<{ success: boolean }>;
+        embeddedUpdateBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
+        embeddedNavigate: (url: string) => Promise<{ success: boolean }>;
+        embeddedGoBack: () => Promise<{ success: boolean }>;
+        embeddedGoForward: () => Promise<{ success: boolean }>;
+        embeddedReload: () => Promise<{ success: boolean }>;
+        embeddedStop: () => Promise<{ success: boolean }>;
+        embeddedGetUrl: () => Promise<string>;
+        embeddedHasContent: () => Promise<boolean>;
+        onEmbeddedNavigation: (callback: (data: any) => void) => void;
+        removeEmbeddedNavigationListener: () => void;
+        onEmbeddedFallbackHttp: (callback: (data: { fromUrl: string; toUrl: string }) => void) => () => void;
+        onEmbeddedLoadingState: (callback: (data: { loading: boolean }) => void) => () => void;
+        onEmbeddedTextSelected: (callback: (data: { text: string; sourceUrl: string; sourceTitle: string }) => void) => () => void;
+        onEmbeddedTextSelectionCleared: (callback: () => void) => () => void;
+        /** 提取内嵌 BrowserView 当前页面的文本内容（用于 AI 问答/摘要） */
+        embeddedExtractContent: () => Promise<{ success: boolean; data?: { title: string; url: string; content: string; method: string }; error?: string }>;
+        /** 提取内嵌 BrowserView 当前页面的 Markdown 内容（用于保存为笔记） */
+        embeddedExtractMarkdown: () => Promise<{ success: boolean; data?: { title: string; url: string; markdown: string; method: string }; error?: string }>;
+      };
+      capability: {
+        /** 获取所有能力列表 */
+        list: () => Promise<{ success: boolean; data?: any[]; error?: string }>;
+        /** 获取单个能力 */
+        get: (id: string) => Promise<{ success: boolean; data?: any; error?: string }>;
+        /** 创建能力 */
+        create: (manifest: any) => Promise<{ success: boolean; error?: string }>;
+        /** 更新能力 */
+        update: (id: string, updates: any) => Promise<{ success: boolean; error?: string }>;
+        /** 删除能力 */
+        delete: (id: string) => Promise<{ success: boolean; error?: string }>;
+        /** 切换能力启用/禁用状态 */
+        toggle: (id: string, enabled: boolean) => Promise<{ success: boolean; error?: string }>;
+        /** 测试能力执行 */
+        testExecute: (id: string, args: Record<string, any>) => Promise<{ success: boolean; data?: any; error?: string }>;
+        /** 能力发现 */
+        discover: (query: string, category?: string) => Promise<{ found: boolean; capabilities?: any[]; message?: string }>;
+        /** 能力执行 */
+        execute: (id: string, args: Record<string, any>) => Promise<{ success: boolean; data?: any; error?: string }>;
+        /**
+         * 能力概览列表（轻量版，含认证状态与可执行状态）
+         * 返回 DiscoveredCapability 概览数组
+         */
+        listBrief: (category?: string) => Promise<Array<{
+          id: string;
+          name: string;
+          description: string;
+          category: string;
+          agentUsage: string;
+          tags: string[];
+          authStatus: {
+            required: boolean;
+            type?: 'bearer' | 'basic' | 'api_key';
+            configured: boolean;
+            missingFields?: string[];
+          };
+          readiness: {
+            readyToExecute: boolean;
+            issues: string[];
+            level: 'ok' | 'warning' | 'error';
+          };
+        }>>;
+        /** 导出能力为 .kiko-capability 文件 */
+        exportCapability: (id: string) => Promise<{ success: boolean; path?: string; error?: string }>;
+        /** 导入能力包文件 */
+        importCapability: () => Promise<{ success: boolean; id?: string; error?: string }>;
+      };
+      attachment: {
+        /** 弹出系统文件选择对话框，选择附件文件 */
+        selectFiles: () => Promise<{ success: boolean; canceled?: boolean; files?: Array<{ path: string; name: string }>; error?: string }>;
+        /** 解析指定路径的文件，返回纯文本内容 */
+        parseFile: (filePath: string) => Promise<{
+          success: boolean;
+          fileName?: string;
+          fileType?: string;
+          fileSize?: number;
+          content?: string;
+          charCount?: number;
+          error?: string;
+        }>;
+        /** 弹出图片选择对话框（仅图片格式），供视觉识别工具使用 */
+        selectImages: () => Promise<{ success: boolean; canceled?: boolean; files?: Array<{ path: string; name: string; size: number }>; error?: string }>;
+        /** 读取图片文件为 base64 编码（不含 data: 前缀） */
+        readImage: (filePath: string) => Promise<{ success: boolean; base64?: string; mime?: string; fileName?: string; size?: number; error?: string }>;
+      };
+      heartbeat: {
+        /** 获取心跳全局状态 */
+        getState: () => Promise<any>;
+        /** 切换心跳全局启用 */
+        toggleGlobal: (enabled: boolean) => Promise<{ success: boolean }>;
+        /** 切换全局执行模式（驻守/外出） */
+        setExecMode: (mode: 'stationed' | 'away') => Promise<{ success: boolean }>;
+        /** 创建心跳规则 */
+        createRule: (args: Record<string, any>) => Promise<{ id: string }>;
+        /** 更新心跳规则 */
+        updateRule: (id: string, fields: Record<string, any>) => Promise<void>;
+        /** 删除心跳规则 */
+        deleteRule: (id: string) => Promise<void>;
+        /** 列出所有心跳规则 */
+        listRules: () => Promise<any[]>;
+        /** 获取单个心跳规则 */
+        getRule: (id: string) => Promise<any | null>;
+        /** 切换心跳规则启用 */
+        toggleRule: (id: string, enabled: boolean) => Promise<void>;
+        /** 获取心跳日志（支持时间范围筛选） */
+        getLogs: (filters?: { rule_id?: string; status?: string; start_date?: string; end_date?: string; page?: number; page_size?: number }) => Promise<any[]>;
+        /** 归档日志（批量：7天前压缩归档，30天前删除） */
+        archiveLogs: () => Promise<{ success: boolean; archived: number; deleted: number }>;
+        /** 清理已归档日志（删除所有 archived=1 的记录） */
+        cleanupArchivedLogs: () => Promise<{ success: boolean; deleted: number }>;
+        /** 归档单条日志 */
+        archiveLog: (id: string) => Promise<{ success: boolean }>;
+        /** 删除单条日志 */
+        deleteLog: (id: string) => Promise<{ success: boolean }>;
+        /** 手动触发一次心跳 */
+        triggerManual: (ruleId: string) => Promise<void>;
+        /** 获取心智模型 */
+        getMentalModel: (ruleId: string) => Promise<any>;
+        /** 重置心智模型 */
+        resetMentalModel: (ruleId: string) => Promise<void>;
+        /** 手动触发心智迭代 */
+        triggerMentalIteration: (ruleId: string) => Promise<any>;
+        /** 获取预置模板 */
+        getTemplates: () => Promise<any[]>;
+        /** 获取可用模型列表 */
+        getModels: () => Promise<{ provider_id: string | null; provider_name: string | null; models: string[] }>;
+        /** 更新规则级效果反馈文本 */
+        updateRuleFeedback: (id: string, feedbackText: string) => Promise<void>;
+        /** 更新日志级轻量标记（1=有帮助, -1=无帮助, 0=取消标记） */
+        updateLogFeedback: (logId: string, score: number) => Promise<void>;
+        /** 心跳状态变更 */
+        onStateUpdate: (callback: (data: any) => void) => void;
+        /** Agent 执行步骤 */
+        onAgentStep: (callback: (data: any) => void) => void;
+        /** 波形数据点 */
+        onWavePoint: (callback: (data: any) => void) => void;
+        /** 心智迭代完成通知 */
+        onMentalIteration: (callback: (data: any) => void) => void;
+        /** 移除所有心跳事件监听 */
+        removeListeners: () => void;
+      };
+      aaa: {
+        /** 列出所有 AAA 应用 */
+        listApps: () => Promise<any[]>;
+        /** 获取单个 AAA 应用 */
+        getApp: (appId: string) => Promise<any | null>;
+        /** 创建 AAA 应用 */
+        createApp: (config: any) => Promise<any>;
+        /** 更新 AAA 应用元数据 */
+        updateApp: (appId: string, updates: any) => Promise<any>;
+        /** 删除 AAA 应用及其全部数据 */
+        deleteApp: (appId: string) => Promise<void>;
+        /** 数据 CRUD */
+        crud: {
+          create: (appId: string, data: Record<string, any>) => Promise<{ id: string; data: Record<string, any> }>;
+          update: (appId: string, id: string, data: Record<string, any>) => Promise<Record<string, any>>;
+          delete: (appId: string, id: string) => Promise<void>;
+          get: (appId: string, id: string) => Promise<Record<string, any> | null>;
+          query: (appId: string, options: any) => Promise<{ rows: any[]; total: number }>;
+        };
+        /** 导出应用为目录（弹出目录选择对话框） */
+        exportApp: (appId: string) => Promise<{ success: boolean; dir?: string; error?: string; canceled?: boolean }>;
+        /** 从目录导入应用（弹出目录选择对话框） */
+        importApp: () => Promise<{ success: boolean; app?: any; error?: string; canceled?: boolean }>;
+        /** 对选中记录执行已绑定的 custom capability（失败时 throw，前端 try-catch） */
+        executeCustomCapability: (appId: string, capabilityId: string, recordId: string) =>
+          Promise<{ data?: any }>;
+        /** 对选中记录执行已定义的 AI Action（失败时 throw，前端 try-catch） */
+        executeAIAction: (appId: string, actionId: string, recordId: string) =>
+          Promise<{ content: string }>;
+        /** 控制所有 AAA 应用的 Agent 工具是否自动启用 */
+        setToolsEnabled: (enabled: boolean) => Promise<void>;
+        /** 应用注册事件 */
+        onAppRegistered: (callback: (app: any) => void) => () => void;
+        /** 应用注销事件 */
+        onAppUnregistered: (callback: (appId: string) => void) => () => void;
+        /** 应用更新事件（schema/layout/capability 等变更后触发） */
+        onAppUpdated: (callback: (app: any) => void) => () => void;
+        /** 移除所有 AAA 事件监听 */
+        removeListeners: () => void;
+      };
+      vision: {
+        /** 缓存图片到主进程，返回 image_id（Agent 模式发送消息前调用） */
+        cacheImage: (base64: string, mime: string, fileName: string) => Promise<{ success: boolean; imageId?: string; error?: string }>;
+        /** 清理图片缓存（消息发送完成后调用） */
+        clearCache: (imageIds: string[]) => Promise<{ success: boolean }>;
+        /** 读取视觉模型配置（api_key 脱敏，配置页展示用） */
+        getConfig: () => Promise<{ success: boolean; config?: any; error?: string }>;
+        /** 保存视觉模型配置 */
+        saveConfig: (config: {
+          service_url: string;
+          api_key?: string;
+          model_id: string;
+          detail: string;
+          max_image_size: number;
+        }) => Promise<{ success: boolean; error?: string }>;
+        /** 测试视觉模型连接 */
+        testConnection: (config: {
+          service_url: string;
+          api_key?: string;
+          model_id: string;
+          detail: string;
+          max_image_size: number;
+        }) => Promise<{ success: boolean; reply?: string; error?: string }>;
+      };
+      /** Task Workspace（任务工作空间）IPC 命名空间 */
+      taskWorkspace: {
+        /** 列出任务（可选状态过滤） */
+        listTasks: (status?: 'active' | 'completed' | 'archived') => Promise<any[]>;
+        /** 获取单个任务详情 */
+        getTask: (taskId: string) => Promise<any | null>;
+        /** 创建任务（自动生成第一帧） */
+        createTask: (title: string, description: string, preferredModel?: string) => Promise<any>;
+        /** 删除任务及其全部状态和帧 */
+        deleteTask: (taskId: string) => Promise<void>;
+        /** 归档任务 */
+        archiveTask: (taskId: string) => Promise<void>;
+        /** 标记任务完成 */
+        completeTask: (taskId: string) => Promise<void>;
+        /** 获取任务下所有帧（按 index 升序） */
+        getFrames: (taskId: string) => Promise<any[]>;
+        /** 获取单个帧 */
+        getFrame: (frameId: string) => Promise<any | null>;
+        /** 获取任务状态（Agent 的"记忆"） */
+        getState: (taskId: string) => Promise<any | null>;
+        /** 触发帧内按钮动作，Agent 将基于动作生成下一帧 */
+        clickAction: (taskId: string, frameId: string, actionId: string, preferredModel?: string) => Promise<void>;
+        /** 发送文本指令，Agent 将生成下一帧 */
+        sendCommand: (taskId: string, text: string, preferredModel?: string) => Promise<void>;
+        /** 重新生成当前帧（基于当前 State，帧序号不变） */
+        rebuildFrame: (taskId: string, preferredModel?: string) => Promise<void>;
+        /** 获取当前活跃 Provider 的 ID 和模型列表 */
+        getActiveProvider: () => Promise<{ id: string; models: string } | null>;
+        /** 监听帧渲染完成事件（返回取消订阅函数） */
+        onFrameRendered: (callback: (data: { taskId: string; frame: any }) => void) => () => void;
+        /** 帧生成失败事件 */
+        onFrameError: (callback: (data: { taskId: string; error: string }) => void) => () => void;
+        /** 任务完成事件（用户点击"任务完成"按钮触发） */
+        onTaskCompleted: (callback: (data: { taskId: string }) => void) => () => void;
+        /** Agent 工作进度事件（实时工作流面板使用） */
+        onAgentProgress: (callback: (data: {
+          taskId: string;
+          type: 'round_start' | 'tool_call' | 'tool_result' | 'frame_generated' | 'finished';
+          round?: number;
+          maxRounds?: number;
+          toolName?: string;
+          toolArgs?: string;
+          result?: string;
+          success?: boolean;
+          message?: string;
+          frameTitle?: string;
+        }) => void) => () => void;
+        /** 移除所有 task-workspace 事件监听 */
+        removeListeners: () => void;
+      };
+    };
+  }
+}

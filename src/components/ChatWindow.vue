@@ -1,0 +1,4066 @@
+<script setup lang="ts">
+import { ref, nextTick, onMounted, onUnmounted, watch, computed } from 'vue';
+import MarkdownIt from 'markdown-it';
+// 代码块语法高亮：highlight.js + 深色主题（与项目默认深色主题匹配）
+// 浅色主题下通过 :root.light-theme .hljs 覆盖背景与文字色
+import hljs from 'highlight.js';
+import 'highlight.js/styles/github-dark.css';
+import { useUserStore } from '../store/user';
+import { useToolboxStore } from '../toolbox/ToolboxStore';
+import { useQuickCommandStore } from '../quick-commands/QuickCommandStore';
+import type { QuickCommand, CommandFormState } from '../quick-commands/types';
+import { isSystemVariable } from '../quick-commands/types';
+import ActivationModal from './ActivationModal.vue';
+
+// HITL (Human-in-the-Loop) 类型定义（与主进程 hitl-types.ts 保持一致）
+const HITLType = {
+  CONFIRM: 'confirm',
+  INPUT: 'input',
+  SELECT: 'select',
+} as const;
+
+type HITLTypeValue = typeof HITLType[keyof typeof HITLType];
+
+interface HITLRequest {
+  id: string;
+  type: HITLTypeValue;
+  title: string;
+  message: string;
+  options?: string[];
+  placeholder?: string;
+  defaultInput?: string;
+  timeout?: number;
+}
+
+interface HITLResponse {
+  id: string;
+  approved: boolean;
+  value?: string;
+}
+
+const props = defineProps<{
+  sessionId: string | null
+}>();
+
+const userStore = useUserStore();
+const quickCommandStore = useQuickCommandStore();
+const showActivationModal = ref(false);
+
+const emit = defineEmits<{
+  (e: 'session-created', id: string): void
+  (e: 'new-session'): void
+}>();
+
+// Custom Plugin for [[WikiLinks]]
+function wikilinkPlugin(md: any) {
+  md.inline.ruler.push('wikilink', (state: any, silent: boolean) => {
+    const src = state.src;
+    const pos = state.pos;
+
+    if (src.charCodeAt(pos) !== 0x5B || src.charCodeAt(pos + 1) !== 0x5B) { // [[
+      return false;
+    }
+
+    const match = src.slice(pos).match(/^\[\[([^\]]+)\]\]/);
+    if (!match) {
+      return false;
+    }
+
+    if (!silent) {
+      const token = state.push('wikilink', '', 0);
+      token.content = match[1];
+    }
+
+    state.pos += match[0].length;
+    return true;
+  });
+
+  md.renderer.rules.wikilink = (tokens: any, idx: number) => {
+    const content = tokens[idx].content;
+    return `<span class="wikilink" data-title="${content}">[[${content}]]</span>`;
+  };
+}
+
+// 安全：html: false 禁用原始 HTML 注入，防止 XSS（参考 MarkdownText.vue 实现）
+// 自定义 link_open / code_inline / wikilink 渲染均通过 markdown-it renderer.rules 实现，不依赖 html:true
+const md = new MarkdownIt({
+  html: false,
+  linkify: true,
+  typographer: true,
+  // 代码块语法高亮：若语言已注册则用 highlight.js 染色，否则转义原样输出
+  highlight: function (str: string, lang: string): string {
+    if (lang && hljs.getLanguage(lang)) {
+      try {
+        return '<pre class="hljs"><code>' +
+               hljs.highlight(str, { language: lang, ignoreIllegals: true }).value +
+               '</code></pre>';
+      } catch (e) {
+        // 高亮失败时回退到转义输出，保证不抛错中断渲染
+      }
+    }
+    return '<pre class="hljs"><code>' + md.utils.escapeHtml(str) + '</code></pre>';
+  },
+});
+
+// 自定义 note:// 协议链接渲染，点击跳转到笔记仓库
+const defaultLinkRender = md.renderer.rules.link_open || function (tokens: any, idx: number, options: any, _env: any, self: any) {
+  return self.renderToken(tokens, idx, options);
+};
+
+md.renderer.rules.link_open = function (tokens: any, idx: number, options: any, env: any, self: any) {
+  const href = tokens[idx].attrGet('href');
+  if (href && href.startsWith('note://')) {
+    // 将 note:// 路径转为 data-note-path 属性，阻止默认跳转
+    const notePath = decodeURIComponent(href.slice(7));
+    tokens[idx].attrSet('href', '#');
+    tokens[idx].attrSet('data-note-path', notePath);
+    tokens[idx].attrSet('class', 'note-link');
+  } else if (href && href !== '#') {
+    // 非 note:// 的外部链接：添加 target="_blank" 和 rel="noopener"，
+    // 防止在 Electron 窗口内导航导致白屏
+    tokens[idx].attrSet('target', '_blank');
+    tokens[idx].attrSet('rel', 'noopener noreferrer');
+  }
+  return defaultLinkRender(tokens, idx, options, env, self);
+};
+
+// 自定义行内代码渲染：自动识别 .md 路径为可点击的笔记链接
+const defaultCodeInlineRender = md.renderer.rules.code_inline || function (tokens: any, idx: number, _options: any, _env: any, _self: any) {
+  return `<code>${tokens[idx].content}</code>`;
+};
+
+md.renderer.rules.code_inline = function (tokens: any, idx: number, options: any, env: any, self: any) {
+  const content = tokens[idx].content;
+  // 匹配类似 "Daily/2024-01-01.md" 或 "notes/test.md" 的路径
+  if (content.endsWith('.md') && content.includes('/')) {
+    return `<code class="note-link" data-note-path="${content}" style="cursor:pointer">${content}</code>`;
+  }
+  return defaultCodeInlineRender(tokens, idx, options, env, self);
+};
+
+md.use(wikilinkPlugin);
+
+interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  agentSteps?: AgentStepDisplay[];
+  attachments?: AttachmentMeta[];  // 附件元数据（用于历史消息展示）
+}
+
+/** 附件元数据（轻量，用于消息存储和历史展示） */
+interface AttachmentMeta {
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  charCount: number;
+  isImage?: boolean;      // 是否为图片附件
+  imagePreview?: string;  // 图片预览 data URL（仅用于历史展示）
+}
+
+/** 附件完整数据（含解析内容，仅发送前临时持有） */
+interface Attachment {
+  id: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  content: string;       // 解析后的文本内容
+  charCount: number;
+  status: 'loading' | 'ready' | 'error';
+  error?: string;
+  // 图片附件字段
+  isImage?: boolean;
+  imageBase64?: string;   // base64（不含 data: 前缀）
+  imageMime?: string;     // MIME 类型，如 'image/jpeg'
+  imagePreview?: string;  // 图片预览 data URL
+  imageId?: string;       // 主进程缓存 ID（发送后填充，用于清理）
+}
+
+// Agent 步骤展示类型（与全局 AgentStepStatus 保持一致）
+interface AgentStepDisplay {
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'reasoning';
+  step: number;
+  tool?: string;
+  args?: string;
+  result?: string;
+  content?: string;
+  /** 工具已执行时长（毫秒，仅 type=tool_progress 时存在） */
+  elapsed?: number;
+  /** 推理模型思考过程内容（仅 type=reasoning，如 DeepSeek-R1 / QwQ / GLM-Zero） */
+  reasoning?: string;
+  /** HITL 请求对象（仅 type=hitl_request） */
+  hitl?: {
+    id: string;
+    type: 'confirm' | 'input' | 'select';
+    title: string;
+    message: string;
+    options?: string[];
+    placeholder?: string;
+    defaultInput?: string;
+    timeout?: number;
+  };
+  /** HITL 响应结果（仅 type=hitl_response） */
+  approved?: boolean;
+}
+
+const messages = ref<Message[]>([]);
+
+const inputValue = ref('');
+const inputRef = ref<HTMLTextAreaElement | null>(null);
+const isLoading = ref(false);
+const messagesEndRef = ref<HTMLElement | null>(null);
+
+// Agent 步骤追踪
+const currentAgentSteps = ref<AgentStepDisplay[]>([]);
+const agentStepsExpanded = ref(true);
+// ★ P1 进度反馈：当前工具执行时长（毫秒），由 tool_progress 心跳更新
+// tool_call 时置 null，tool_progress 时更新，tool_result 时置 null
+// getAgentProgressText 读取此值展示"调用工具: xxx...（已 Xs）"
+const currentToolElapsed = ref<number | null>(null);
+
+// 安全超时：防止 isLoading 卡在 true 导致输入框永久禁用
+// 采用空闲超时策略：每次收到 Agent 活动事件（agent-status / llm-chunk）时重置计时器
+// 仅在 Agent 真正无响应时才触发，不会因复杂多步任务耗时长而误超时
+let loadingSafetyTimer: ReturnType<typeof setTimeout> | null = null;
+const LOADING_SAFETY_TIMEOUT = 120_000; // 120 秒空闲超时
+
+/** 重置安全超时计时器，每次 Agent 有活动时调用 */
+function resetSafetyTimer() {
+  // HITL 等待期间不重置安全超时，避免用户还在思考时触发超时
+  if (!isLoading.value || isWaitingHITL.value) return;
+  if (loadingSafetyTimer) {
+    clearTimeout(loadingSafetyTimer);
+  }
+  loadingSafetyTimer = setTimeout(() => {
+    if (isLoading.value) {
+      console.warn('[ChatWindow] Loading safety timeout triggered (idle timeout), resetting isLoading');
+      // 仅重置 loading 状态以恢复 UI 交互，不破坏步骤数据和 session 关联
+      isLoading.value = false;
+    }
+  }, LOADING_SAFETY_TIMEOUT);
+}
+
+function setLoading(loading: boolean) {
+  isLoading.value = loading;
+  if (loading) {
+    resetSafetyTimer();
+  } else {
+    // isLoading 设为 false 时，清除安全计时器
+    if (loadingSafetyTimer) {
+      clearTimeout(loadingSafetyTimer);
+      loadingSafetyTimer = null;
+    }
+  }
+}
+const messagesContainerRef = ref<HTMLElement | null>(null);
+const generatingSessionId = ref<string | null>(null);
+
+/** 中断当前正在进行的 AI 生成 */
+async function stopGeneration() {
+  if (!isLoading.value) return;
+  try {
+    await window.electron.llm.chatAbort();
+  } catch (err) {
+    console.error('[ChatWindow] Failed to abort generation:', err);
+  }
+  // 状态清理由 onDone 回调完成，此处无需额外操作
+}
+
+// Model selection state
+const providerId = ref('');
+const providerName = ref('');
+const availableModels = ref<string[]>([]);
+const currentModel = ref('');
+const showModelSelector = ref(false);
+
+// Profile display state (read-only, switching is only in Settings)
+const activeProfileName = ref('');
+const activeProfileAvatar = ref('🤖');
+
+// Vault (笔记仓库) 状态
+const vaultReady = ref(false);
+const selectedNotePath = ref<string | null>(null);
+const selectedNoteTitle = ref<string>('');
+
+// 将当前选中笔记路径暴露给 variable-parser 的 fillSystemVariables
+watch(selectedNotePath, (path) => {
+  (window as any).__kikoActiveNotePath = path;
+}, { immediate: true });
+const showNoteSidebar = ref(false);
+const noteSidebarNotes = ref<{ title: string; path: string; wordCount: number; modifiedAt: string }[]>([]);
+const noteSidebarFolders = ref<string[]>([]);
+const noteSidebarFolderPath = ref<string>('');
+const noteSidebarSearchQuery = ref('');
+
+// 视觉识别工具状态
+const toolboxStore = useToolboxStore();
+// 视觉工具是否启用（从工具箱 store 读取）
+const visionToolEnabled = computed(() => toolboxStore.enabledMap.get('vision') ?? false);
+// 图片上传按钮显示条件：视觉工具已启用（产品已定位为桌面 Agent 产品，Agent 模式常驻）
+const showImageButton = computed(() => visionToolEnabled.value);
+// 待清理的视觉图片缓存 ID（发送时填充，onDone 回调中清理）
+const pendingVisionImageIds = ref<string[]>([]);
+
+// HITL (Human-in-the-Loop) 状态
+const hitlRequest = ref<HITLRequest | null>(null);
+const hitlInputValue = ref('');
+const hitlSelectedOption = ref('');
+
+/** 是否正在等待 HITL 用户响应 */
+const isWaitingHITL = computed(() => hitlRequest.value !== null);
+
+// ========== 上下文容量管理（L1 被动预警）==========
+// 实时统计当前对话所有消息的字符总数，用于胶囊指示器展示
+// Vue 响应式自动更新，发送/接收消息后无需刷新即可看到变化
+const contextCharCount = computed(() => {
+  return messages.value.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+});
+
+// 上下文容量级别（基于字符数估算，宽泛设定适配 1M 上下文模型）
+// 30 万字符 ≈ 128K 模型安全线；80 万字符 ≈ 1M 模型 25-30%
+const contextLevel = computed<'normal' | 'notice' | 'warning'>(() => {
+  const count = contextCharCount.value;
+  if (count > 800000) return 'warning';
+  if (count > 300000) return 'notice';
+  return 'normal';
+});
+
+// 胶囊右侧的警示文案
+const contextWarningText = computed(() => {
+  switch (contextLevel.value) {
+    case 'warning': return '· 建议新建对话';
+    case 'notice': return '· 对话较长';
+    default: return '';
+  }
+});
+
+// 格式化字符数显示（万为单位，保持简洁）
+const contextCharDisplay = computed(() => {
+  const count = contextCharCount.value;
+  if (count >= 10000) {
+    return (count / 10000).toFixed(1) + '万';
+  }
+  return count.toString();
+});
+
+/** 胶囊点击处理：根据级别给出不同的提示 */
+function handleContextCapsuleClick() {
+  if (contextLevel.value === 'warning') {
+    showNotification('当前对话较长，建议开启新对话窗口以保证响应质量', 'error');
+  } else if (contextLevel.value === 'notice') {
+    showNotification('对话内容较多，如需可开启新对话', 'success');
+  }
+}
+
+/** 用户响应 HITL 请求 */
+async function respondHITL(approved: boolean) {
+  if (!hitlRequest.value) return;
+
+  const response: HITLResponse = {
+    id: hitlRequest.value.id,
+    approved,
+    value: hitlRequest.value.type === HITLType.INPUT
+      ? hitlInputValue.value
+      : hitlRequest.value.type === HITLType.SELECT
+        ? hitlSelectedOption.value
+        : undefined,
+  };
+
+  try {
+    await window.electron.llm.respondHITL(response);
+  } catch (err) {
+    console.error('[ChatWindow] Failed to send HITL response:', err);
+  }
+
+  // 清空 HITL 状态
+  hitlRequest.value = null;
+  hitlInputValue.value = '';
+  hitlSelectedOption.value = '';
+}
+
+// 附件状态
+const attachments = ref<Attachment[]>([]);
+const MAX_ATTACHMENTS = 5;
+
+/** 新建对话：生成中禁止（当前为单流架构，不支持并行会话，实际禁用逻辑在按钮 disabled 上，此处兜底） */
+function handleNewSession() {
+  if (isLoading.value) return;
+  emit('new-session');
+}
+
+// Generic Input Modal State
+const showInputModal = ref(false);
+const inputModalTitle = ref('');
+const inputModalPlaceholder = ref('');
+const inputModalValue = ref('');
+let inputModalResolve: ((value: string | null) => void) | null = null;
+
+// Command Suggestion State
+const showCommandSuggestions = ref(false);
+const suggestionPosition = ref({ top: 0, left: 0 });
+const suggestions = ref<{ label: string; value: string; type?: string; command?: QuickCommand }[]>([
+  { label: 'Current Note', value: '#CurrentNote', type: 'context' }
+]);
+const activeSuggestionIndex = ref(0);
+
+// 多变量结构化表单状态
+const activeCommandForm = ref<CommandFormState | null>(null);
+
+function openInputModal(title: string, placeholder: string): Promise<string | null> {
+  inputModalTitle.value = title;
+  inputModalPlaceholder.value = placeholder;
+  inputModalValue.value = '';
+  showInputModal.value = true;
+  return new Promise((resolve) => {
+    inputModalResolve = resolve;
+  });
+}
+
+function handleModalConfirm() {
+  if (inputModalResolve) {
+    inputModalResolve(inputModalValue.value);
+    inputModalResolve = null;
+  }
+  showInputModal.value = false;
+}
+
+function handleModalCancel() {
+  if (inputModalResolve) {
+    inputModalResolve(null);
+    inputModalResolve = null;
+  }
+  showInputModal.value = false;
+}
+
+const showToast = ref(false);
+const toastMessage = ref('');
+const toastType = ref<'success' | 'error'>('success');
+
+watch(() => props.sessionId, async (newId) => {
+  // 切换对话时清空附件列表
+  attachments.value = [];
+  if (newId) {
+    // If we are currently generating a session (just created it), 
+    // skip loading from DB to avoid overwriting local state
+    if (newId === generatingSessionId.value) {
+      return;
+    }
+    await loadSession(newId);
+  } else {
+    messages.value = [];
+  }
+});
+
+async function loadSession(id: string) {
+  setLoading(true);
+  try {
+    const dbMessages = await window.electron.history.getMessages(id);
+    messages.value = dbMessages.map((m: any) => {
+      // 从 metadata 中恢复附件元数据
+      let attachments: AttachmentMeta[] | undefined;
+      if (m.metadata) {
+        try {
+          const meta = typeof m.metadata === 'string' ? JSON.parse(m.metadata) : m.metadata;
+          if (meta.attachments && Array.isArray(meta.attachments)) {
+            attachments = meta.attachments;
+          }
+        } catch { /* ignore parse error */ }
+      }
+      return {
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        attachments,
+      };
+    });
+    scrollToBottom();
+  } catch (err) {
+    console.error(err);
+    showNotification('Failed to load history', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+let toastTimeout: any = null;
+
+function showNotification(message: string, type: 'success' | 'error' = 'success') {
+  if (toastTimeout) {
+    clearTimeout(toastTimeout);
+    toastTimeout = null;
+  }
+  toastMessage.value = message;
+  toastType.value = type;
+  showToast.value = true;
+  toastTimeout = setTimeout(() => {
+    showToast.value = false;
+    toastTimeout = null;
+  }, 3000);
+}
+
+// 快捷指令系统已替代插件系统，初始化在 onMounted 中通过 QuickCommandStore 完成
+
+async function checkVaultStatus() {
+  try {
+    const ready = await window.electron.vault.isReady();
+    vaultReady.value = ready;
+  } catch {
+    vaultReady.value = false;
+  }
+}
+
+/** 打开笔记选择侧边栏 */
+async function openNoteSidebar() {
+  showNoteSidebar.value = true;
+  noteSidebarSearchQuery.value = '';
+  noteSidebarFolderPath.value = '';
+  await loadNoteSidebarList();
+}
+
+/** 关闭笔记选择侧边栏 */
+function closeNoteSidebar() {
+  showNoteSidebar.value = false;
+}
+
+/** 加载笔记列表（含文件夹） */
+async function loadNoteSidebarList() {
+  try {
+    // 加载当前目录下的笔记
+    const notesRes = await window.electron.vault.listNotes(noteSidebarFolderPath.value || undefined, true);
+    if (notesRes.success) {
+      noteSidebarNotes.value = notesRes.notes || [];
+    }
+    // 加载文件夹列表
+    const foldersRes = await window.electron.vault.listFolders();
+    if (foldersRes.success) {
+      const allFolders: string[] = foldersRes.folders || [];
+      // 根据当前路径过滤：只显示当前目录的直属子文件夹
+      if (noteSidebarFolderPath.value) {
+        const prefix = noteSidebarFolderPath.value + '/';
+        noteSidebarFolders.value = allFolders
+          .filter(f => f.startsWith(prefix))
+          .map(f => f.slice(prefix.length))
+          .filter(f => !f.includes('/'));
+      } else {
+        noteSidebarFolders.value = allFolders.filter(f => !f.includes('/'));
+      }
+    }
+  } catch (err) {
+    console.error('加载笔记列表失败:', err);
+  }
+}
+
+/** 导航到指定文件夹（folder 为完整相对路径，如 '一级/二级/三级'） */
+async function navigateNoteFolder(folder: string) {
+  // 如果 folder 不包含 '/'，说明是当前目录下的直属子文件夹名，需要拼接完整路径
+  if (folder && !folder.includes('/') && noteSidebarFolderPath.value) {
+    noteSidebarFolderPath.value = noteSidebarFolderPath.value + '/' + folder;
+  } else {
+    noteSidebarFolderPath.value = folder;
+  }
+  noteSidebarSearchQuery.value = '';
+  await loadNoteSidebarList();
+}
+
+/** 搜索笔记 */
+async function searchNoteSidebar() {
+  if (!noteSidebarSearchQuery.value.trim()) {
+    await loadNoteSidebarList();
+    return;
+  }
+  try {
+    const res = await window.electron.vault.search(noteSidebarSearchQuery.value);
+    if (res.success) {
+      noteSidebarNotes.value = (res.results || []).map((r: any) => ({
+        title: r.title,
+        path: r.path,
+        wordCount: 0,
+        modifiedAt: '',
+      }));
+      // 搜索时清空文件夹（搜索是全局的）
+      noteSidebarFolders.value = [];
+    }
+  } catch (err) {
+    console.error('搜索笔记失败:', err);
+  }
+}
+
+/** 选择对话笔记 */
+async function selectConversationNote(notePath: string, noteTitle: string) {
+  selectedNotePath.value = notePath;
+  selectedNoteTitle.value = noteTitle;
+  showNoteSidebar.value = false;
+  showNotification(`已选择笔记: ${noteTitle}`, 'success');
+}
+
+/** 取消选择对话笔记 */
+function deselectConversationNote() {
+  selectedNotePath.value = null;
+  selectedNoteTitle.value = '';
+}
+
+// ========== 附件操作 ==========
+
+/** 点击附件按钮，弹出系统文件选择对话框 */
+async function selectAttachmentFiles() {
+  if (attachments.value.length >= MAX_ATTACHMENTS) {
+    showNotification(`最多上传 ${MAX_ATTACHMENTS} 个附件`, 'error');
+    return;
+  }
+
+  try {
+    const result = await window.electron.attachment.selectFiles();
+    if (!result.success || result.canceled || !result.files) return;
+
+    const remaining = MAX_ATTACHMENTS - attachments.value.length;
+    const filesToAdd = result.files.slice(0, remaining);
+
+    // 为每个文件创建 loading 状态的附件条目，然后逐个解析
+    for (const file of filesToAdd) {
+      const att: Attachment = {
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+        fileName: file.name,
+        fileType: '',
+        fileSize: 0,
+        content: '',
+        charCount: 0,
+        status: 'loading',
+      };
+      attachments.value.push(att);
+
+      // 异步解析文件内容
+      parseAttachment(att.id, file.path);
+    }
+  } catch (err: any) {
+    showNotification('选择文件失败: ' + err.message, 'error');
+  }
+}
+
+/** 解析单个附件文件内容 */
+async function parseAttachment(attId: string, filePath: string) {
+  const att = attachments.value.find(a => a.id === attId);
+  if (!att) return;
+
+  try {
+    const result = await window.electron.attachment.parseFile(filePath);
+    if (result.success) {
+      att.fileName = result.fileName || att.fileName;
+      att.fileType = result.fileType || '';
+      att.fileSize = result.fileSize || 0;
+      att.content = result.content || '';
+      att.charCount = result.charCount || 0;
+      att.status = 'ready';
+    } else {
+      att.status = 'error';
+      att.error = result.error || '解析失败';
+      showNotification(`附件解析失败: ${result.error}`, 'error');
+    }
+  } catch (err: any) {
+    att.status = 'error';
+    att.error = err.message;
+    showNotification(`附件解析失败: ${err.message}`, 'error');
+  }
+}
+
+/** 移除指定附件 */
+function removeAttachment(attId: string) {
+  attachments.value = attachments.value.filter(a => a.id !== attId);
+}
+
+// ========== 图片附件（视觉识别工具） ==========
+
+/** 单次对话图片数量上限 */
+const MAX_IMAGES = 5;
+
+/** 点击图片上传按钮，弹出图片选择对话框 */
+async function selectImageFiles() {
+  if (!showImageButton.value) return;
+
+  const imageCount = attachments.value.filter(a => a.isImage).length;
+  if (imageCount >= MAX_IMAGES) {
+    showNotification(`最多上传 ${MAX_IMAGES} 张图片`, 'error');
+    return;
+  }
+
+  try {
+    const result = await window.electron.attachment.selectImages();
+    if (!result.success || result.canceled || !result.files) return;
+
+    for (const file of result.files) {
+      const att: Attachment = {
+        id: Date.now().toString() + Math.random().toString(36).slice(2, 6),
+        fileName: file.name,
+        fileType: 'image',
+        fileSize: file.size,
+        content: '',
+        charCount: 0,
+        status: 'loading',
+        isImage: true,
+      };
+      attachments.value.push(att);
+      // 异步读取图片 base64 + 客户端压缩
+      readImageAttachment(att.id, file.path);
+    }
+  } catch (err: any) {
+    showNotification('选择图片失败: ' + err.message, 'error');
+  }
+}
+
+/** 读取图片文件为 base64，并执行客户端压缩 */
+async function readImageAttachment(attId: string, filePath: string) {
+  const att = attachments.value.find(a => a.id === attId);
+  if (!att) return;
+
+  try {
+    const result = await window.electron.attachment.readImage(filePath);
+    if (result.success && result.base64 && result.mime) {
+      // 客户端压缩：缩放至最长边 2048px + JPEG 重新编码
+      const compressed = await compressImage(result.base64, result.mime);
+      att.imageBase64 = compressed.base64;
+      att.imageMime = compressed.mime;
+      att.imagePreview = `data:${compressed.mime};base64,${compressed.base64}`;
+      att.fileSize = result.size ?? 0;
+      att.status = 'ready';
+    } else {
+      att.status = 'error';
+      att.error = result.error || '图片读取失败';
+      showNotification(`图片读取失败: ${result.error}`, 'error');
+    }
+  } catch (err: any) {
+    att.status = 'error';
+    att.error = err.message;
+    showNotification(`图片读取失败: ${err.message}`, 'error');
+  }
+}
+
+/**
+ * 客户端图片压缩：缩放至最长边 2048px，重新编码为 JPEG
+ * - 大幅减小 base64 体积，降低视觉模型 API 调用延迟
+ * - GIF 保持原样（避免破坏动图帧）
+ * - 压缩失败时回退原图
+ */
+const COMPRESS_MAX_EDGE = 2048;
+const COMPRESS_QUALITY = 0.85;
+
+async function compressImage(
+  base64: string,
+  mime: string
+): Promise<{ base64: string; mime: string }> {
+  // GIF 不压缩（保留动图帧）
+  if (mime === 'image/gif') {
+    return { base64, mime };
+  }
+
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        const maxEdge = Math.max(width, height);
+        if (maxEdge > COMPRESS_MAX_EDGE) {
+          const scale = COMPRESS_MAX_EDGE / maxEdge;
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ base64, mime });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', COMPRESS_QUALITY);
+        const newBase64 = dataUrl.split(',')[1];
+        resolve({ base64: newBase64, mime: 'image/jpeg' });
+      } catch {
+        // 压缩失败时回退原图
+        resolve({ base64, mime });
+      }
+    };
+    img.onerror = () => reject(new Error('图片加载失败'));
+    img.src = `data:${mime};base64,${base64}`;
+  });
+}
+
+/** 获取附件类型图标 */
+function getAttachmentIcon(fileType: string): string {
+  const iconMap: Record<string, string> = {
+    'pdf': '📕', 'docx': '📘', 'markdown': '📝', 'text': '📄',
+    'csv': '📊', 'json': '📋', 'code': '💻', 'xml': '📋',
+    'yaml': '📋',
+  };
+  return iconMap[fileType] || '📎';
+}
+
+/** 格式化文件大小显示 */
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return bytes + 'B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + 'KB';
+  return (bytes / 1024 / 1024).toFixed(1) + 'MB';
+}
+
+async function loadActiveModelInfo() {
+  try {
+    const rows = await window.electron.db.query('SELECT id, name, models FROM llm_providers WHERE is_active = 1 LIMIT 1');
+    if (rows && rows.length > 0) {
+      const row = rows[0];
+      providerId.value = row.id;
+      providerName.value = row.name.toUpperCase();
+      
+      let parsedModels: string[] = [];
+      try {
+        parsedModels = JSON.parse(row.models);
+      } catch (e) { /* ignore */ }
+      
+      if (Array.isArray(parsedModels) && parsedModels.length > 0) {
+        availableModels.value = parsedModels;
+        
+        // Restore last used model
+        const stored = localStorage.getItem(`last_model_${row.id}`);
+        if (stored && parsedModels.includes(stored)) {
+          currentModel.value = stored;
+        } else {
+          currentModel.value = parsedModels[0];
+        }
+      } else {
+        availableModels.value = [];
+        currentModel.value = 'Default';
+      }
+    } else {
+      providerName.value = 'NO ACTIVE PROVIDER';
+      currentModel.value = '';
+      availableModels.value = [];
+    }
+  } catch (err) {
+    console.error('Failed to load active model:', err);
+    providerName.value = 'ERROR';
+  }
+}
+
+async function loadActiveProfile() {
+  try {
+    const active = await window.electron.profile.active();
+    if (active) {
+      activeProfileName.value = active.name;
+      activeProfileAvatar.value = active.avatar || '🤖';
+    }
+  } catch (err) {
+    console.error('Failed to load active profile:', err);
+  }
+}
+
+function toggleModelSelector() {
+  if (availableModels.value.length > 1) {
+    showModelSelector.value = !showModelSelector.value;
+  }
+}
+
+function closeDropdown(e: Event) {
+  const target = e.target as HTMLElement;
+  if (showModelSelector.value && !target.closest('.model-info')) {
+    showModelSelector.value = false;
+  }
+}
+
+function selectModel(model: string) {
+  currentModel.value = model;
+  showModelSelector.value = false;
+  if (providerId.value) {
+    localStorage.setItem(`last_model_${providerId.value}`, model);
+  }
+}
+
+// Scroll to bottom helper
+function scrollToBottom() {
+  nextTick(() => {
+    if (messagesContainerRef.value) {
+      messagesContainerRef.value.scrollTo({
+        top: messagesContainerRef.value.scrollHeight,
+        behavior: 'smooth'
+      });
+    }
+  });
+}
+
+async function handleGlobalClick(e: MouseEvent) {
+  const target = e.target as HTMLElement;
+
+  // 拦截普通 <a> 标签点击，阻止窗口内导航导致白屏
+  const anchorEl = target.closest('a') as HTMLAnchorElement | null;
+  if (anchorEl) {
+    const href = anchorEl.getAttribute('href') || '';
+    // note-link 和 wikilink 由下方专门处理，此处跳过
+    if (!anchorEl.classList.contains('note-link') && !anchorEl.classList.contains('wikilink') && href && href !== '#') {
+      e.preventDefault();
+      e.stopPropagation();
+      // 使用系统默认浏览器打开外部链接
+      try {
+        await window.electron.browser.openExternal(href);
+      } catch {
+        // fallback: 如果 shell API 不可用，不做任何操作
+        console.warn('无法打开外部链接:', href);
+      }
+      return;
+    }
+  }
+
+  // 处理 note-link 点击（行内代码中的 .md 路径、note:// 协议链接）
+  const noteLink = target.closest('.note-link') as HTMLElement | null;
+  if (noteLink) {
+    const notePath = noteLink.getAttribute('data-note-path');
+    if (notePath) {
+      e.preventDefault();
+      e.stopPropagation();
+      // 校验笔记路径是否存在，避免跳转到不存在的路径导致白屏
+      try {
+        const res = await window.electron.vault.readNote(notePath);
+        if (res.success && res.data) {
+          window.dispatchEvent(new CustomEvent('navigate-to-note', { detail: notePath }));
+        } else {
+          // 路径不存在，尝试按标题搜索
+          const fileName = notePath.split('/').pop() || notePath;
+          const titleName = fileName.replace(/\.md$/i, '');
+          const searchRes = await window.electron.vault.findByTitle(titleName);
+          if (searchRes.success && searchRes.path) {
+            window.dispatchEvent(new CustomEvent('navigate-to-note', { detail: searchRes.path }));
+          } else {
+            showNotification(`未找到笔记: ${notePath}`, 'error');
+          }
+        }
+      } catch {
+        showNotification(`未找到笔记: ${notePath}`, 'error');
+      }
+      return;
+    }
+  }
+
+  // 处理 wikilink 点击，跳转到笔记仓库
+  if (target.classList.contains('wikilink') || target.closest('.wikilink')) {
+     const el = (target.classList.contains('wikilink') ? target : target.closest('.wikilink')) as HTMLElement;
+     const noteTitle = el.getAttribute('data-title');
+     if (noteTitle) {
+        e.preventDefault();
+        e.stopPropagation();
+        // wikilink 存的是标题，需要解析为路径
+        try {
+          const res = await window.electron.vault.findByTitle(noteTitle);
+          if (res.success && res.path) {
+            window.dispatchEvent(new CustomEvent('navigate-to-note', { detail: res.path }));
+          } else {
+            showNotification(`未找到笔记: ${noteTitle}`, 'error');
+          }
+        } catch {
+          showNotification(`未找到笔记: ${noteTitle}`, 'error');
+        }
+     }
+  }
+}
+
+onMounted(() => {
+  // 加载快捷指令
+  quickCommandStore.loadCommands();
+  loadActiveModelInfo();
+  loadActiveProfile();
+  checkVaultStatus();
+  // Check periodically every 30s
+  const intervalId = setInterval(checkVaultStatus, 30000);
+
+  window.addEventListener('provider-updated', loadActiveModelInfo);
+  window.addEventListener('profile-updated', loadActiveProfile);
+  document.addEventListener('click', closeDropdown);
+  document.addEventListener('click', handleGlobalClick);
+
+  // Listen for chunks from main process
+  window.electron.llm.onChunk((chunk) => {
+    // Check if we are still on the same session
+    if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
+      return; 
+    }
+
+    // 每次收到内容输出时重置安全超时，防止长时间流式输出触发误超时
+    resetSafetyTimer();
+
+    const lastMsg = messages.value[messages.value.length - 1];
+    if (lastMsg && lastMsg.role === 'assistant') {
+      lastMsg.content += chunk;
+      scrollToBottom();
+    }
+  });
+
+  // 监听 Agent 执行步骤
+  window.electron.llm.onAgentStatus((status) => {
+    if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
+      return;
+    }
+
+    // ★ 处理 HITL 请求：暂停安全超时，展示交互面板
+    if (status.type === 'hitl_request' && status.hitl) {
+      hitlRequest.value = status.hitl;
+      hitlInputValue.value = status.hitl.defaultInput || '';
+      hitlSelectedOption.value = '';
+      // HITL 等待期间不重置安全超时，避免用户还在思考时触发超时
+      // 仍将步骤加入追踪
+      currentAgentSteps.value.push(status);
+      const lastMsg = messages.value[messages.value.length - 1];
+      if (lastMsg && lastMsg.role === 'assistant') {
+        lastMsg.agentSteps = [...currentAgentSteps.value];
+      }
+      scrollToBottom();
+      return;
+    }
+
+    // ★ 处理 HITL 响应完成：记录步骤
+    if (status.type === 'hitl_response') {
+      currentAgentSteps.value.push(status);
+      const lastMsg = messages.value[messages.value.length - 1];
+      if (lastMsg && lastMsg.role === 'assistant') {
+        lastMsg.agentSteps = [...currentAgentSteps.value];
+      }
+      scrollToBottom();
+      return;
+    }
+
+    // ★ P1 进度反馈：工具执行心跳，不堆积步骤，只更新执行时长
+    // 心跳期间重置安全超时，避免长时间工具调用触发误超时
+    if (status.type === 'tool_progress') {
+      resetSafetyTimer();
+      currentToolElapsed.value = status.elapsed ?? null;
+      scrollToBottom();
+      return;
+    }
+
+    // 每次收到 Agent 步骤事件时重置安全超时，防止慢速工具调用触发误超时
+    // HITL 等待期间不调用 resetSafetyTimer（上面已提前 return）
+    resetSafetyTimer();
+    // tool_call / tool_result 时重置工具执行时长追踪
+    if (status.type === 'tool_call' || status.type === 'tool_result') {
+      currentToolElapsed.value = null;
+    }
+    currentAgentSteps.value.push(status);
+    // 更新当前 assistant 消息的 agentSteps
+    const lastMsg = messages.value[messages.value.length - 1];
+    if (lastMsg && lastMsg.role === 'assistant') {
+      lastMsg.agentSteps = [...currentAgentSteps.value];
+    }
+    scrollToBottom();
+  });
+
+  window.electron.llm.onDone(() => {
+    setLoading(false);
+    // Save assistant message
+    const lastMsg = messages.value[messages.value.length - 1];
+    const currentSession = generatingSessionId.value;
+
+    if (lastMsg && lastMsg.role === 'assistant' && currentSession) {
+       window.electron.history.saveMessage(currentSession, 'assistant', lastMsg.content)
+         .then(() => {
+            // Check if we should auto-generate a smart title
+            // Condition: 2 messages (User + Assistant) and it's a new conversation
+            if (messages.value.length === 2 && currentSession) {
+               generateSmartTitle(currentSession, messages.value);
+            }
+         })
+         .catch(err => console.error('Failed to save assistant message', err));
+    }
+    generatingSessionId.value = null;
+    // 清空 Agent 步骤追踪
+    currentAgentSteps.value = [];
+    // 清空工具执行时长追踪
+    currentToolElapsed.value = null;
+    // 清理视觉图片缓存（Agent 模式下发送消息时缓存的图片 base64）
+    if (pendingVisionImageIds.value.length > 0) {
+      // 展开为纯数组，避免 IPC 结构化克隆 Proxy 失败
+      window.electron.vision.clearCache([...pendingVisionImageIds.value]).catch((err: any) => {
+        console.error('[ChatWindow] Failed to clear vision image cache:', err);
+      });
+      pendingVisionImageIds.value = [];
+    }
+    // 回复完成后自动聚焦输入框，方便用户继续对话
+    // 必须等 nextTick，因为 setLoading(false) 后 DOM 才移除 disabled 属性
+    nextTick(() => {
+      if (inputRef.value) {
+        inputRef.value.focus();
+      }
+    });
+  });
+
+  onUnmounted(() => {
+    clearInterval(intervalId);
+    // 清理安全超时计时器
+    if (loadingSafetyTimer) {
+      clearTimeout(loadingSafetyTimer);
+      loadingSafetyTimer = null;
+    }
+    window.removeEventListener('provider-updated', loadActiveModelInfo);
+    window.removeEventListener('profile-updated', loadActiveProfile);
+    document.removeEventListener('click', closeDropdown);
+    document.removeEventListener('click', handleGlobalClick);
+    window.electron.llm.removeListener('llm-chunk');
+    window.electron.llm.removeListener('llm-done');
+    window.electron.llm.removeListener('agent-status');
+  });
+});
+
+// 动态调整 textarea 高度，最多 6 行（原为 3 行，输入较长内容时体验不佳）
+function adjustTextareaHeight() {
+  if (!inputRef.value) return;
+
+  const textarea = inputRef.value;
+
+  // 重置高度以获取正确的 scrollHeight
+  textarea.style.height = 'auto';
+
+  // 计算单行高度
+  const lineHeight = parseInt(getComputedStyle(textarea).lineHeight) || 22;
+  const maxHeight = lineHeight * 6;
+  const padding = parseInt(getComputedStyle(textarea).paddingTop) + parseInt(getComputedStyle(textarea).paddingBottom);
+
+  // 设置新高度，不超过 6 行
+  const newHeight = Math.min(textarea.scrollHeight, maxHeight + padding);
+  textarea.style.height = `${newHeight}px`;
+
+  // 如果超过 6 行，显示滚动条
+  textarea.style.overflowY = textarea.scrollHeight > maxHeight + padding ? 'auto' : 'hidden';
+}
+
+// 重置 textarea 高度到单行
+function resetTextareaHeight() {
+  if (!inputRef.value) return;
+  
+  inputRef.value.style.height = 'auto';
+  inputRef.value.style.overflowY = 'hidden';
+}
+
+function handleInput(e: Event) {
+  const target = e.target as HTMLTextAreaElement;
+  const val = target.value;
+  const cursor = target.selectionStart || 0;
+  
+  // 动态调整 textarea 高度，最多 3 行
+  adjustTextareaHeight();
+  
+  // Check if cursor is after a '#'
+  const lastHashIndex = val.lastIndexOf('#', cursor - 1);
+  const slashIndex = val.lastIndexOf('/', cursor - 1);
+  
+  if (lastHashIndex !== -1 && (cursor - lastHashIndex) <= 15) {
+    // Show suggestions for notes
+    // Simple positioning (rough approximation, can be improved with canvas measurement)
+    // For now, fixed position relative to input area or just above input
+    
+    // Simulate searching for notes (mock data for now or we can implement real search later)
+    // Actually we don't have a real-time search API for suggestions yet, 
+    // but user asked for '#' suggestions previously.
+    // For now let's just show some recently used or a hint.
+    // Or if we want to support note search:
+    // We can call search API with debounce.
+    
+    // Re-using the logic from previous implementation if any, or defining it now.
+    // Based on previous code context, it seems we might need to populate suggestions.
+    // Let's assume we want to trigger suggestions.
+    
+    showCommandSuggestions.value = true;
+    activeSuggestionIndex.value = 0;
+    
+    // Let's fetch some suggestions if we have a keyword
+    const keyword = val.substring(lastHashIndex + 1, cursor);
+    if (keyword.length > 0) {
+       // Ideally: debounce fetch suggestions
+       // For now: just show current note as option if available
+       suggestions.value = [
+          { label: 'Current Note', value: '#CurrentNote', type: 'context' }
+       ];
+    } else {
+       suggestions.value = [
+          { label: 'Current Note', value: '#CurrentNote', type: 'context' }
+       ];
+    }
+
+  } else if (slashIndex !== -1 && (cursor - slashIndex) <= 15 && val.trim().startsWith('/')) {
+    // 从 QuickCommandStore 动态加载指令建议
+    showCommandSuggestions.value = true;
+    activeSuggestionIndex.value = 0;
+    
+    const keyword = val.substring(slashIndex + 1, cursor).toLowerCase();
+    
+    // 从 Store 获取已启用的指令列表
+    const commandSuggestions = quickCommandStore.suggestions;
+    const filtered = keyword
+      ? commandSuggestions.filter(c => c.value.toLowerCase().includes('/' + keyword) || c.label.toLowerCase().includes(keyword))
+      : commandSuggestions;
+    
+    suggestions.value = filtered.map(c => ({
+      label: c.label,
+      value: c.value,
+      type: 'command' as const,
+      command: c.command,
+    }));
+    
+    if (suggestions.value.length === 0) {
+      showCommandSuggestions.value = false;
+    }
+
+  } else {
+    showCommandSuggestions.value = false;
+  }
+}
+
+function selectSuggestion(suggestion: { label: string; value: string; type?: string; command?: QuickCommand }) {
+  const val = inputValue.value;
+  const cursor = (document.querySelector('.input-field') as HTMLTextAreaElement).selectionStart || 0;
+  
+  // Check what triggered this
+  const lastHashIndex = val.lastIndexOf('#', cursor - 1);
+  const slashIndex = val.lastIndexOf('/', cursor - 1);
+  
+  let triggerChar = '';
+  let triggerIndex = -1;
+  
+  if (suggestion.type === 'command') {
+     triggerChar = '/';
+     triggerIndex = slashIndex;
+  } else {
+     triggerChar = '#';
+     triggerIndex = lastHashIndex;
+  }
+
+  if (triggerIndex !== -1) {
+    const before = val.substring(0, triggerIndex);
+    const after = val.substring(cursor);
+
+    // 检查是否为多变量指令，如果是则切换到结构化表单
+    if (suggestion.type === 'command' && suggestion.command) {
+      const userVars = suggestion.command.variables.filter(v => !isSystemVariable(v.name));
+      if (userVars.length > 1) {
+        // 多变量指令：切换到结构化表单
+        activeCommandForm.value = {
+          command: suggestion.command,
+          values: {},
+        };
+        inputValue.value = '';
+        showCommandSuggestions.value = false;
+        return;
+      }
+    }
+    
+    // 单变量 / 无变量 / #context：替换输入内容
+    inputValue.value = before + suggestion.value + after;
+    
+    showCommandSuggestions.value = false;
+    
+    // Focus back
+    nextTick(() => {
+      if (inputRef.value) {
+        inputRef.value.focus();
+        const newCursorPos = before.length + suggestion.value.length;
+        inputRef.value.setSelectionRange(newCursorPos, newCursorPos);
+      }
+    });
+  }
+}
+
+function handleInputKeydown(e: KeyboardEvent) {
+  if (showCommandSuggestions.value) {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeSuggestionIndex.value = (activeSuggestionIndex.value - 1 + suggestions.value.length) % suggestions.value.length;
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeSuggestionIndex.value = (activeSuggestionIndex.value + 1) % suggestions.value.length;
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      selectSuggestion(suggestions.value[activeSuggestionIndex.value]);
+    } else if (e.key === 'Escape') {
+      showCommandSuggestions.value = false;
+    }
+  } else if (e.key === 'Enter' && !e.shiftKey) {
+    // Enter 键发送消息，Shift+Enter 换行
+    e.preventDefault();
+    sendMessage();
+  }
+}
+
+/**
+ * 执行快捷指令：渲染 prompt 模板并发送到 LLM
+ * 使用 QuickCommandStore.executeCommand 统一处理变量解析和系统变量填充
+ */
+async function executeQuickCommand(command: QuickCommand, rawInput: string) {
+  // 提取用户输入中 /trigger 之后的内容
+  const userInput = rawInput.replace(new RegExp(`^/${command.trigger}\\s*`), '').trim();
+
+  try {
+    // 通过 Store 统一渲染 prompt（自动处理变量解析和系统变量填充）
+    const renderedPrompt = await quickCommandStore.executeCommand(command, userInput);
+
+    // 添加用户消息（显示指令名）
+    messages.value.push({
+      id: Date.now().toString(),
+      role: 'user',
+      content: `/${command.trigger}${userInput ? ' ' + userInput : ''}`,
+    });
+    inputValue.value = '';
+    resetTextareaHeight();
+    setLoading(true);
+    scrollToBottom();
+
+    // 添加空的 assistant 消息用于流式填充
+    messages.value.push({
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: '',
+    });
+
+    // 使用流式 API 发送渲染后的 prompt
+    const apiMessages = [{ role: 'user', content: renderedPrompt }];
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true);
+
+    if (!result.success) {
+      messages.value.pop();
+      messages.value.push({
+        id: Date.now().toString(),
+        role: 'assistant',
+        content: `指令执行失败：${result.error}`,
+      });
+      showNotification('指令执行失败', 'error');
+    }
+    // 流式响应由 onChunk/onDone 回调处理
+  } catch (err: any) {
+    messages.value.push({
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: `指令执行失败：${err.message}`,
+    });
+    showNotification('指令执行失败', 'error');
+  } finally {
+    setLoading(false);
+    scrollToBottom();
+  }
+}
+
+/**
+ * 提交多变量结构化表单
+ * 使用 QuickCommandStore.executeCommand 统一处理系统变量填充
+ */
+async function submitCommandForm() {
+  if (!activeCommandForm.value) return;
+  const { command, values } = activeCommandForm.value;
+
+  // 验证所有用户变量已填写
+  const userVars = command.variables.filter(v => !isSystemVariable(v.name));
+  for (const v of userVars) {
+    if (!values[v.name]?.trim()) {
+      showNotification(`请填写变量: ${v.description || v.name}`, 'error');
+      return;
+    }
+  }
+
+  try {
+    // 通过 Store 统一渲染 prompt（自动处理系统变量填充）
+    const renderedPrompt = await quickCommandStore.executeCommand(command, '', values);
+
+    // 添加用户消息
+    messages.value.push({
+      id: Date.now().toString(),
+      role: 'user',
+      content: `/${command.trigger}`,
+    });
+    activeCommandForm.value = null;
+    setLoading(true);
+    scrollToBottom();
+
+    // 添加空的 assistant 消息用于流式填充
+    messages.value.push({
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: '',
+    });
+
+    // 使用流式 API 发送渲染后的 prompt
+    const apiMessages = [{ role: 'user', content: renderedPrompt }];
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true);
+
+    if (!result.success) {
+      messages.value.pop();
+      messages.value.push({
+        id: Date.now().toString(),
+        role: 'assistant',
+        content: `指令执行失败：${result.error}`,
+      });
+      showNotification('指令执行失败', 'error');
+    }
+  } catch (err: any) {
+    messages.value.push({
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: `指令执行失败：${err.message}`,
+    });
+    showNotification('指令执行失败', 'error');
+  } finally {
+    setLoading(false);
+    scrollToBottom();
+  }
+}
+
+/** 取消结构化表单 */
+function cancelCommandForm() {
+  activeCommandForm.value = null;
+}
+
+async function sendMessage() {
+  const content = inputValue.value.trim();
+  if (!content || isLoading.value) return;
+
+  // 快捷指令处理：匹配 /trigger 格式
+  if (content.startsWith('/')) {
+    if (!userStore.isPremium) {
+      showActivationModal.value = true;
+      return;
+    }
+
+    const matchedCommand = quickCommandStore.matchCommand(content);
+    if (matchedCommand) {
+      await executeQuickCommand(matchedCommand, content);
+      return;
+    }
+    // 未匹配到指令，继续正常发送（用户可能输入的是普通文本以 / 开头）
+  }
+
+  let currentId = props.sessionId;
+
+  // Create session if needed
+  if (!currentId) {
+    try {
+      const title = content.slice(0, 30) + (content.length > 30 ? '...' : '');
+      const session = await window.electron.history.createSession(title);
+      currentId = session.id;
+      generatingSessionId.value = currentId;
+      emit('session-created', session.id);
+    } catch (err: any) {
+      console.error(err);
+      showNotification('Failed to create session: ' + err.message, 'error');
+      return;
+    }
+  } else {
+    generatingSessionId.value = currentId;
+  }
+
+  // Process Context Injection
+  let contextInjection = '';
+  if (content.includes('#CurrentNote') && selectedNotePath.value) {
+    try {
+      const noteRes = await window.electron.vault.readNote(selectedNotePath.value);
+      if (noteRes.success && noteRes.data) {
+        contextInjection = `\n\n[Context from Note: ${noteRes.data.title}]\n${noteRes.data.content}\n[End Context]\n`;
+      } else {
+        showNotification('无法获取当前笔记: ' + noteRes.error, 'error');
+      }
+    } catch (err: any) {
+      console.error(err);
+    }
+  }
+
+  // Process Attachment Injection（将附件内容拼接到上下文中）
+  // 区分文本附件与图片附件：文本走拼接，图片走主进程缓存 + 占位符
+  const readyAttachments = attachments.value.filter(a => a.status === 'ready');
+  const readyTextAttachments = readyAttachments.filter(a => !a.isImage);
+  const readyImages = readyAttachments.filter(a => a.isImage);
+
+  let attachmentInjection = '';
+  const attachmentMetas: AttachmentMeta[] = [];
+
+  // 文本附件：拼接到上下文
+  if (readyTextAttachments.length > 0) {
+    attachmentInjection = '\n\n--- Attached Files ---\n';
+    for (const att of readyTextAttachments) {
+      attachmentInjection += `\n[File: ${att.fileName}]\n${att.content}\n`;
+      attachmentMetas.push({
+        fileName: att.fileName,
+        fileType: att.fileType,
+        fileSize: att.fileSize,
+        charCount: att.charCount,
+      });
+    }
+    attachmentInjection += '\n--- End Attached Files ---\n';
+  }
+
+  // 图片附件：添加元数据（用于历史消息展示）
+  for (const img of readyImages) {
+    attachmentMetas.push({
+      fileName: img.fileName,
+      fileType: 'image',
+      fileSize: img.fileSize,
+      charCount: 0,
+      isImage: true,
+      imagePreview: img.imagePreview,
+    });
+  }
+
+  // 图片：缓存到主进程，生成占位符注入到 content（Agent 常驻，占位符由 vision_analyze 工具消费）
+  let imagePlaceholderInjection = '';
+  pendingVisionImageIds.value = [];
+  if (readyImages.length > 0) {
+    const imagePlaceholders: string[] = [];
+    for (const img of readyImages) {
+      if (!img.imageBase64 || !img.imageMime) continue;
+      try {
+        const cacheResult = await window.electron.vision.cacheImage(
+          img.imageBase64,
+          img.imageMime,
+          img.fileName
+        );
+        if (cacheResult.success && cacheResult.imageId) {
+          img.imageId = cacheResult.imageId;
+          pendingVisionImageIds.value.push(cacheResult.imageId);
+          imagePlaceholders.push(`[Image: ${cacheResult.imageId}, ${img.fileName}]`);
+        }
+      } catch (err) {
+        console.error('[ChatWindow] Failed to cache image:', err);
+      }
+    }
+    if (imagePlaceholders.length > 0) {
+      imagePlaceholderInjection =
+        '\n\n[用户上传了以下图片，需要识别时请调用 vision_analyze 工具]\n' +
+        imagePlaceholders.join('\n');
+    }
+  }
+  
+  // Add user message (UI shows original input)
+  messages.value.push({
+    id: Date.now().toString(),
+    role: 'user',
+    content: content,
+    attachments: attachmentMetas.length > 0 ? attachmentMetas : undefined,
+  });
+  
+  // Save User Message to DB（含附件元数据）
+  try {
+    const userMetadata = attachmentMetas.length > 0 ? { attachments: attachmentMetas } : undefined;
+    await window.electron.history.saveMessage(currentId, 'user', content, userMetadata);
+  } catch (err) {
+    console.error('Failed to save user message', err);
+  }
+  
+  inputValue.value = '';
+  resetTextareaHeight();
+  // 发送后清空附件列表
+  attachments.value = [];
+  setLoading(true);
+  scrollToBottom();
+
+  // Create empty assistant message for streaming
+  messages.value.push({
+    id: (Date.now() + 1).toString(),
+    role: 'assistant',
+    content: '',
+    agentSteps: [],
+  });
+
+  // 清空步骤追踪（Agent 模式常驻）
+  currentAgentSteps.value = [];
+  currentToolElapsed.value = null;
+
+  try {
+    // Convert messages to API format
+    // For the last message, we append the context if it exists
+    const apiMessages = messages.value.slice(0, -1).map(m => ({
+      role: m.role,
+      content: m.content
+    }));
+
+    // Check if the last user message needs context injection for the API call
+    const lastUserMsg = apiMessages[apiMessages.length - 1];
+    if (lastUserMsg && lastUserMsg.role === 'user') {
+      if (contextInjection) {
+        lastUserMsg.content += contextInjection;
+      }
+      if (attachmentInjection) {
+        lastUserMsg.content += attachmentInjection;
+      }
+      if (imagePlaceholderInjection) {
+        lastUserMsg.content += imagePlaceholderInjection;
+      }
+    }
+
+    // Start streaming (using default active provider)
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true);
+    
+    if (!result.success) {
+      messages.value.pop();
+      messages.value.push({
+        id: Date.now().toString(),
+        role: 'assistant',
+        content: `Error: ${result.error}`
+      });
+      setLoading(false);
+      generatingSessionId.value = null;
+    }
+    // 成功时 isLoading 由 onDone 回调重置，安全超时作为兜底
+  } catch (err: any) {
+    console.error(err);
+    messages.value.pop();
+    messages.value.push({
+      id: Date.now().toString(),
+      role: 'assistant',
+      content: `Error: ${err.message}`
+    });
+    setLoading(false);
+    generatingSessionId.value = null;
+  }
+}
+
+async function saveToActiveNote(content: string) {
+  if (!selectedNotePath.value) {
+    showNotification('请先选择对话笔记', 'error');
+    return;
+  }
+  try {
+    const res = await window.electron.vault.appendToNote(selectedNotePath.value, content);
+    if (res.success) {
+      showNotification('已追加到当前笔记');
+    } else {
+      showNotification('保存失败: ' + res.error, 'error');
+    }
+  } catch (err: any) {
+    showNotification('保存失败: ' + err.message, 'error');
+  }
+}
+
+async function saveToNewNote(content: string) {
+  const title = await openInputModal('保存为新笔记', '请输入笔记标题');
+  if (!title) return;
+
+  try {
+    const res = await window.electron.vault.createNote(title, content);
+    if (res.success) {
+      showNotification('已保存为新笔记');
+    } else {
+      showNotification('保存失败: ' + res.error, 'error');
+    }
+  } catch (err: any) {
+    showNotification('保存失败: ' + err.message, 'error');
+  }
+}
+
+// 复制消息内容到系统剪贴板
+// 优先使用 navigator.clipboard API；若不可用（部分 Electron 上下文隔离场景）则回退到 execCommand
+async function copyMessage(content: string) {
+  try {
+    await navigator.clipboard.writeText(content);
+    showNotification('已复制到剪贴板');
+  } catch (err: any) {
+    // 回退方案：临时创建 textarea 触发 execCommand('copy')
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = content;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        showNotification('已复制到剪贴板');
+      } else {
+        showNotification('复制失败，请手动选择文本复制', 'error');
+      }
+    } catch (e: any) {
+      showNotification('复制失败: ' + e.message, 'error');
+    }
+  }
+}
+
+async function importNoteAsContext() {
+  const notePath = await openInputModal('导入上下文', '请输入笔记路径（相对仓库根目录）');
+  if (!notePath) return;
+
+  try {
+    const res = await window.electron.vault.readNote(notePath);
+    if (!res.success || !res.data) {
+      showNotification('读取失败: ' + res.error, 'error');
+      return;
+    }
+    messages.value.push({
+      id: Date.now().toString(),
+      role: 'assistant',
+      content: `从笔记 \`${notePath}\` 导入的内容：\n\n${res.data.content}`,
+    });
+    scrollToBottom();
+  } catch (err: any) {
+    console.error(err);
+    showNotification('读取失败: ' + err.message, 'error');
+  }
+}
+
+async function generateSmartTitle(sessionId: string, currentMessages: Message[]) {
+  try {
+    const conversationText = currentMessages
+      .map(m => `${m.role.toUpperCase()}: ${m.content}`)
+      .join('\n\n');
+      
+    const prompt = `Based on the following conversation, generate a short, concise, and descriptive title (max 5-8 words).
+    Do NOT use special characters like '#', '*', or markdown.
+    Return ONLY the title text.
+    
+    Conversation:
+    ${conversationText}`;
+    
+    const res = await window.electron.llm.chatOnce('default', [{ role: 'user', content: prompt }]);
+    
+    if (res.success && res.content) {
+      let newTitle = res.content.trim();
+      newTitle = newTitle.replace(/^["']|["']$/g, '');
+      
+      await window.electron.history.updateSessionTitle(sessionId, newTitle);
+      window.dispatchEvent(new CustomEvent('session-title-updated', { detail: { id: sessionId, title: newTitle } }));
+    }
+  } catch (err) {
+    console.error('Failed to auto-generate title', err);
+  }
+}
+
+// Agent 进度文本
+function getAgentProgressText(): string {
+  const steps = currentAgentSteps.value;
+  if (steps.length === 0) return 'Agent 思考中...';
+
+  const lastStep = steps[steps.length - 1];
+  switch (lastStep.type) {
+    case 'thinking':
+      return `Agent 思考中 (Step ${lastStep.step})...`;
+    case 'tool_call': {
+      // ★ P1 进度反馈：工具执行中时附加已执行时长，让用户知道还在跑
+      const toolLabel = getToolDisplayName(lastStep.tool || '');
+      if (currentToolElapsed.value !== null) {
+        const seconds = Math.round(currentToolElapsed.value / 1000);
+        return `调用工具: ${toolLabel}...（已 ${seconds}s）`;
+      }
+      return `调用工具: ${toolLabel}...`;
+    }
+    case 'tool_result':
+      return `工具 ${getToolDisplayName(lastStep.tool || '')} 执行完成`;
+    case 'hitl_request':
+      return `等待用户确认: ${getToolDisplayName(lastStep.tool || '')}`;
+    case 'hitl_response':
+      return `用户已响应 ${getToolDisplayName(lastStep.tool || '')}`;
+    case 'reasoning':
+      return `推理思考中 (Step ${lastStep.step})...`;
+    case 'error':
+      return `Agent 出错: ${lastStep.content || '未知错误'}`;
+    default:
+      return 'Agent 处理中...';
+  }
+}
+
+// 工具名称友好显示
+function getToolDisplayName(toolName: string): string {
+  const nameMap: Record<string, string> = {
+    'current_time': '获取时间',
+    'open_current_note': '读取当前笔记',
+    'update_current_note': '更新当前笔记',
+    'create_new_note': '创建新笔记',
+    'search_note': '搜索笔记',
+    'open_note': '打开笔记',
+    'search_knowledge_base': '搜索知识库',
+    'get_knowledge_note': '获取知识库笔记',
+    'list_knowledge_folders': '列出知识库目录',
+  };
+  return nameMap[toolName] || toolName;
+}
+
+// Agent 步骤图标
+function getStepIcon(step: AgentStepDisplay): string {
+  switch (step.type) {
+    case 'thinking': return '💭';
+    case 'tool_call': return '🔧';
+    case 'tool_result': return '📋';
+    case 'hitl_request': return '🔒';
+    case 'hitl_response': return '✅';
+    case 'reasoning': return '🧠';
+    case 'error': return '❌';
+    default: return '•';
+  }
+}
+
+// Agent 步骤描述文本
+function getStepDescription(step: AgentStepDisplay): string {
+  switch (step.type) {
+    case 'thinking':
+      return `思考中... (Step ${step.step})`;
+    case 'reasoning': {
+      // 推理内容预览：截断到 80 字，避免摘要过长
+      const text = step.reasoning || '';
+      const preview = text.length > 80 ? text.substring(0, 80) + '...' : text;
+      return `推理思考 (Step ${step.step}): ${preview}`;
+    }
+    case 'tool_call':
+      return `调用 ${getToolDisplayName(step.tool || '')}`;
+    case 'tool_result': {
+      const result = step.result || '';
+      const preview = result.length > 80 ? result.substring(0, 80) + '...' : result;
+      return `${getToolDisplayName(step.tool || '')} → ${preview}`;
+    }
+    case 'hitl_request':
+      return `等待用户确认: ${getToolDisplayName(step.tool || '')}`;
+    case 'hitl_response':
+      return `用户${(step as any).approved ? '确认' : '拒绝'}了 ${getToolDisplayName(step.tool || '')}`;
+    case 'error':
+      return `错误: ${step.content || '未知'}`;
+    default:
+      return '...';
+  }
+}
+
+// 切换 Agent 步骤面板展开/折叠
+function toggleAgentSteps(msg: Message) {
+  // 使用消息 id 作为 key 来追踪展开状态
+  // 简单实现：直接修改消息对象的 _expanded 属性
+  (msg as any)._stepsExpanded = !(msg as any)._stepsExpanded;
+}
+</script>
+
+<template>
+  <div class="chat-window">
+    <header class="status-header">
+      <div class="status-left">
+        <div class="profile-info-header">
+          <span class="profile-avatar-small">{{ activeProfileAvatar }}</span>
+          <span class="profile-name-small">{{ activeProfileName || '未设置' }}</span>
+        </div>
+        <div class="model-info" @click="toggleModelSelector" :class="{ clickable: availableModels.length > 1 }">
+          <span>MODEL: {{ providerName }}</span>
+          <span v-if="currentModel" class="model-name"> / {{ currentModel }}</span>
+          <span v-if="availableModels.length > 1" class="dropdown-icon">▼</span>
+          
+          <div v-if="showModelSelector" class="model-dropdown">
+            <div 
+              v-for="m in availableModels" 
+              :key="m" 
+              class="model-option"
+              :class="{ active: m === currentModel }"
+              @click.stop="selectModel(m)"
+            >
+              {{ m }}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="status-right">
+        <!-- 新建对话：替代原 Agent 模式开关位置；生成中禁用（单流架构不支持并行会话） -->
+        <button
+          class="new-chat-tag"
+          :disabled="isLoading"
+          @click="handleNewSession"
+          :title="isLoading ? '生成中，请等待完成后再新建对话' : '新建对话'"
+        >
+          + 新对话
+        </button>
+        <span 
+          class="vault-tag" 
+          :class="{ ready: vaultReady, notready: !vaultReady }"
+          @click="openNoteSidebar" 
+          title="点击选择对话笔记"
+        >
+          ● {{ selectedNoteTitle ? selectedNoteTitle : (vaultReady ? '仓库已就绪' : '仓库未设置') }}
+        </span>
+      </div>
+    </header>
+
+    <div class="messages" ref="messagesContainerRef">
+      <div 
+        v-for="msg in messages" 
+        :key="msg.id" 
+        class="ai-card"
+        :class="{ 'user-card': msg.role === 'user', 'system-card': msg.role === 'system' }"
+      >
+        <!-- Agent 步骤面板 -->
+        <div v-if="msg.role === 'assistant' && msg.agentSteps && msg.agentSteps.length > 0" class="agent-steps-panel">
+          <div class="agent-steps-header" @click="toggleAgentSteps(msg)">
+            <span class="agent-steps-icon">🤖</span>
+            <span class="agent-steps-title">Agent 执行过程 ({{ msg.agentSteps.length }} 步)</span>
+            <span class="agent-steps-toggle">{{ (msg as any)._stepsExpanded !== false ? '▼' : '▶' }}</span>
+          </div>
+          <div class="agent-steps-list" v-if="(msg as any)._stepsExpanded !== false">
+            <template v-for="(step, idx) in msg.agentSteps" :key="idx + '-' + step.type">
+              <!--
+                reasoning 步骤：用原生 <details> 实现子折叠，默认折叠。
+                点击 summary 区域可展开查看完整推理思考链。
+                采用原生元素无需任何 JS 状态管理，最低侵入。
+              -->
+              <details v-if="step.type === 'reasoning'" class="agent-step-item agent-step-details step-reasoning">
+                <summary class="step-summary">
+                  <span class="step-icon">{{ getStepIcon(step) }}</span>
+                  <span class="step-desc">{{ getStepDescription(step) }}</span>
+                </summary>
+                <div class="reasoning-content">{{ step.reasoning }}</div>
+              </details>
+              <!-- 其他步骤：保持原有行式渲染 -->
+              <div v-else class="agent-step-item" :class="'step-' + step.type">
+                <span class="step-icon">{{ getStepIcon(step) }}</span>
+                <span class="step-desc">{{ getStepDescription(step) }}</span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <div class="card-content">
+          <!-- 附件指示器（仅用户消息且含附件时显示） -->
+          <div v-if="msg.role === 'user' && msg.attachments && msg.attachments.length > 0" class="msg-attachments">
+            <div v-for="(att, idx) in msg.attachments" :key="att.fileName + '-' + idx" class="msg-attachment-item">
+              <!-- 图片附件：显示缩略图 -->
+              <img
+                v-if="att.isImage && att.imagePreview"
+                :src="att.imagePreview"
+                :alt="att.fileName"
+                class="msg-attachment-thumbnail"
+              >
+              <span v-else class="msg-attachment-icon">{{ getAttachmentIcon(att.fileType) }}</span>
+              <span class="msg-attachment-name">{{ att.fileName }}</span>
+              <span class="msg-attachment-size">{{ formatFileSize(att.fileSize) }}</span>
+            </div>
+          </div>
+          <!--
+            消息内容渲染：用户消息用文本插值（自动 HTML 转义防 XSS）+ pre-wrap 保留换行；
+            AI/system 消息走 markdown 渲染。用户消息不需要 markdown 支持（已确认）。
+          -->
+          <div
+            v-if="msg.role === 'user'"
+            class="user-msg-text"
+          >{{ msg.content }}</div>
+          <div
+            v-else
+            class="markdown-body"
+            v-html="md.render(msg.content)"
+          ></div>
+        </div>
+
+        <!-- 工具栏：用户消息与 AI 消息均提供复制按钮；AI 消息额外提供保存到笔记按钮 -->
+        <div class="card-tools" v-if="msg.role === 'user' || msg.role === 'assistant'">
+           <div class="tool-btn" @click="copyMessage(msg.content)">复制</div>
+           <template v-if="msg.role === 'assistant'">
+             <div class="tool-btn" @click="saveToActiveNote(msg.content)">保存到当前笔记</div>
+             <div class="tool-btn" @click="saveToNewNote(msg.content)">另存为新笔记</div>
+           </template>
+        </div>
+      </div>
+      <div ref="messagesEndRef"></div>
+    </div>
+    
+    <div class="input-system">
+      <!-- 多变量结构化表单 -->
+      <div v-if="activeCommandForm" class="command-form">
+        <div class="command-form-header">
+          <span class="command-form-title">/{{ activeCommandForm.command.trigger }} - {{ activeCommandForm.command.name }}</span>
+          <button class="command-form-cancel" @click="cancelCommandForm" title="取消">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="command-form-fields">
+          <div
+            v-for="v in activeCommandForm.command.variables.filter(v => !isSystemVariable(v.name))"
+            :key="v.name"
+            class="command-form-field"
+          >
+            <label class="command-form-label">{{ v.description || v.name }}</label>
+            <input
+              v-model="activeCommandForm.values[v.name]"
+              class="command-form-input"
+              :placeholder="v.description || v.name"
+              @keydown.enter="submitCommandForm"
+            />
+          </div>
+        </div>
+        <div class="command-form-actions">
+          <button class="command-form-submit" @click="submitCommandForm">执行</button>
+          <button class="command-form-cancel-btn" @click="cancelCommandForm">取消</button>
+        </div>
+      </div>
+
+      <!-- Suggestions Popup -->
+      <div v-if="showCommandSuggestions" class="suggestions-popup">
+        <div 
+          v-for="(item, index) in suggestions" 
+          :key="item.value"
+          class="suggestion-item"
+          :class="{ active: index === activeSuggestionIndex }"
+          @click="selectSuggestion(item)"
+        >
+          <span class="suggestion-icon">{{ item.type === 'command' ? '⚡' : '📄' }}</span>
+          <span class="suggestion-label">{{ item.label }}</span>
+          <span v-if="item.type === 'command' && (item as any).command" class="suggestion-desc">{{ ((item as any).command as QuickCommand).description }}</span>
+        </div>
+      </div>
+
+      <!-- 输入框容器（附件按钮内嵌） -->
+      <div v-if="!activeCommandForm" class="input-row">
+        <button class="attachment-btn" @click="selectAttachmentFiles" :disabled="isLoading || attachments.length >= MAX_ATTACHMENTS" title="添加附件（.txt .md .pdf .docx .json .csv .xml .yaml）">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <!-- 图片上传按钮：仅视觉工具启用 + Agent 模式时显示 -->
+        <button
+          v-if="showImageButton"
+          class="attachment-btn attachment-btn--image"
+          @click="selectImageFiles"
+          :disabled="isLoading || attachments.filter(a => a.isImage).length >= MAX_IMAGES"
+          title="上传图片（.jpg .png .gif .webp，最大 5MB）"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        </button>
+        <textarea
+          v-model="inputValue"
+          ref="inputRef"
+          class="input-field"
+          placeholder="输入消息或使用 '/' 唤起快捷指令..."
+          @keydown="handleInputKeydown"
+          @input="handleInput"
+          :disabled="isLoading"
+          rows="1"
+        ></textarea>
+        <!-- 提交按钮：输入框内部右侧，Enter 仍可发送，此为额外交互入口 -->
+        <button
+          class="submit-btn"
+          @click="sendMessage"
+          :disabled="isLoading || !inputValue.trim()"
+          title="发送消息"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+
+      <!-- 附件标签列表 -->
+      <div v-if="attachments.length > 0" class="attachment-tags">
+        <div
+          v-for="att in attachments"
+          :key="att.id"
+          class="attachment-tag"
+          :class="{
+            'attachment-tag--loading': att.status === 'loading',
+            'attachment-tag--error': att.status === 'error',
+            'attachment-tag--image': att.isImage
+          }"
+          :title="att.status === 'error' ? att.error : att.fileName"
+        >
+          <!-- 图片缩略图 -->
+          <img
+            v-if="att.isImage && att.imagePreview"
+            :src="att.imagePreview"
+            class="attachment-tag-thumbnail"
+            alt="preview"
+          >
+          <span class="attachment-tag-icon">{{ att.status === 'loading' ? '⏳' : (att.isImage ? '🖼️' : getAttachmentIcon(att.fileType)) }}</span>
+          <span class="attachment-tag-name">{{ att.fileName }}</span>
+          <span v-if="att.status === 'ready'" class="attachment-tag-size">{{ formatFileSize(att.fileSize) }}</span>
+          <button class="attachment-tag-remove" @click="removeAttachment(att.id)" title="移除">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="!activeCommandForm" class="shortcut-hints">
+        <span class="key-tag">/ (快捷指令)</span>
+        <span class="key-tag"># (当前笔记)</span>
+        <span class="hint-text">📎 文档: .txt .md .pdf .docx .json .csv .xml .yaml</span>
+        <span v-if="showImageButton" class="hint-text">🖼️ 图片: .jpg .png .gif .webp（最大 5MB）</span>
+        <!-- 上下文容量胶囊指示器（L1 被动预警）：margin-left:auto 推到行尾 -->
+        <div
+          class="context-capsule"
+          :class="'level-' + contextLevel"
+          @click="handleContextCapsuleClick"
+          :title="contextLevel === 'normal' ? '当前对话字符数' : '点击查看建议'"
+        >
+          <span class="capsule-dot"></span>
+          <span class="capsule-text">{{ contextCharDisplay }}字<span v-if="contextWarningText" class="capsule-warning"> {{ contextWarningText }}</span></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 笔记选择侧边栏 -->
+    <div v-if="showNoteSidebar" class="note-sidebar-overlay" @click.self="closeNoteSidebar">
+      <div class="note-sidebar">
+        <div class="note-sidebar-header">
+          <button class="note-sidebar-back" @click="closeNoteSidebar" title="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <h3>选择对话笔记</h3>
+        </div>
+        <div class="note-sidebar-search">
+          <input
+            v-model="noteSidebarSearchQuery"
+            placeholder="搜索笔记..."
+            @input="searchNoteSidebar"
+          >
+        </div>
+        <!-- 文件夹导航面包屑 -->
+        <div v-if="noteSidebarFolderPath" class="note-sidebar-breadcrumb">
+          <button class="breadcrumb-item" @click="navigateNoteFolder('')">根目录</button>
+          <template v-for="(seg, idx) in noteSidebarFolderPath.split('/').filter(Boolean)" :key="idx + '-' + seg">
+            <span class="breadcrumb-sep">/</span>
+            <button class="breadcrumb-item" @click="navigateNoteFolder(noteSidebarFolderPath.split('/').filter(Boolean).slice(0, idx + 1).join('/'))">{{ seg }}</button>
+          </template>
+        </div>
+        <div class="note-sidebar-list">
+          <!-- 文件夹列表 -->
+          <div
+            v-for="folder in noteSidebarFolders"
+            :key="'f-' + folder"
+            class="note-sidebar-item folder-item"
+            @click="navigateNoteFolder(folder)"
+          >
+            <svg class="folder-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span class="note-item-title">{{ folder.split('/').pop() }}</span>
+          </div>
+          <!-- 笔记列表 -->
+          <div
+            v-for="note in noteSidebarNotes"
+            :key="'n-' + note.path"
+            class="note-sidebar-item"
+            :class="{ selected: note.path === selectedNotePath }"
+            @click="selectConversationNote(note.path, note.title)"
+          >
+            <span class="note-item-title">{{ note.title }}</span>
+            <span class="note-item-path">{{ note.path }}</span>
+          </div>
+          <div v-if="noteSidebarNotes.length === 0 && noteSidebarFolders.length === 0" class="note-sidebar-empty">
+            暂无笔记，请先配置笔记仓库
+          </div>
+        </div>
+        <div v-if="selectedNotePath" class="note-sidebar-footer">
+          <span class="selected-note-info">当前: {{ selectedNoteTitle }}</span>
+          <button class="btn-deselect" @click="deselectConversationNote">取消选择</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Generic Input Modal -->
+    <div v-if="showInputModal" class="modal-overlay" @click.self="handleModalCancel">
+      <div class="modal">
+        <h3>{{ inputModalTitle }}</h3>
+        <input 
+          v-model="inputModalValue" 
+          class="modal-input" 
+          :placeholder="inputModalPlaceholder" 
+          @keydown.enter="handleModalConfirm"
+          @keydown.esc="handleModalCancel"
+          autofocus
+        />
+        <div class="modal-actions">
+          <button class="btn-cancel" @click="handleModalCancel">取消</button>
+          <button class="btn-confirm" @click="handleModalConfirm">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- HITL (Human-in-the-Loop) 交互面板 -->
+    <div v-if="hitlRequest" class="hitl-panel">
+      <div class="hitl-header">
+        <span class="hitl-icon">🔒</span>
+        <span class="hitl-title">{{ hitlRequest.title }}</span>
+      </div>
+      <p class="hitl-message">{{ hitlRequest.message }}</p>
+
+      <!-- INPUT 类型：文本输入 -->
+      <div v-if="hitlRequest.type === 'input'" class="hitl-input-group">
+        <input
+          v-model="hitlInputValue"
+          class="hitl-input"
+          :placeholder="hitlRequest.placeholder || '请输入...'"
+          @keydown.enter="respondHITL(true)"
+          autofocus
+        />
+      </div>
+
+      <!-- SELECT 类型：选项选择 -->
+      <div v-if="hitlRequest.type === 'select' && hitlRequest.options" class="hitl-options">
+        <button
+          v-for="(opt, idx) in hitlRequest.options"
+          :key="opt + '-' + idx"
+          class="hitl-option"
+          :class="{ active: hitlSelectedOption === opt }"
+          @click="hitlSelectedOption = opt"
+        >
+          {{ opt }}
+        </button>
+      </div>
+
+      <div class="hitl-actions">
+        <button class="hitl-approve" @click="respondHITL(true)">
+          {{ hitlRequest.type === 'confirm' ? '确认' : '提交' }}
+        </button>
+        <button class="hitl-reject" @click="respondHITL(false)">拒绝</button>
+      </div>
+    </div>
+
+    <!-- 当 HITL 弹窗显示时，将进度气泡移到左下角，避免遮挡 HITL 交互面板 -->
+    <div v-if="isLoading" class="progress-indicator" :class="{ 'progress-indicator--hitl-active': hitlRequest }">
+      <div class="progress-spinner"></div>
+      <span class="progress-text" v-if="currentAgentSteps.length > 0">
+        {{ getAgentProgressText() }}
+      </span>
+      <span class="progress-text" v-else>正在处理任务...</span>
+      <button class="stop-btn" @click="stopGeneration" title="停止生成">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+        <span>停止</span>
+      </button>
+    </div>
+
+    <!-- Toast Notification -->
+    <div v-if="showToast" class="toast" :class="toastType">
+      {{ toastMessage }}
+    </div>
+
+    <ActivationModal v-model="showActivationModal" />
+  </div>
+</template>
+
+<style scoped>
+.chat-window {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 48px 54px;
+  box-sizing: border-box;
+  position: relative;
+}
+
+.status-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  margin-bottom: 28px;
+  flex-shrink: 0;
+}
+
+.status-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.profile-info-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.profile-avatar-small {
+  font-size: var(--fs-md);
+}
+
+.profile-name-small {
+  font-size: var(--fs-sm);
+  letter-spacing: 1px;
+}
+
+.status-right {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+/*
+  新建对话按钮：幽灵 pill 形态，三态配色。
+  默认 --info 蓝（与顶部模型名 --accent、仓库 --success 形成同级的彩色焦点，避免全栏唯一灰色）；
+  hover 加 12% 蓝色 tint 底 + 实色边框；生成中（disabled）退回灰色 = 不可用。
+  曾试验移除边框（视觉更协调但按钮可供性不足），已恢复。
+  pill 内覆盖 header 的 1.5px 宽字距（该字距对中文只剩松散），纯 CSS 无 emoji。
+*/
+.new-chat-tag {
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
+  border-radius: var(--radius-full);
+  padding: 2px 12px;
+  color: var(--info);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+  line-height: 1.4;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.25s ease;
+}
+
+.new-chat-tag:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  border-color: var(--info);
+}
+
+.new-chat-tag:disabled {
+  color: var(--muted);
+  border-color: var(--line);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.vault-tag {
+  color: var(--success);
+  cursor: pointer;
+  user-select: none;
+  /* 文案已中文化，覆盖 header 的 1.5px 宽字距避免中文松散（与新建按钮一致） */
+  letter-spacing: 0.5px;
+}
+
+.vault-tag.disconnected {
+  color: #5f6670;
+}
+
+.vault-tag.checking {
+  color: var(--muted);
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-right: 10px;
+}
+
+/* 自定义滚动条：与深色主题协调，避免 Electron 下默认白条突兀 */
+.messages::-webkit-scrollbar {
+  width: 6px;
+}
+
+.messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.messages::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 3px;
+}
+
+.messages::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.ai-card {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  padding: 22px 26px;
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+
+/* 移除 translateY 位移：避免长列表滚动时鼠标快速移动产生抖动，仅保留背景变化 */
+.ai-card:hover {
+  background: var(--hover-bg);
+}
+
+.user-card {
+  background: var(--accent-glow);
+  border: 1px solid rgba(214, 208, 196, 0.15);
+  align-self: flex-end;
+  max-width: 85%;
+}
+
+.system-card {
+  background: rgba(125, 211, 168, 0.06);
+  border: 1px dashed rgba(125, 211, 168, 0.2);
+  max-width: 90%;
+  font-size: 0.9em;
+}
+
+.card-tools {
+  display: flex;
+  gap: 12px;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.agent-steps-panel {
+  margin-bottom: 16px;
+  border: 1px solid rgba(120, 168, 232, 0.15);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: rgba(120, 168, 232, 0.03);
+}
+
+.agent-steps-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.2s;
+}
+
+.agent-steps-header:hover {
+  background: rgba(120, 168, 232, 0.06);
+}
+
+.agent-steps-icon {
+  font-size: var(--fs-md);
+}
+
+.agent-steps-title {
+  flex: 1;
+  font-size: var(--fs-sm);
+  color: var(--info);
+  font-weight: 500;
+  letter-spacing: 0.3px;
+}
+
+.agent-steps-toggle {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.agent-steps-list {
+  padding: 10px 16px 14px;
+  border-top: 1px solid rgba(120, 168, 232, 0.08);
+}
+
+.agent-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.agent-step-item.step-thinking {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.agent-step-item.step-tool_call {
+  color: var(--info);
+}
+
+.agent-step-item.step-tool_result {
+  color: var(--success);
+  padding-left: 16px;
+}
+
+.agent-step-item.step-error {
+  color: var(--error);
+}
+
+.agent-step-item.step-hitl_request {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.agent-step-item.step-hitl_response {
+  color: var(--success);
+}
+
+/* reasoning 步骤：原生 <details> 折叠块，淡灰背景 + 斜体，与工具调用步骤视觉区分 */
+.agent-step-item.step-reasoning {
+  display: block;
+  margin: 4px 0;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: rgba(120, 120, 120, 0.06);
+  overflow: hidden;
+}
+
+/* summary 行：flex 布局让图标与描述对齐，去掉原生三角标记 */
+.agent-step-details > summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 8px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  font-style: italic;
+}
+
+.agent-step-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-step-details > summary:hover {
+  background: rgba(120, 120, 120, 0.08);
+}
+
+/* 推理思考链全文：pre-wrap 保留换行，限制最大高度避免过长刷屏 */
+.reasoning-content {
+  padding: 8px 12px 10px 28px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-style: italic;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow-y: auto;
+  border-top: 1px solid rgba(120, 120, 120, 0.1);
+}
+
+.step-icon {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.step-desc {
+  word-break: break-all;
+}
+
+.tool-btn {
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  transition: all 0.25s ease;
+}
+
+.tool-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-glow);
+}
+
+:deep(.markdown-body) {
+  font-size: var(--fs-md);
+  line-height: 1.7;
+  color: var(--text);
+}
+
+:deep(.markdown-body p) {
+  margin-bottom: 12px;
+}
+
+:deep(.markdown-body p:last-child) {
+  margin-bottom: 0;
+}
+
+:deep(.markdown-body pre) {
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+  border: 1px solid var(--line);
+}
+
+/* highlight.js 代码块：使用主题自带的深色背景与文字色（github-dark） */
+:deep(.markdown-body pre.hljs) {
+  background: #0d1117;
+  color: #c9d1d9;
+}
+
+/* 代码块内的 code 元素：取消行内代码的背景与内边距，避免双层背景 */
+:deep(.markdown-body pre code) {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: var(--fs-base);
+}
+
+:deep(.markdown-body code) {
+  background: var(--chip-bg);
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  font-family: monospace;
+  font-size: var(--fs-base);
+}
+
+:deep(.markdown-body a) {
+  color: var(--accent);
+  text-decoration: none;
+  transition: opacity 0.2s;
+}
+
+:deep(.markdown-body a:hover) {
+  opacity: 0.8;
+}
+
+:deep(.wikilink) {
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: none;
+  border-bottom: 1px dashed var(--accent);
+  transition: all 0.2s;
+}
+
+:deep(.wikilink:hover) {
+  border-bottom-style: solid;
+}
+
+:deep(.note-link) {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px dashed var(--accent);
+  transition: all 0.2s;
+}
+
+:deep(.note-link:hover) {
+  border-bottom-style: solid;
+}
+
+/* ===== Markdown 表格样式（修复表格无边框问题） ===== */
+:deep(.markdown-body table) {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+  font-size: var(--fs-sm);
+  /* 宽表格横向滚动：避免窄气泡中表格被截断 */
+  display: block;
+  overflow-x: auto;
+}
+
+:deep(.markdown-body thead) {
+  background: var(--soft);
+}
+
+:deep(.markdown-body th),
+:deep(.markdown-body td) {
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+:deep(.markdown-body th) {
+  font-weight: 600;
+  color: var(--text);
+}
+
+:deep(.markdown-body tbody tr:nth-child(even)) {
+  background: var(--chip-bg);
+}
+
+:deep(.markdown-body tbody tr:hover) {
+  background: var(--hover-bg);
+}
+
+/* ===== 标题样式 ===== */
+:deep(.markdown-body h1),
+:deep(.markdown-body h2),
+:deep(.markdown-body h3),
+:deep(.markdown-body h4),
+:deep(.markdown-body h5),
+:deep(.markdown-body h6) {
+  margin: 18px 0 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+:deep(.markdown-body h1) {
+  font-size: 1.5em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--line);
+}
+
+:deep(.markdown-body h2) {
+  font-size: 1.3em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--line);
+}
+
+:deep(.markdown-body h3) {
+  font-size: 1.15em;
+}
+
+:deep(.markdown-body h4) {
+  font-size: 1em;
+}
+
+:deep(.markdown-body h5) {
+  font-size: 0.9em;
+  color: var(--muted);
+}
+
+:deep(.markdown-body h6) {
+  font-size: 0.85em;
+  color: var(--muted);
+}
+
+:deep(.markdown-body h1:first-child,
+.markdown-body h2:first-child,
+.markdown-body h3:first-child,
+.markdown-body h4:first-child,
+.markdown-body h5:first-child,
+.markdown-body h6:first-child) {
+  margin-top: 0;
+}
+
+/* ===== 列表样式 ===== */
+:deep(.markdown-body ul),
+:deep(.markdown-body ol) {
+  margin: 8px 0 12px;
+  padding-left: 24px;
+}
+
+:deep(.markdown-body li) {
+  margin-bottom: 4px;
+}
+
+:deep(.markdown-body li > ul,
+.markdown-body li > ol) {
+  margin: 4px 0 0;
+}
+
+/* ===== 引用块样式 ===== */
+:deep(.markdown-body blockquote) {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--soft);
+  color: var(--muted);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+:deep(.markdown-body blockquote p:last-child) {
+  margin-bottom: 0;
+}
+
+/* ===== 图片样式：防止溢出气泡 ===== */
+:deep(.markdown-body img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+/* ===== 分割线样式 ===== */
+:deep(.markdown-body hr) {
+  border: none;
+  border-top: 1px solid var(--line);
+  margin: 16px 0;
+}
+
+/* ===== 用户消息文本样式 ===== */
+/* 用户消息不走 markdown，用 pre-wrap 保留输入框中的换行与连续空格 */
+.user-msg-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--fs-md);
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.input-system {
+  margin-top: 24px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.suggestions-popup {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  width: 320px;
+  z-index: var(--z-dropdown);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  overflow: hidden;
+}
+
+.suggestion-item {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-base);
+  transition: all 0.2s;
+}
+
+.suggestion-item:hover,
+.suggestion-item.active {
+  background: var(--accent-glow);
+  color: var(--text);
+}
+
+.suggestion-icon {
+  font-size: var(--fs-md);
+}
+
+/* 输入行内的 textarea：去掉自身边框和背景，由外壳 .input-row 统一控制 */
+.input-row .input-field {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  border-left: none;
+  padding-left: 6px;
+}
+
+.input-row .input-field:hover,
+.input-row .input-field:focus {
+  background: transparent;
+  border-color: transparent;
+  border-left-color: transparent;
+}
+
+.input-field {
+  width: 100%;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-left: 3px solid var(--accent);
+  padding: 16px 18px;
+  color: var(--text);
+  outline: none;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  box-sizing: border-box;
+  transition: all 0.25s ease;
+  resize: none;
+  overflow-y: hidden;
+  min-height: 54px;
+  /* 兜底最大高度，配合 adjustTextareaHeight 的 6 行限制；inline height 会动态覆盖 */
+  max-height: 240px;
+  border-radius: var(--radius-lg);
+  font-family: inherit;
+}
+
+.input-field:hover {
+  background: var(--hover-bg);
+  border-color: var(--line);
+}
+
+.input-field:focus {
+  background: var(--hover-bg);
+  border-color: var(--accent);
+}
+
+.input-field:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.input-field::placeholder {
+  color: var(--muted);
+}
+
+.shortcut-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.key-tag {
+  font-size: var(--fs-xs);
+  padding: 3px 8px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+}
+
+.hint-text {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  align-self: center;
+}
+
+/* 提交按钮：输入框内部右侧，与附件按钮风格协调 */
+.submit-btn {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.2s;
+  margin: 9px 10px 9px 4px;
+}
+
+.submit-btn:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--bg-tertiary);
+}
+
+.submit-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* 上下文容量胶囊指示器（L1 被动预警）：内嵌在 shortcut-hints 行尾 */
+.context-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--chip-bg);
+  border: 1px solid var(--line);
+  cursor: default;
+  transition: all 0.25s ease;
+  user-select: none;
+}
+
+/* 纯 CSS 圆点指示器，颜色随级别变化（替代 emoji） */
+.capsule-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+  transition: all 0.25s ease;
+}
+
+/* normal 级别：灰点，不可点击 */
+.context-capsule.level-normal {
+  cursor: default;
+}
+
+.context-capsule.level-normal .capsule-dot {
+  background: var(--muted);
+  opacity: 0.5;
+}
+
+/* notice 级别：深色点，可点击查看建议 */
+.context-capsule.level-notice {
+  color: var(--text);
+  border-color: var(--muted);
+  cursor: pointer;
+}
+
+.context-capsule.level-notice .capsule-dot {
+  background: var(--text);
+}
+
+.context-capsule.level-notice:hover {
+  background: var(--bg-tertiary);
+}
+
+/* warning 级别：accent 色点 + 脉动 + 边框警示 */
+.context-capsule.level-warning {
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--accent);
+  border-width: 1.5px;
+  cursor: pointer;
+}
+
+.context-capsule.level-warning .capsule-dot {
+  background: var(--accent);
+  animation: dot-pulse 1.5s ease-in-out infinite;
+}
+
+.context-capsule.level-warning:hover {
+  background: var(--bg-tertiary);
+}
+
+.capsule-warning {
+  color: var(--accent);
+}
+
+@keyframes dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.3); }
+}
+
+/* 多变量结构化表单 */
+.command-form {
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+}
+
+.command-form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.command-form-title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.command-form-cancel {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  transition: color 0.2s;
+}
+
+.command-form-cancel:hover {
+  color: var(--text);
+}
+
+.command-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.command-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-form-label {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.command-form-input {
+  width: 100%;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: var(--fs-base);
+  outline: none;
+  transition: border-color 0.2s;
+  font-family: inherit;
+}
+
+.command-form-input:focus {
+  border-color: var(--accent);
+}
+
+.command-form-input::placeholder {
+  color: var(--muted);
+}
+
+.command-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.command-form-submit {
+  padding: 6px 16px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.command-form-submit:hover {
+  opacity: 0.85;
+}
+
+.command-form-cancel-btn {
+  padding: 6px 16px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.command-form-cancel-btn:hover {
+  color: var(--text);
+  background: var(--hover-bg);
+}
+
+/* 指令建议描述 */
+.suggestion-desc {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  margin-left: auto;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-info {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.model-info.clickable {
+  cursor: pointer;
+}
+
+.model-info.clickable:hover {
+  color: var(--text);
+}
+
+.model-name {
+  color: var(--accent);
+}
+
+.dropdown-icon {
+  font-size: var(--fs-xs);
+  margin-left: 2px;
+  opacity: 0.6;
+}
+
+.model-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 6px;
+  min-width: 200px;
+  z-index: var(--z-dropdown);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.model-option {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  color: var(--muted);
+  transition: all 0.2s;
+  font-size: var(--fs-base);
+}
+
+.model-option:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+
+.model-option.active {
+  background: var(--accent-glow);
+  color: var(--accent);
+}
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-overlay);
+  backdrop-filter: blur(8px);
+}
+
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 32px;
+  border-radius: var(--radius-xl);
+  width: 400px;
+  color: var(--text);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+}
+
+.modal h3 {
+  margin-top: 0;
+  margin-bottom: 20px;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: var(--fs-lg);
+}
+
+.modal-input {
+  width: 100%;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  padding: 12px 14px;
+  color: var(--text);
+  border-radius: var(--radius-lg);
+  outline: none;
+  margin-bottom: 20px;
+  box-sizing: border-box;
+  font-size: var(--fs-md);
+}
+
+.modal-input:focus {
+  border-color: var(--accent);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.modal-actions button {
+  padding: 10px 18px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  transition: all 0.2s;
+  font-size: var(--fs-base);
+}
+
+.modal-actions .btn-confirm {
+  background: var(--accent);
+  border: none;
+  color: var(--bg);
+  font-weight: 500;
+}
+
+.modal-actions .btn-confirm:hover {
+  opacity: 0.9;
+}
+
+.modal-actions .btn-cancel:hover {
+  background: var(--hover-bg);
+}
+
+.toast {
+  position: fixed;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--toast-bg);
+  border: 1px solid var(--line);
+  padding: 12px 22px;
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  z-index: var(--z-toast);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  display: flex;
+  align-items: center;
+  animation: slideUp 0.3s ease;
+}
+
+.toast.success {
+  border-left: 3px solid var(--success);
+}
+
+.toast.error {
+  border-left: 3px solid var(--error);
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 20px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* HITL (Human-in-the-Loop) 交互面板 */
+.hitl-panel {
+  position: absolute;
+  right: 28px;
+  bottom: 28px;
+  min-width: 320px;
+  max-width: 420px;
+  background: var(--panel);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  z-index: var(--z-modal-high);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  animation: hitl-slide-in 0.25s ease-out;
+}
+
+@keyframes hitl-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hitl-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hitl-icon {
+  font-size: var(--fs-xl);
+}
+
+.hitl-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.3px;
+}
+
+.hitl-message {
+  font-size: var(--fs-base);
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 0 0 16px 0;
+}
+
+.hitl-input-group {
+  margin-bottom: 16px;
+}
+
+.hitl-input {
+  width: 100%;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-lg);
+  padding: 10px 14px;
+  color: var(--text);
+  font-size: var(--fs-base);
+  outline: none;
+  transition: border-color 0.2s;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.hitl-input:focus {
+  border-color: var(--accent);
+}
+
+.hitl-input::placeholder {
+  color: var(--muted);
+}
+
+.hitl-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.hitl-option {
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  font-size: var(--fs-base);
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+}
+
+.hitl-option:hover {
+  border-color: var(--accent);
+  background: var(--hover-bg);
+}
+
+.hitl-option.active {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+  color: var(--accent);
+}
+
+.hitl-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.hitl-approve {
+  padding: 8px 20px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-base);
+  cursor: pointer;
+  transition: opacity 0.2s;
+  font-family: inherit;
+}
+
+.hitl-approve:hover {
+  opacity: 0.85;
+}
+
+.hitl-reject {
+  padding: 8px 20px;
+  background: var(--chip-bg);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-base);
+  cursor: pointer;
+  transition: all 0.2s;
+  font-family: inherit;
+}
+
+.hitl-reject:hover {
+  color: var(--error);
+  border-color: rgba(239, 68, 68, 0.3);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.progress-indicator {
+  position: absolute;
+  right: 28px;
+  bottom: 28px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--card-bg);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--card-border);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.3px;
+  z-index: var(--z-modal-high);
+  backdrop-filter: blur(12px);
+  /* 平滑过渡位置变化，HITL 弹出/关闭时进度气泡左右切换更柔和 */
+  transition: right 0.25s ease, left 0.25s ease;
+}
+
+/* HITL 弹窗显示时，进度气泡移到左下角，避免遮挡 HITL 交互面板（默认在右下角） */
+.progress-indicator--hitl-active {
+  right: auto;
+  left: 28px;
+}
+
+.progress-indicator .stop-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
+  background: var(--chip-bg);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  pointer-events: auto;
+}
+
+.progress-indicator .stop-btn:hover {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: var(--error);
+}
+
+.progress-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+
+.progress-text {
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ===== 浅色主题：覆盖 highlight.js 深色主题背景与 token 颜色 ===== */
+/* 项目默认深色主题使用 github-dark；浅色主题下切换为 github 风格浅色配色，保证可读性 */
+/* 关键点：
+   1. light-theme class 加在 <html> 元素（不在本组件作用域），必须用 :global() 包裹，
+      否则 :deep() 之前的 :root.light-theme 会被加上 [data-v-xxx]，导致永远匹配不上 html 元素；
+   2. pre.hljs 及其内部 .hljs-xxx 均为 markdown-it 通过 v-html 渲染，
+      不携带当前组件的 data-v-xxx 属性，必须用 :deep() 包裹才能在 scoped 样式下生效。 */
+:global(:root.light-theme) :deep(.markdown-body pre.hljs) {
+  background: #f6f8fa;
+  color: #24292f;
+  border: 1px solid #d0d7de;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-comment),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-quote) {
+  color: #6e7781;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-keyword),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-selector-tag),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-built_in) {
+  color: #cf222e;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-string),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-attr) {
+  color: #0a3069;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-number),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-literal) {
+  color: #0550ae;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-title),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-section),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-name) {
+  color: #0550ae;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-variable),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-template-variable) {
+  color: #953800;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-type),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-class .hljs-title) {
+  color: #953800;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-tag) {
+  color: #116329;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-attribute) {
+  color: #0550ae;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-regexp),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-link) {
+  color: #0a3069;
+}
+
+:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-meta) {
+  color: #6e7781;
+}
+
+/* 浅色主题代码块选中态：背景与文字反相，避免选中后看不清 */
+:global(:root.light-theme) :deep(.markdown-body pre.hljs ::selection),
+:global(:root.light-theme) :deep(.markdown-body pre.hljs::selection) {
+  background: #24292f;
+  color: #f6f8fa;
+}
+
+:root.light-theme .ai-card {
+  background: rgba(0, 0, 0, 0.02);
+  border: 1px solid rgba(0, 0, 0, 0.03);
+}
+
+:root.light-theme .ai-card:hover {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+:root.light-theme .user-card {
+  background: var(--accent-glow);
+  border: 1px solid rgba(140, 123, 103, 0.15);
+}
+
+:root.light-theme .input-field {
+  background: rgba(0, 0, 0, 0.03);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+:root.light-theme .input-field:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+:root.light-theme .input-field:focus {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+/* 亮色模式下输入行容器样式 */
+:root.light-theme .input-row {
+  background: rgba(0, 0, 0, 0.03);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+:root.light-theme .input-row:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+:root.light-theme .input-row:focus-within {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+/* 亮色模式下输入行内 textarea 保持透明，由容器统一控制背景 */
+:root.light-theme .input-row .input-field {
+  background: transparent;
+  border-color: transparent;
+}
+
+:root.light-theme .input-row .input-field:hover,
+:root.light-theme .input-row .input-field:focus {
+  background: transparent;
+  border-color: transparent;
+}
+
+:root.light-theme .key-tag {
+  background: rgba(0, 0, 0, 0.03);
+  border: 1px solid rgba(0, 0, 0, 0.04);
+}
+
+::root.light-theme .progress-indicator {
+  background: rgba(0, 0, 0, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+:root.light-theme .progress-indicator .stop-btn {
+  border-color: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.04);
+  color: rgba(0, 0, 0, 0.5);
+}
+
+:root.light-theme .progress-indicator .stop-btn:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #dc2626;
+}
+
+:root.light-theme .progress-spinner {
+  border-color: rgba(0, 0, 0, 0.08);
+  border-top-color: var(--accent);
+}
+
+/* 笔记选择侧边栏 */
+.note-sidebar-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(0, 0, 0, 0.3);
+  z-index: var(--z-modal);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.note-sidebar {
+  width: 320px;
+  height: 100%;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding-top: 48px;
+  animation: slideInRight 0.2s ease;
+}
+
+@keyframes slideInRight {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+.note-sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.note-sidebar-header h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.note-sidebar-back {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.note-sidebar-back:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.note-sidebar-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 16px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.breadcrumb-item {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-sm);
+}
+
+.breadcrumb-item:hover {
+  background: var(--bg-hover);
+}
+
+.breadcrumb-sep {
+  color: var(--text-tertiary);
+  margin: 0 1px;
+}
+
+.folder-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-item .folder-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.folder-item .note-item-title {
+  color: var(--accent);
+}
+
+.note-sidebar-search {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.note-sidebar-search input {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-base);
+  outline: none;
+  box-sizing: border-box;
+}
+
+.note-sidebar-search input:focus {
+  border-color: var(--accent);
+}
+
+.note-sidebar-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.note-sidebar-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background 0.15s;
+  margin-bottom: 2px;
+}
+
+.note-sidebar-item:hover {
+  background: var(--bg-hover);
+}
+
+.note-sidebar-item.selected {
+  background: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+}
+
+.note-item-title {
+  display: block;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-item-path {
+  display: block;
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-sidebar-empty {
+  text-align: center;
+  padding: 40px 16px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-base);
+}
+
+.note-sidebar-footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.selected-note-info {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.btn-deselect {
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  margin-left: 8px;
+}
+
+.btn-deselect:hover {
+  color: var(--muted);
+  border-color: var(--text-tertiary);
+}
+
+/* Vault 状态标签样式 */
+.vault-tag.ready {
+  color: var(--success);
+}
+
+.vault-tag.notready {
+  color: var(--warning);
+}
+
+/* ========== 附件相关样式 ========== */
+
+/* 输入行容器：充当输入框外壳，附件按钮和 textarea 内嵌其中 */
+.input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  transition: all 0.25s ease;
+  min-height: 54px;
+}
+
+.input-row:hover {
+  background: var(--hover-bg);
+  border-color: var(--line);
+}
+
+.input-row:focus-within {
+  background: var(--hover-bg);
+  border-color: var(--accent);
+}
+
+/* 附件按钮：内嵌在输入框左侧，无边框透明风格 */
+.attachment-btn {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.2s;
+  margin: 9px 0 9px 10px;
+}
+
+.attachment-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-tertiary);
+}
+
+.attachment-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* 附件标签列表 */
+.attachment-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+  max-height: 64px;
+  overflow-y: auto;
+}
+
+/* 单个附件标签 */
+.attachment-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  max-width: 180px;
+  transition: all 0.2s;
+}
+
+.attachment-tag--loading {
+  opacity: 0.7;
+  border-style: dashed;
+}
+
+.attachment-tag--error {
+  border-color: var(--error);
+  color: var(--error);
+  opacity: 0.8;
+}
+
+.attachment-tag-icon {
+  flex-shrink: 0;
+  font-size: var(--fs-sm);
+}
+
+.attachment-tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100px;
+}
+
+.attachment-tag-size {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+/* 图片附件标签 */
+.attachment-tag--image {
+  max-width: 220px;
+  padding: 2px 6px 2px 2px;
+}
+
+.attachment-tag-thumbnail {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+/* 图片上传按钮（与普通附件按钮样式一致，可微调） */
+.attachment-btn--image {
+  /* 继承 .attachment-btn 样式 */
+}
+
+.attachment-tag-remove {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: none;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  border-radius: 50%;
+  padding: 0;
+  transition: all 0.15s;
+}
+
+.attachment-tag-remove:hover {
+  color: var(--error);
+  background: rgba(231, 76, 60, 0.1);
+}
+
+/* 消息中的附件指示器 */
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.msg-attachment-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: var(--fs-sm);
+  color: var(--text-tertiary);
+}
+
+.msg-attachment-icon {
+  font-size: var(--fs-sm);
+}
+
+.msg-attachment-thumbnail {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.msg-attachment-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-attachment-size {
+  font-size: var(--fs-xs);
+  opacity: 0.7;
+}
+</style>

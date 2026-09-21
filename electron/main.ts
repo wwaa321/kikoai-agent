@@ -1,0 +1,473 @@
+import { app, BrowserWindow, ipcMain, screen, shell, Notification, protocol, net } from 'electron';
+import path from 'path';
+import { initDB, getDB } from './db';
+import { initLLM } from './llm';
+import { initHistory } from './history';
+import { initKnowledgeBase } from './knowledge-base';
+import { initProfile } from './profile';
+import { registerVaultHandlers, vaultService } from './vault-service';
+import { registerWorkspaceHandlers, workspaceService } from './workspace-service';
+// 复用 vault-image-service 的附件目录配置与路径解析能力
+import {
+  setAttachmentsFolder as vaultSetAttachmentsFolder,
+  resolveImagePath as vaultResolveImagePath,
+} from './vault-image-service';
+import { vaultWatcher } from './vault-watcher';
+import { vaultSearchEngine } from './vault-search';
+import { registerMemoHandlers } from './extension-tools/memo-handlers';
+import { registerTodoHandlers } from './extension-tools/todo-handlers';
+import { registerPomodoroHandlers } from './extension-tools/pomodoro-handlers';
+import { registerSchedulerHandlers } from './extension-tools/scheduler-service';
+import { registerCommunicationHandlers } from './extension-tools/communication-service';
+import { registerLicenseHandlers } from './license-handler';
+import { BrowserWindowManager } from './browser/browser-window-manager';
+import { registerBrowserHandlers } from './extension-tools/browser-handlers';
+import { createBrowserAgentTools } from './extension-tools/browser-agent-tools';
+import { injectBrowserManager } from './llm';
+import { dynamicToolRegistry } from './toolbox-service';
+import { agentTools } from './agent-tools';
+import { extensionAgentTools } from './extension-tools/agent-definitions';
+import { memoryAgentTools } from './extension-tools/memory-agent-tools';
+import { initMemoryService } from './memory-service';
+import { capabilityRegistry } from './capability-registry';
+import { registerCapabilityHandlers } from './extension-tools/capability-handlers';
+import { capabilityAgentTools } from './extension-tools/capability-agent-tools';
+import { registerAttachmentHandlers } from './attachment-service';
+import { registerHeartbeatHandlers, stopHeartbeat } from './extension-tools/heartbeat-service';
+import { registerVisionHandlers, visionAgentTools } from './extension-tools/vision-agent-tools';
+import { agentEnhancementTools } from './extension-tools/agent-enhancement-tools';
+import { initAAARuntime } from './aaa-runtime';
+import { initTaskWorkspace } from './task-workspace';
+
+process.env.DIST = path.join(__dirname, '../dist');
+process.env.PUBLIC = app.isPackaged ? process.env.DIST : path.join(__dirname, '../public');
+
+/**
+ * 注册自定义协议为「特权协议」
+ * - vault-image://  —— 笔记仓库附件图片
+ * - workspace-image:// —— 任务工作空间图片（Agent 下载的图片在 Widget 中展示）
+ * - 必须在 app.whenReady() 之前调用，否则不生效
+ * - privileges 配置：
+ *   - standard：作为标准协议解析（支持 host + pathname）
+ *   - supportFetchAPI：允许 fetch/img.src 等接口访问
+ *   - stream：以流式响应（适合大图）
+ */
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'vault-image',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      bypassCSP: false,
+    },
+  },
+  {
+    scheme: 'workspace-image',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      bypassCSP: false,
+    },
+  },
+]);
+
+let win: BrowserWindow | null;
+let browserManager: BrowserWindowManager | null = null;
+const isDev = !app.isPackaged;
+const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
+
+function createWindow() {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { workArea } = primaryDisplay;
+  const windowWidth = 1024;
+  // 4:3 比例：宽 1024 → 高 768
+  const windowHeight = Math.min(768, workArea.height);
+  
+  win = new BrowserWindow({
+    width: windowWidth,
+    height: windowHeight,
+    // 设置最小尺寸，防止窗口过度压缩导致浏览器右侧 AI 侧边栏等布局崩溃
+    minWidth: 800,
+    minHeight: 600,
+    x: workArea.x + Math.floor((workArea.width - windowWidth) / 2),
+    y: workArea.y + Math.floor((workArea.height - windowHeight) / 2),
+    frame: false,
+    titleBarStyle: 'hidden',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+    title: 'KikoAI',
+    icon: path.join(process.env.PUBLIC || '', 'icon.ico'),
+    autoHideMenuBar: true,
+  });
+
+  // Open urls in the user's browser
+  win.webContents.setWindowOpenHandler((details) => {
+    shell.openExternal(details.url);
+    return { action: 'deny' };
+  });
+
+  // Test active push message to Renderer-process.
+  win.webContents.on('did-finish-load', () => {
+    win?.webContents.send('main-process-message', (new Date).toLocaleString());
+  });
+
+  if (isDev) {
+    win.loadURL(devUrl);
+    win.webContents.openDevTools();
+  } else {
+    win.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+}
+
+app.on('window-all-closed', () => {
+  win = null;
+  stopHeartbeat();
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
+  }
+});
+
+app.whenReady().then(async () => {
+  // AppUserModelId 必须与 package.json 中的 appId 保持一致，
+  // 否则 Windows 通知中心会直接显示该 ID 字符串而非应用正式名称
+  app.setAppUserModelId('com.kikoai.agent');
+  const db = initDB();
+  initLLM(db);
+  initHistory(db);
+  initKnowledgeBase(db);
+  initProfile(db);
+  registerVaultHandlers();
+  registerWorkspaceHandlers();
+
+  // 从数据库恢复笔记仓库配置
+  try {
+    const rawDb = getDB();
+    const vaultRow: any = await new Promise((resolve, reject) => {
+      rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['vault_path'], (err: any, row: any) => {
+        if (err) reject(err); else resolve(row);
+      });
+    });
+    if (vaultRow && vaultRow.value) {
+      const kikoRow: any = await new Promise((resolve, reject) => {
+        rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['vault_kiko_folder'], (err: any, row: any) => {
+          if (err) reject(err); else resolve(row);
+        });
+      });
+      const kikoFolder = (kikoRow && kikoRow.value) ? kikoRow.value : 'KikoAI';
+      vaultService.setVaultPath(vaultRow.value, kikoFolder);
+      console.log('[Main] 已恢复笔记仓库配置:', vaultRow.value);
+
+      // 恢复附件目录名配置（与 vault_path 同处恢复，避免顺序依赖）
+      const attRow: any = await new Promise((resolve, reject) => {
+        rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['vault_attachments_folder'], (err: any, row: any) => {
+          if (err) reject(err); else resolve(row);
+        });
+      });
+      const attachmentsFolder = (attRow && attRow.value) ? attRow.value : 'attachments';
+      vaultSetAttachmentsFolder(attachmentsFolder);
+      console.log('[Main] 已恢复附件目录名:', attachmentsFolder);
+    }
+  } catch (err) {
+    console.warn('[Main] 恢复笔记仓库配置失败:', err);
+  }
+
+  /**
+   * 注册 vault-image:// 协议处理器
+   * - URL 格式：vault-image:///attachments/xxx.png（三斜杠，空 host）
+   * - 解析 pathname 后调用 vaultResolveImagePath 解析为绝对路径并做目录穿越校验
+   * - 返回本地文件的 Response（net.fetch file:// 走 Electron 内置流式读取）
+   *
+   * 注意：handler 必须在 app.whenReady 之后注册（protocol.handle 的限制），
+   * 但 scheme 必须在 whenReady 之前 registerSchemesAsPrivileged（已在文件顶部完成）。
+   */
+  protocol.handle('vault-image', async (request) => {
+    try {
+      const url = new URL(request.url);
+
+      // 兼容两种 URL 形态（Chromium 会把 vault-image:///xxx 标准化）：
+      // 1. vault-image:///attachments/xxx.png  → host=''、pathname='/attachments/xxx.png'
+      // 2. vault-image://attachments/xxx.png   → host='attachments'、pathname='/xxx.png'
+      // 因此把 host 与 pathname 拼接后再去前导斜杠，得到正确的相对路径
+      const hostPart = url.hostname || '';
+      const pathPart = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      const relPath = hostPart ? `${hostPart}/${pathPart}` : pathPart;
+
+      if (!relPath) {
+        return new Response('Bad request: empty path', { status: 400 });
+      }
+
+      // 解析为绝对路径并校验目录穿越
+      const absPath = vaultResolveImagePath(relPath);
+
+      // 通过 net.fetch 读取本地文件（file:// 协议）
+      // net.fetch 返回标准 Response，可直接透传给渲染层
+      const fileUrl = 'file:///' + absPath.replace(/\\/g, '/');
+      const response = await net.fetch(fileUrl);
+      return response;
+    } catch (err: any) {
+      console.error('[vault-image] 协议处理失败:', err.message);
+      return new Response(`Image load failed: ${err.message}`, { status: 500 });
+    }
+  });
+
+  /**
+   * 注册 workspace-image:// 协议处理器
+   * - URL 格式：workspace-image:///images/xxx.png（三斜杠，空 host + 相对路径）
+   * - 解析 host + pathname 为相对路径，拼接 workspacePath
+   * - startsWith(workspacePath) 校验防目录穿越
+   * - net.fetch file:// 读取本地文件
+   * - 用于任务工作空间 Widget 展示 Agent 下载的图片
+   */
+  protocol.handle('workspace-image', async (request) => {
+    try {
+      const url = new URL(request.url);
+
+      // 兼容两种 URL 形态（Chromium 会把 workspace-image:///xxx 标准化）：
+      // 1. workspace-image:///images/xxx.png  → host=''、pathname='/images/xxx.png'
+      // 2. workspace-image://images/xxx.png   → host='images'、pathname='/xxx.png'
+      const hostPart = url.hostname || '';
+      const pathPart = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      const relPath = hostPart ? `${hostPart}/${pathPart}` : pathPart;
+
+      if (!relPath) {
+        return new Response('Bad request: empty path', { status: 400 });
+      }
+
+      // 工作空间未配置时直接返回 503
+      const wsPath = workspaceService.getWorkspacePath();
+      if (!wsPath) {
+        return new Response('Workspace not configured', { status: 503 });
+      }
+
+      // 解析为绝对路径并校验目录穿越（用 path.sep 兜底，避免大小写/符号链接绕过）
+      const absPath = path.resolve(wsPath, decodeURIComponent(relPath));
+      const normalizedWs = path.resolve(wsPath);
+      if (absPath !== normalizedWs && !absPath.startsWith(normalizedWs + path.sep)) {
+        return new Response('Forbidden: path outside workspace', { status: 403 });
+      }
+
+      // 通过 net.fetch 读取本地文件（file:// 协议）
+      const fileUrl = 'file:///' + absPath.replace(/\\/g, '/');
+      const response = await net.fetch(fileUrl);
+      return response;
+    } catch (err: any) {
+      console.error('[workspace-image] 协议处理失败:', err.message);
+      return new Response(`Image load failed: ${err.message}`, { status: 500 });
+    }
+  });
+
+  // 从数据库恢复工作空间配置
+  try {
+    const rawDb = getDB();
+    const wsRow: any = await new Promise((resolve, reject) => {
+      rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['workspace_path'], (err: any, row: any) => {
+        if (err) reject(err); else resolve(row);
+      });
+    });
+    if (wsRow && wsRow.value) {
+      const policyRow: any = await new Promise((resolve, reject) => {
+        rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['workspace_subdir_policy'], (err: any, row: any) => {
+          if (err) reject(err); else resolve(row);
+        });
+      });
+      const maxSizeRow: any = await new Promise((resolve, reject) => {
+        rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['workspace_max_file_size'], (err: any, row: any) => {
+          if (err) reject(err); else resolve(row);
+        });
+      });
+      const timeoutRow: any = await new Promise((resolve, reject) => {
+        rawDb.get('SELECT value FROM app_settings WHERE key = ?', ['workspace_download_timeout'], (err: any, row: any) => {
+          if (err) reject(err); else resolve(row);
+        });
+      });
+      workspaceService.setPath(
+        wsRow.value,
+        policyRow?.value || 'by_type',
+        maxSizeRow?.value ? parseInt(maxSizeRow.value, 10) : 50,
+        timeoutRow?.value ? parseInt(timeoutRow.value, 10) : 30,
+      );
+      console.log('[Main] 已恢复工作空间配置:', wsRow.value);
+    }
+  } catch (err) {
+    console.warn('[Main] 恢复工作空间配置失败:', err);
+  }
+
+  // 初始化 Vault 监听和搜索（如果已配置仓库路径）
+  const vaultPath = vaultService.getVaultPath();
+  if (vaultPath) {
+    vaultWatcher.start(vaultPath);
+    // 搜索索引变更回调：当文件变动时自动更新索引
+    vaultWatcher.onChange(async (event, filePath) => {
+      if (event === 'add' || event === 'change') {
+        await vaultSearchEngine.updateNote(filePath);
+      } else if (event === 'unlink') {
+        await vaultSearchEngine.removeNote(filePath);
+      }
+    });
+    // 异步构建搜索索引
+    vaultSearchEngine.buildIndex();
+  }
+
+  registerMemoHandlers(db);
+  registerTodoHandlers(db);
+  registerPomodoroHandlers(db);
+  registerSchedulerHandlers(db);
+  registerCommunicationHandlers(db);
+  registerLicenseHandlers(db);
+  registerVisionHandlers(db);
+
+  // 注册浏览器模块
+  // BrowserWindowManager 需要在 createWindow 之后初始化（需要主窗口实例）
+  // 此处先注册 IPC handlers（延迟获取 BrowserWindowManager）
+  registerBrowserHandlers(() => browserManager!);
+
+  for (const tool of agentTools) {
+    dynamicToolRegistry.registerCoreTool(tool);
+  }
+
+  for (const tool of extensionAgentTools) {
+    dynamicToolRegistry.registerExtensionTool(tool);
+  }
+
+  // 注册记忆模块 Agent 工具
+  for (const tool of memoryAgentTools) {
+    dynamicToolRegistry.registerExtensionTool(tool);
+  }
+
+  // 注册能力中心 Agent 工具（capability_discover + capability_execute）
+  for (const tool of capabilityAgentTools) {
+    dynamicToolRegistry.registerExtensionTool(tool);
+  }
+
+  // 注册视觉识别 Agent 工具（vision_analyze）
+  for (const tool of visionAgentTools) {
+    dynamicToolRegistry.registerExtensionTool(tool);
+  }
+
+  // 注册 Agent 增强工具（research_verify, cite_source, make_plan）
+  for (const tool of agentEnhancementTools) {
+    dynamicToolRegistry.registerExtensionTool(tool);
+  }
+
+  // 初始化记忆服务
+  initMemoryService(db);
+
+  // 初始化能力注册中心
+  capabilityRegistry.initialize(db);
+  registerCapabilityHandlers(db);
+
+  // 注册附件解析服务
+  registerAttachmentHandlers();
+
+  // 注册心跳机制服务
+  registerHeartbeatHandlers(db);
+
+  // 初始化 AAA Runtime 服务（加载已存在的应用 + 注册应用级 Agent 工具 + IPC handlers）
+  await initAAARuntime(db);
+  await initTaskWorkspace(db);
+
+  // 注册浏览器 Agent 工具（需要在主窗口创建后才能初始化 BrowserWindowManager）
+  // 先注册工具定义，BrowserWindowManager 在 createWindow 后初始化
+
+  ipcMain.handle('toolbox:sync-agent-tools', async (_event, functionNames: string[]) => {
+    dynamicToolRegistry.syncEnabledFunctions(functionNames);
+    return { success: true };
+  });
+
+  ipcMain.handle('toolbox:get-registered-tools', async () => {
+    return dynamicToolRegistry.getAvailableTools().map(t => ({
+      name: t.definition.function.name,
+      description: t.definition.function.description,
+    }));
+  });
+
+  // 获取所有 Agent 工具列表（按模块分类），供快捷指令编辑器引用
+  ipcMain.handle('toolbox:get-agent-tool-list', async () => {
+    const coreTools = agentTools.map(t => ({
+      name: t.definition.function.name,
+      description: t.definition.function.description,
+    }));
+    const extTools = extensionAgentTools.map(t => ({
+      name: t.definition.function.name,
+      description: t.definition.function.description,
+    }));
+    // 按模块分类
+    const categories = [
+      {
+        name: '笔记仓库',
+        tools: coreTools.filter(t =>
+          t.name.includes('note') || t.name.includes('vault') || t.name.includes('folder')
+        ),
+      },
+      {
+        name: '知识库',
+        tools: coreTools.filter(t =>
+          t.name.includes('knowledge') || t.name.includes('kb')
+        ),
+      },
+      {
+        name: '基础工具',
+        tools: coreTools.filter(t =>
+          !t.name.includes('note') && !t.name.includes('vault') &&
+          !t.name.includes('folder') && !t.name.includes('knowledge') && !t.name.includes('kb')
+        ),
+      },
+      {
+        name: '扩展工具',
+        tools: extTools,
+      },
+    ].filter(c => c.tools.length > 0);
+
+    return categories;
+  });
+
+  createWindow();
+
+  // 主窗口创建后，初始化 BrowserWindowManager 和浏览器 Agent 工具
+  if (win) {
+    browserManager = new BrowserWindowManager(win);
+    // 注入浏览器管理器到 LLM Agent Loop，用于拦截 __BROWSER_OPEN__ 标记
+    injectBrowserManager(() => browserManager);
+    const browserAgentTools = createBrowserAgentTools(browserManager);
+    for (const tool of browserAgentTools) {
+      dynamicToolRegistry.registerExtensionTool(tool);
+    }
+  }
+});
+
+// Window controls
+ipcMain.on('window-minimize', () => {
+  win?.minimize();
+});
+ipcMain.on('window-maximize', () => {
+  if (win?.isMaximized()) {
+    win.unmaximize();
+  } else {
+    win?.maximize();
+  }
+});
+ipcMain.on('window-close', () => {
+  win?.close();
+});
+
+ipcMain.handle('window-toggle-always-on-top', () => {
+  if (win) {
+    const isAlwaysOnTop = win.isAlwaysOnTop();
+    win.setAlwaysOnTop(!isAlwaysOnTop);
+    return !isAlwaysOnTop;
+  }
+  return false;
+});

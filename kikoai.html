@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <style>
+        :root {
+            --neon-purple: #8f00ff;
+            --glass-bg: rgba(10, 10, 15, 0.95);
+            --border-glow: rgba(143, 0, 255, 0.2);
+        }
+
+        body {
+            background: #000;
+            color: #fff;
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        /* 420x940 核心窗口 */
+        .kiko-pro-container {
+            width: 420px;
+            height: 940px;
+            background: var(--glass-bg);
+            border: 1px solid var(--border-glow);
+            border-radius: 32px;
+            position: relative;
+            display: flex;
+            overflow: hidden;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        /* 1. 动态侧边栏：鼠标悬停触发 */
+        .smart-ribbon {
+            width: 12px;
+            height: 100%;
+            background: linear-gradient(to bottom, transparent, var(--neon-purple), transparent);
+            position: absolute;
+            left: 0;
+            z-index: 100;
+            transition: width 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding-top: 60px;
+            gap: 30px;
+            overflow: hidden;
+            backdrop-filter: blur(10px);
+        }
+
+        .smart-ribbon:hover {
+            width: 70px;
+            background: rgba(255, 255, 255, 0.03);
+            border-right: 1px solid var(--border-glow);
+        }
+
+        .nav-icon {
+            opacity: 0;
+            transform: translateX(-20px);
+            transition: 0.3s;
+            cursor: pointer;
+            color: #666;
+            font-size: 20px;
+        }
+
+        .smart-ribbon:hover .nav-icon {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        .nav-icon:hover { color: var(--neon-purple); }
+
+        /* 2. 主内容区 */
+        .main-stage {
+            flex: 1;
+            padding: 40px;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* 顶端信息流 */
+        .status-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11px;
+            color: #444;
+            letter-spacing: 1px;
+            margin-bottom: 40px;
+        }
+
+        .vault-tag {
+            color: #00ff88;
+            text-shadow: 0 0 10px rgba(0,255,136,0.3);
+        }
+
+        /* AI 回复与交互卡片 */
+        .ai-card {
+            background: rgba(255,255,255,0.02);
+            border: 1px solid rgba(255,255,255,0.05);
+            padding: 24px;
+            border-radius: 20px;
+            margin-top: auto;
+            margin-bottom: auto;
+        }
+
+        .card-tools {
+            display: flex;
+            gap: 15px;
+            margin-top: 20px;
+            border-top: 1px solid rgba(255,255,255,0.05);
+            padding-top: 15px;
+        }
+
+        .tool-btn {
+            font-size: 10px;
+            text-transform: uppercase;
+            color: #888;
+            cursor: pointer;
+            padding: 5px 10px;
+            border: 1px solid transparent;
+            transition: 0.3s;
+        }
+
+        .tool-btn:hover {
+            color: #fff;
+            border: 1px solid var(--neon-purple);
+            border-radius: 4px;
+        }
+
+        /* 3. 输入区：多维指令系统 */
+        .input-system {
+            margin-top: auto;
+            padding-bottom: 20px;
+        }
+
+        .input-field {
+            width: 100%;
+            background: rgba(255,255,255,0.03);
+            border: none;
+            border-left: 2px solid var(--neon-purple);
+            padding: 15px;
+            color: #fff;
+            outline: none;
+            font-size: 14px;
+        }
+
+        .shortcut-hints {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        .key-tag {
+            font-size: 9px;
+            padding: 2px 6px;
+            background: #111;
+            color: #444;
+            border-radius: 4px;
+        }
+
+    </style>
+</head>
+<body>
+
+<div class="kiko-pro-container">
+    <div class="smart-ribbon">
+        <div class="nav-icon">◈</div>
+        <div class="nav-icon">◒</div>
+        <div class="nav-icon">▣</div>
+        <div class="nav-icon">⚙</div>
+    </div>
+
+    <div class="main-stage">
+        <header class="status-header">
+            <span>MODEL: CLAUDE_3_OPUS</span>
+            <span class="vault-tag">● VAULT: RESEARCH_2024</span>
+        </header>
+
+        <div class="ai-card">
+            <h2 style="font-size: 18px; margin-bottom: 12px; font-weight: 300;">分析完成</h2>
+            <p style="color: #aaa; line-height: 1.6; font-size: 14px;">
+                我已从你的 Obsidian 中检索到 12 篇相关笔记。
+                <br><br>
+                检测到你在 <em>"Project_X"</em> 中缺少了关于 <strong>神经网络效率</strong> 的逻辑闭环。
+            </p>
+            
+            <div class="card-tools">
+                <div class="tool-btn">Append to Note</div>
+                <div class="tool-btn">Map Graph</div>
+                <div class="tool-btn">Refactor AI</div>
+            </div>
+        </div>
+
+        <div class="input-system">
+            <input type="text" class="input-field" placeholder="输入指令或使用 '/' 唤起插件...">
+            <div class="shortcut-hints">
+                <span class="key-tag">CMD + K (History)</span>
+                <span class="key-tag">/ (Plugins)</span>
+                <span class="key-tag">@ (Links)</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,936 @@
+```html id="7b6m0z"
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+
+<title>Quiet Pomodoro</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+
+<style>
+
+:root{
+
+    --bg:#111315;
+    --panel:#17191c;
+    --card:#1b1e22;
+
+    --line:rgba(255,255,255,0.06);
+
+    --text:#f5f5f5;
+    --muted:#868c94;
+
+    --accent:#d4cabd;
+
+    --hover:rgba(255,255,255,0.05);
+
+}
+
+body.light{
+
+    --bg:#f4efe8;
+    --panel:#ffffff;
+    --card:#fbf8f4;
+
+    --line:rgba(0,0,0,0.06);
+
+    --text:#171717;
+    --muted:#6f757c;
+
+    --accent:#8d7b68;
+
+    --hover:rgba(0,0,0,0.04);
+
+}
+
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
+
+body{
+
+    font-family:'Inter',sans-serif;
+
+    background:
+        radial-gradient(circle at top,#1a1d20 0%,var(--bg) 60%);
+
+    color:var(--text);
+
+    height:100vh;
+
+    overflow:hidden;
+
+    transition:.3s ease;
+}
+
+/* APP */
+
+.app{
+
+    width:100%;
+    height:100vh;
+
+    display:flex;
+    flex-direction:column;
+}
+
+/* TOPBAR */
+
+.topbar{
+
+    height:84px;
+
+    border-bottom:1px solid var(--line);
+
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+
+    padding:0 34px;
+
+    backdrop-filter:blur(20px);
+}
+
+.brand{
+
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+}
+
+.brand small{
+
+    color:var(--muted);
+
+    font-size:11px;
+
+    letter-spacing:1px;
+
+    text-transform:uppercase;
+}
+
+.brand h1{
+
+    font-size:18px;
+
+    font-weight:500;
+}
+
+.top-actions{
+
+    display:flex;
+    align-items:center;
+    gap:14px;
+}
+
+.icon-btn{
+
+    width:46px;
+    height:46px;
+
+    border-radius:16px;
+
+    border:none;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    color:var(--text);
+
+    cursor:pointer;
+
+    transition:.2s ease;
+}
+
+.icon-btn:hover{
+
+    background:var(--hover);
+}
+
+/* MAIN */
+
+.main{
+
+    flex:1;
+
+    display:grid;
+
+    grid-template-columns:
+        1.2fr
+        420px;
+
+    overflow:hidden;
+}
+
+/* CENTER */
+
+.center{
+
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+
+    position:relative;
+}
+
+/* MODE */
+
+.mode-switch{
+
+    position:absolute;
+
+    top:34px;
+
+    display:flex;
+    gap:10px;
+}
+
+.mode{
+
+    height:40px;
+
+    padding:0 18px;
+
+    border-radius:999px;
+
+    background:var(--card);
+
+    border:1px solid transparent;
+
+    display:flex;
+    align-items:center;
+
+    color:var(--muted);
+
+    font-size:13px;
+
+    cursor:pointer;
+
+    transition:.2s ease;
+}
+
+.mode.active{
+
+    background:var(--hover);
+
+    border-color:var(--line);
+
+    color:var(--text);
+}
+
+/* TIMER */
+
+.timer-shell{
+
+    width:480px;
+    height:480px;
+
+    border-radius:50%;
+
+    position:relative;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    background:
+        radial-gradient(circle at center,
+        rgba(255,255,255,0.04),
+        rgba(255,255,255,0.01));
+
+    border:1px solid rgba(255,255,255,0.05);
+
+    box-shadow:
+        0 30px 80px rgba(0,0,0,0.35),
+        inset 0 1px 0 rgba(255,255,255,0.04);
+}
+
+body.light .timer-shell{
+
+    background:
+        radial-gradient(circle at center,
+        rgba(255,255,255,0.8),
+        rgba(255,255,255,0.4));
+}
+
+.progress-ring{
+
+    position:absolute;
+
+    width:100%;
+    height:100%;
+
+    transform:rotate(-90deg);
+}
+
+.progress-ring circle{
+
+    fill:none;
+
+    stroke-width:5;
+}
+
+.progress-bg{
+
+    stroke:rgba(255,255,255,0.05);
+}
+
+body.light .progress-bg{
+
+    stroke:rgba(0,0,0,0.05);
+}
+
+.progress{
+
+    stroke:var(--accent);
+
+    stroke-linecap:round;
+
+    stroke-dasharray:1382;
+
+    stroke-dashoffset:345;
+
+    transition:1s linear;
+}
+
+/* TIME */
+
+.time-content{
+
+    text-align:center;
+
+    z-index:2;
+}
+
+.time{
+
+    font-size:96px;
+
+    font-weight:300;
+
+    letter-spacing:-4px;
+
+    line-height:1;
+}
+
+.time-label{
+
+    margin-top:18px;
+
+    color:var(--muted);
+
+    font-size:14px;
+
+    letter-spacing:1px;
+
+    text-transform:uppercase;
+}
+
+/* CONTROLS */
+
+.controls{
+
+    margin-top:42px;
+
+    display:flex;
+    gap:14px;
+}
+
+.control-btn{
+
+    height:56px;
+
+    border:none;
+
+    border-radius:18px;
+
+    padding:0 28px;
+
+    cursor:pointer;
+
+    font-family:inherit;
+
+    transition:.25s ease;
+}
+
+.primary{
+
+    background:var(--accent);
+
+    color:#111;
+
+    font-weight:600;
+}
+
+.secondary{
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    color:var(--text);
+}
+
+.control-btn:hover{
+
+    transform:translateY(-1px);
+}
+
+/* RIGHT PANEL */
+
+.panel{
+
+    border-left:1px solid var(--line);
+
+    background:rgba(255,255,255,0.015);
+
+    padding:30px;
+
+    overflow-y:auto;
+}
+
+/* SESSION */
+
+.section{
+
+    margin-bottom:34px;
+}
+
+.section-title{
+
+    color:var(--muted);
+
+    font-size:11px;
+
+    letter-spacing:1px;
+
+    text-transform:uppercase;
+
+    margin-bottom:18px;
+}
+
+.card{
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    border-radius:24px;
+
+    padding:22px;
+
+    margin-bottom:16px;
+}
+
+.card h3{
+
+    font-size:17px;
+
+    font-weight:500;
+
+    margin-bottom:12px;
+}
+
+.card p{
+
+    color:var(--muted);
+
+    line-height:1.8;
+
+    font-size:14px;
+}
+
+/* TASK */
+
+.task{
+
+    min-height:84px;
+
+    display:flex;
+    align-items:flex-start;
+
+    gap:16px;
+}
+
+.checkbox{
+
+    width:22px;
+    height:22px;
+
+    border-radius:8px;
+
+    border:1px solid rgba(255,255,255,0.16);
+
+    margin-top:2px;
+
+    cursor:pointer;
+
+    flex-shrink:0;
+}
+
+.task-main{
+
+    flex:1;
+}
+
+.task-main h4{
+
+    font-size:15px;
+
+    line-height:1.5;
+
+    margin-bottom:10px;
+}
+
+.task-main small{
+
+    color:var(--muted);
+
+    font-size:12px;
+}
+
+/* STATS */
+
+.stats{
+
+    display:grid;
+
+    grid-template-columns:1fr 1fr;
+
+    gap:14px;
+}
+
+.stat{
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    border-radius:22px;
+
+    padding:20px;
+}
+
+.stat small{
+
+    color:var(--muted);
+
+    font-size:12px;
+}
+
+.stat h2{
+
+    margin-top:10px;
+
+    font-size:32px;
+
+    font-weight:500;
+}
+
+/* SESSION LOG */
+
+.log{
+
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+}
+
+.log-item{
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    border-radius:18px;
+
+    padding:16px;
+
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+}
+
+.log-item span{
+
+    color:var(--muted);
+
+    font-size:13px;
+}
+
+@media(max-width:1200px){
+
+    .main{
+
+        grid-template-columns:1fr;
+    }
+
+    .panel{
+
+        display:none;
+    }
+
+}
+
+@media(max-width:768px){
+
+    .timer-shell{
+
+        width:340px;
+        height:340px;
+    }
+
+    .time{
+
+        font-size:72px;
+    }
+
+    .topbar{
+
+        padding:0 18px;
+    }
+
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="app">
+
+    <!-- TOPBAR -->
+
+    <header class="topbar">
+
+        <div class="brand">
+
+            <small>Quiet Focus Space</small>
+
+            <h1>Quiet Pomodoro</h1>
+
+        </div>
+
+        <div class="top-actions">
+
+            <button class="icon-btn" id="themeBtn">
+                ☼
+            </button>
+
+        </div>
+
+    </header>
+
+    <!-- MAIN -->
+
+    <main class="main">
+
+        <!-- CENTER -->
+
+        <section class="center">
+
+            <!-- MODE -->
+
+            <div class="mode-switch">
+
+                <div class="mode active">
+                    Focus
+                </div>
+
+                <div class="mode">
+                    Short Break
+                </div>
+
+                <div class="mode">
+                    Long Break
+                </div>
+
+            </div>
+
+            <!-- TIMER -->
+
+            <div class="timer-shell">
+
+                <svg class="progress-ring">
+
+                    <circle
+                        class="progress-bg"
+                        cx="240"
+                        cy="240"
+                        r="220">
+                    </circle>
+
+                    <circle
+                        class="progress"
+                        cx="240"
+                        cy="240"
+                        r="220">
+                    </circle>
+
+                </svg>
+
+                <div class="time-content">
+
+                    <div class="time" id="time">
+                        25:00
+                    </div>
+
+                    <div class="time-label">
+                        Deep Focus Session
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- CONTROLS -->
+
+            <div class="controls">
+
+                <button class="control-btn primary" id="startBtn">
+                    Start Focus
+                </button>
+
+                <button class="control-btn secondary" id="resetBtn">
+                    Reset
+                </button>
+
+            </div>
+
+        </section>
+
+        <!-- PANEL -->
+
+        <aside class="panel">
+
+            <!-- CURRENT TASK -->
+
+            <div class="section">
+
+                <div class="section-title">
+                    Current Focus
+                </div>
+
+                <div class="card task">
+
+                    <div class="checkbox"></div>
+
+                    <div class="task-main">
+
+                        <h4>
+                            Finalize AI workspace interaction architecture
+                        </h4>
+
+                        <small>
+                            High Priority · 2 Pomodoros Remaining
+                        </small>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- STATS -->
+
+            <div class="section">
+
+                <div class="section-title">
+                    Session Analytics
+                </div>
+
+                <div class="stats">
+
+                    <div class="stat">
+
+                        <small>Completed</small>
+
+                        <h2>6</h2>
+
+                    </div>
+
+                    <div class="stat">
+
+                        <small>Focus Time</small>
+
+                        <h2>3h</h2>
+
+                    </div>
+
+                    <div class="stat">
+
+                        <small>Streak</small>
+
+                        <h2>12</h2>
+
+                    </div>
+
+                    <div class="stat">
+
+                        <small>Efficiency</small>
+
+                        <h2>92%</h2>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- SESSION LOG -->
+
+            <div class="section">
+
+                <div class="section-title">
+                    Recent Sessions
+                </div>
+
+                <div class="log">
+
+                    <div class="log-item">
+
+                        <div>
+                            UI System Design
+                        </div>
+
+                        <span>
+                            25 min
+                        </span>
+
+                    </div>
+
+                    <div class="log-item">
+
+                        <div>
+                            Product Architecture
+                        </div>
+
+                        <span>
+                            25 min
+                        </span>
+
+                    </div>
+
+                    <div class="log-item">
+
+                        <div>
+                            AI Workflow Research
+                        </div>
+
+                        <span>
+                            50 min
+                        </span>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </aside>
+
+    </main>
+
+</div>
+
+<script>
+
+const themeBtn = document.getElementById('themeBtn')
+
+themeBtn.addEventListener('click',()=>{
+
+    document.body.classList.toggle('light')
+
+})
+
+let duration = 25 * 60
+let time = duration
+
+let running = false
+let timer = null
+
+const timeEl = document.getElementById('time')
+const startBtn = document.getElementById('startBtn')
+
+function updateDisplay(){
+
+    const minutes =
+        String(Math.floor(time / 60)).padStart(2,'0')
+
+    const seconds =
+        String(time % 60).padStart(2,'0')
+
+    timeEl.innerText =
+        `${minutes}:${seconds}`
+
+}
+
+startBtn.addEventListener('click',()=>{
+
+    if(!running){
+
+        running = true
+
+        startBtn.innerText = 'Pause'
+
+        timer = setInterval(()=>{
+
+            if(time > 0){
+
+                time--
+
+                updateDisplay()
+
+            }else{
+
+                clearInterval(timer)
+
+                running = false
+
+                startBtn.innerText = 'Completed'
+
+            }
+
+        },1000)
+
+    }else{
+
+        running = false
+
+        clearInterval(timer)
+
+        startBtn.innerText = 'Resume'
+
+    }
+
+})
+
+document.getElementById('resetBtn')
+.addEventListener('click',()=>{
+
+    clearInterval(timer)
+
+    running = false
+
+    time = duration
+
+    updateDisplay()
+
+    startBtn.innerText = 'Start Focus'
+
+})
+
+</script>
+
+</body>
+</html>
+```

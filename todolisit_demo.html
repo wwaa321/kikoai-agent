@@ -1,0 +1,980 @@
+```html id="b8k2eh"
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+
+<title>Quiet Todo</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+
+<style>
+
+:root{
+
+    --bg:#111315;
+    --panel:#17191c;
+    --card:#1b1e22;
+
+    --line:rgba(255,255,255,0.06);
+
+    --text:#f5f5f5;
+    --muted:#858b93;
+
+    --accent:#d3c9bb;
+
+    --hover:rgba(255,255,255,0.05);
+
+}
+
+body.light{
+
+    --bg:#f4efe8;
+    --panel:#ffffff;
+    --card:#fbf8f3;
+
+    --line:rgba(0,0,0,0.06);
+
+    --text:#161616;
+    --muted:#6d737b;
+
+    --accent:#8f7b66;
+
+    --hover:rgba(0,0,0,0.04);
+
+}
+
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
+
+body{
+
+    font-family:'Inter',sans-serif;
+
+    background:
+        radial-gradient(circle at top,#1a1d20 0%,var(--bg) 55%);
+
+    color:var(--text);
+
+    height:100vh;
+
+    overflow:hidden;
+
+    transition:.3s ease;
+}
+
+/* APP */
+
+.app{
+
+    width:100%;
+    height:100vh;
+
+    display:flex;
+    flex-direction:column;
+}
+
+/* TOP */
+
+.topbar{
+
+    height:84px;
+
+    padding:0 34px;
+
+    border-bottom:1px solid var(--line);
+
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+
+    backdrop-filter:blur(20px);
+}
+
+.brand{
+
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+}
+
+.brand small{
+
+    color:var(--muted);
+
+    font-size:11px;
+
+    letter-spacing:1px;
+
+    text-transform:uppercase;
+}
+
+.brand h1{
+
+    font-size:18px;
+
+    font-weight:500;
+}
+
+.top-right{
+
+    display:flex;
+    align-items:center;
+    gap:14px;
+}
+
+.search{
+
+    width:300px;
+    height:46px;
+
+    border-radius:16px;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    display:flex;
+    align-items:center;
+
+    padding:0 16px;
+
+    color:#757b84;
+}
+
+.search input{
+
+    width:100%;
+
+    margin-left:10px;
+
+    border:none;
+    outline:none;
+
+    background:transparent;
+
+    color:var(--text);
+
+    font-size:14px;
+
+    font-family:inherit;
+}
+
+.icon-btn{
+
+    width:46px;
+    height:46px;
+
+    border-radius:16px;
+
+    border:none;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    color:var(--text);
+
+    cursor:pointer;
+
+    transition:.2s ease;
+}
+
+.icon-btn:hover{
+
+    background:var(--hover);
+}
+
+/* STATS */
+
+.stats{
+
+    height:88px;
+
+    display:flex;
+    align-items:center;
+
+    gap:18px;
+
+    padding:0 34px;
+
+    border-bottom:1px solid var(--line);
+}
+
+.stat{
+
+    flex:1;
+
+    height:100%;
+
+    display:flex;
+    align-items:center;
+
+    gap:18px;
+}
+
+.stat-card{
+
+    flex:1;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    border-radius:22px;
+
+    padding:18px 22px;
+
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+}
+
+.stat-card small{
+
+    color:var(--muted);
+
+    font-size:12px;
+}
+
+.stat-card h2{
+
+    margin-top:6px;
+
+    font-size:28px;
+
+    font-weight:500;
+}
+
+/* INPUT */
+
+.quick-add{
+
+    padding:24px 34px;
+
+    border-bottom:1px solid var(--line);
+
+    display:flex;
+    gap:14px;
+}
+
+.quick-add input{
+
+    flex:1;
+
+    height:58px;
+
+    border:none;
+    outline:none;
+
+    border-radius:20px;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    padding:0 22px;
+
+    color:var(--text);
+
+    font-size:15px;
+
+    font-family:inherit;
+}
+
+.add-btn{
+
+    width:120px;
+
+    border:none;
+
+    border-radius:20px;
+
+    background:var(--accent);
+
+    color:#111;
+
+    font-weight:600;
+
+    cursor:pointer;
+
+    transition:.25s ease;
+}
+
+.add-btn:hover{
+
+    transform:translateY(-1px);
+}
+
+/* FILTER */
+
+.filters{
+
+    padding:18px 34px;
+
+    display:flex;
+    gap:10px;
+
+    border-bottom:1px solid var(--line);
+}
+
+.filter{
+
+    height:38px;
+
+    padding:0 16px;
+
+    border-radius:999px;
+
+    background:var(--card);
+
+    border:1px solid transparent;
+
+    color:var(--muted);
+
+    display:flex;
+    align-items:center;
+
+    cursor:pointer;
+
+    transition:.2s ease;
+
+    font-size:13px;
+}
+
+.filter.active{
+
+    border-color:var(--line);
+
+    background:var(--hover);
+
+    color:var(--text);
+}
+
+/* CONTENT */
+
+.content{
+
+    flex:1;
+
+    overflow-y:auto;
+
+    padding:28px 34px 120px;
+}
+
+/* LIST */
+
+.todo-list{
+
+    display:flex;
+    flex-direction:column;
+    gap:16px;
+}
+
+/* ITEM */
+
+.todo{
+
+    min-height:96px;
+
+    border-radius:26px;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    padding:22px;
+
+    display:flex;
+    align-items:flex-start;
+
+    gap:18px;
+
+    transition:.25s ease;
+}
+
+.todo:hover{
+
+    transform:translateY(-2px);
+
+    background:var(--hover);
+}
+
+.checkbox{
+
+    width:24px;
+    height:24px;
+
+    border-radius:8px;
+
+    border:1px solid rgba(255,255,255,0.16);
+
+    margin-top:2px;
+
+    cursor:pointer;
+
+    transition:.2s ease;
+
+    flex-shrink:0;
+}
+
+.todo.completed .checkbox{
+
+    background:var(--accent);
+
+    border-color:transparent;
+}
+
+.todo-main{
+
+    flex:1;
+}
+
+.todo-main h3{
+
+    font-size:17px;
+
+    font-weight:500;
+
+    margin-bottom:10px;
+
+    line-height:1.5;
+}
+
+.todo.completed h3{
+
+    opacity:.5;
+
+    text-decoration:line-through;
+}
+
+.todo-main p{
+
+    color:var(--muted);
+
+    font-size:14px;
+
+    line-height:1.8;
+}
+
+.todo-footer{
+
+    margin-top:14px;
+
+    display:flex;
+    align-items:center;
+    gap:10px;
+
+    flex-wrap:wrap;
+}
+
+.tag{
+
+    height:30px;
+
+    padding:0 12px;
+
+    border-radius:999px;
+
+    background:rgba(255,255,255,0.04);
+
+    display:flex;
+    align-items:center;
+
+    font-size:12px;
+
+    color:var(--muted);
+}
+
+body.light .tag{
+
+    background:rgba(0,0,0,0.05);
+}
+
+.time{
+
+    color:#777d86;
+
+    font-size:12px;
+}
+
+.todo-actions{
+
+    display:flex;
+    gap:10px;
+}
+
+.action{
+
+    width:38px;
+    height:38px;
+
+    border-radius:14px;
+
+    background:transparent;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    color:#7d838c;
+
+    cursor:pointer;
+
+    transition:.2s ease;
+}
+
+.action:hover{
+
+    background:rgba(255,255,255,0.06);
+
+    color:white;
+}
+
+body.light .action:hover{
+
+    background:rgba(0,0,0,0.05);
+
+    color:#111;
+}
+
+/* PAGINATION */
+
+.pagination{
+
+    margin-top:34px;
+
+    display:flex;
+    justify-content:center;
+    gap:10px;
+}
+
+.page{
+
+    width:42px;
+    height:42px;
+
+    border-radius:14px;
+
+    background:var(--card);
+
+    border:1px solid var(--line);
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    color:var(--muted);
+
+    cursor:pointer;
+}
+
+.page.active{
+
+    background:var(--hover);
+
+    color:var(--text);
+}
+
+/* FLOATING BUTTON */
+
+.fab{
+
+    position:fixed;
+
+    right:34px;
+    bottom:34px;
+
+    width:68px;
+    height:68px;
+
+    border:none;
+
+    border-radius:24px;
+
+    background:var(--accent);
+
+    color:#111;
+
+    font-size:30px;
+
+    cursor:pointer;
+
+    box-shadow:
+        0 20px 50px rgba(0,0,0,0.25);
+
+    transition:.25s ease;
+}
+
+.fab:hover{
+
+    transform:
+        translateY(-3px)
+        scale(1.03);
+}
+
+@media(max-width:768px){
+
+    .search{
+        display:none;
+    }
+
+    .stats{
+        flex-direction:column;
+        height:auto;
+        padding:18px;
+    }
+
+    .quick-add,
+    .filters,
+    .content,
+    .topbar{
+        padding-left:18px;
+        padding-right:18px;
+    }
+
+    .todo{
+        flex-direction:column;
+    }
+
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="app">
+
+    <!-- TOPBAR -->
+
+    <header class="topbar">
+
+        <div class="brand">
+
+            <small>Quiet Productivity Space</small>
+
+            <h1>Quiet Todo</h1>
+
+        </div>
+
+        <div class="top-right">
+
+            <div class="search">
+
+                ⌘
+
+                <input placeholder="Search tasks..." />
+
+            </div>
+
+            <button class="icon-btn" id="themeBtn">
+                ☼
+            </button>
+
+        </div>
+
+    </header>
+
+    <!-- STATS -->
+
+    <section class="stats">
+
+        <div class="stat-card">
+
+            <div>
+
+                <small>Total Tasks</small>
+
+                <h2>24</h2>
+
+            </div>
+
+            <div>◫</div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div>
+
+                <small>Completed</small>
+
+                <h2>16</h2>
+
+            </div>
+
+            <div>✓</div>
+
+        </div>
+
+        <div class="stat-card">
+
+            <div>
+
+                <small>In Progress</small>
+
+                <h2>8</h2>
+
+            </div>
+
+            <div>⌛</div>
+
+        </div>
+
+    </section>
+
+    <!-- QUICK ADD -->
+
+    <section class="quick-add">
+
+        <input
+            type="text"
+            placeholder="Add a new task..."
+        />
+
+        <button class="add-btn">
+            Add Task
+        </button>
+
+    </section>
+
+    <!-- FILTER -->
+
+    <section class="filters">
+
+        <div class="filter active">
+            All
+        </div>
+
+        <div class="filter">
+            Today
+        </div>
+
+        <div class="filter">
+            Upcoming
+        </div>
+
+        <div class="filter">
+            Completed
+        </div>
+
+        <div class="filter">
+            High Priority
+        </div>
+
+    </section>
+
+    <!-- CONTENT -->
+
+    <main class="content">
+
+        <div class="todo-list">
+
+            <!-- TODO -->
+
+            <div class="todo">
+
+                <div class="checkbox"></div>
+
+                <div class="todo-main">
+
+                    <h3>
+                        Finalize the AI memory architecture proposal
+                    </h3>
+
+                    <p>
+                        Define semantic routing layers, context compression,
+                        and long-term memory indexing behavior.
+                    </p>
+
+                    <div class="todo-footer">
+
+                        <div class="tag">
+                            Research
+                        </div>
+
+                        <div class="tag">
+                            High Priority
+                        </div>
+
+                        <div class="time">
+                            Due Today
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <div class="todo-actions">
+
+                    <div class="action">
+                        ✎
+                    </div>
+
+                    <div class="action">
+                        ⋯
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- TODO -->
+
+            <div class="todo completed">
+
+                <div class="checkbox"></div>
+
+                <div class="todo-main">
+
+                    <h3>
+                        Review UI interaction flow for memo system
+                    </h3>
+
+                    <p>
+                        Validate quick capture UX and reduce interaction friction.
+                    </p>
+
+                    <div class="todo-footer">
+
+                        <div class="tag">
+                            Product
+                        </div>
+
+                        <div class="time">
+                            Completed
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <div class="todo-actions">
+
+                    <div class="action">
+                        ✎
+                    </div>
+
+                    <div class="action">
+                        ⋯
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- TODO -->
+
+            <div class="todo">
+
+                <div class="checkbox"></div>
+
+                <div class="todo-main">
+
+                    <h3>
+                        Design adaptive AI workspace navigation
+                    </h3>
+
+                    <p>
+                        Explore dynamic layout systems that reorganize based on user behavior.
+                    </p>
+
+                    <div class="todo-footer">
+
+                        <div class="tag">
+                            Interface
+                        </div>
+
+                        <div class="tag">
+                            AI
+                        </div>
+
+                        <div class="time">
+                            Tomorrow
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <div class="todo-actions">
+
+                    <div class="action">
+                        ✎
+                    </div>
+
+                    <div class="action">
+                        ⋯
+                    </div>
+
+                </div>
+
+            </div>
+
+        </div>
+
+        <!-- PAGINATION -->
+
+        <div class="pagination">
+
+            <div class="page active">
+                1
+            </div>
+
+            <div class="page">
+                2
+            </div>
+
+            <div class="page">
+                3
+            </div>
+
+            <div class="page">
+                →
+            </div>
+
+        </div>
+
+    </main>
+
+</div>
+
+<!-- FAB -->
+
+<button class="fab">
+    +
+</button>
+
+<script>
+
+document.getElementById('themeBtn')
+.addEventListener('click',()=>{
+
+    document.body.classList.toggle('light')
+
+})
+
+document.querySelectorAll('.checkbox')
+.forEach(box=>{
+
+    box.addEventListener('click',()=>{
+
+        box.parentElement.classList.toggle('completed')
+
+    })
+
+})
+
+</script>
+
+</body>
+</html>
+```
