@@ -52,7 +52,7 @@ export interface AgentTool {
 
 // Agent 执行步骤类型
 export interface AgentStep {
-  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'reasoning';
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'reasoning' | 'reasoning_delta';
   step: number;
   tool?: string;
   args?: string;
@@ -60,7 +60,7 @@ export interface AgentStep {
   content?: string;
   /** 工具已执行时长（毫秒，仅 type=tool_progress 时存在） */
   elapsed?: number;
-  /** 推理模型思考过程内容（仅 type=reasoning 时存在，如 DeepSeek-R1 / QwQ / GLM-Zero） */
+  /** 推理模型思考过程内容（type=reasoning 时为全量；type=reasoning_delta 时为本片增量，前端追加显示） */
   reasoning?: string;
 }
 

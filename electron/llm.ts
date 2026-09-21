@@ -2,6 +2,7 @@ import { ipcMain, shell } from 'electron';
 import OpenAI from 'openai';
 import sqlite3 from 'sqlite3';
 import { AgentStep } from './agent-tools';
+import { StreamAccumulator, ReasoningDeltaThrottle } from './stream-accumulator';
 import { dynamicToolRegistry } from './toolbox-service';
 import { getMemoryService } from './memory-service';
 import type { BrowserWindowManager } from './browser/browser-window-manager';
@@ -74,6 +75,18 @@ export function buildTruncationNotice(maxTokens?: number | null): string {
   return unlimited
     ? '\n\n⚠️ 本轮输出已达模型自身输出上限被截断。可回复"继续"让 AI 补完剩余内容。'
     : '\n\n⚠️ 回复已达输出上限被截断。可在 设置 → 人格配置 中调大 Max Tokens，或回复"继续"让 AI 补完。';
+}
+
+/**
+ * L2 兜底：检测上下文超限错误并向前端发送友好提示，否则发送技术错误消息
+ * Agent Loop 流式/降级两条失败路径共用，避免错误处理逻辑重复
+ */
+function sendContextLimitOrError(sender: Electron.WebContents, errMsg: string): void {
+  if (errMsg.includes('context length') || errMsg.includes('maximum context') || errMsg.includes('too long')) {
+    sender.send('llm-chunk', '\n\n⚠️ 对话内容过长，已超出模型上下文窗口。建议开启新对话窗口继续，以保证响应质量。');
+  } else {
+    sender.send('llm-chunk', `\n[Agent 错误: ${errMsg}]`);
+  }
 }
 
 // 当前正在进行的聊天请求的 AbortController，用于支持中断生成
@@ -608,18 +621,80 @@ export class LLMService {
       sender.send('system-state-update', { state: 'thinking', timestamp: Date.now() });
       console.log(`[Agent] Step ${i + 1}: Thinking...`);
 
-      let response: OpenAI.Chat.Completions.ChatCompletion;
+      // ★ 真流式改造（docs/Agent真流式改造设计方案.md）：
+      // stream:true 消费 delta，reasoning 增量节流推送（前端逐段追加），
+      // content 乐观转发（工具轮结束时由 llm-content-reset 清空正文，保持现状语义）。
+      // 兼容性兜底：服务商不支持 stream+tools 时（流启动即失败、零数据）降级重试非流式。
+      const acc = new StreamAccumulator();
+      const reasoningThrottle = new ReasoningDeltaThrottle((text) => {
+        sender.send('agent-status', { type: 'reasoning_delta', step: i + 1, reasoning: text } as AgentStep);
+      });
+      // 标记本轮是否走了流式路径（降级路径保留打字机播放与全量 reasoning 推送）
+      let streamed = true;
+      // 标记是否已切换 speaking 状态（首个 content 片转发时切换，避免重复发送）
+      let speakingNotified = false;
+      // 本轮 LLM 响应结果（流式路径由累积器重建；降级路径取非流式 message）
+      let assistantMessage: any;
+      let finishReason: string | null | undefined;
+
       try {
         // Agent 路径：用户"不限制"时不传 max_tokens（真正由模型决定上限）；
         // 显式设置值时取与 8192 的较大值，防止工具参数 JSON 被截断导致任务失败。
         // 截断发生时由"tool_calls 解析失败自愈"机制恢复，Agent 不会中途终止
-        response = await client.chat.completions.create(applyMaxTokens({
+        const stream = await client.chat.completions.create(applyMaxTokens({
           model,
           messages,
           tools: toolDefinitions,
           tool_choice: 'auto',
           temperature: settings.temperature,
+          stream: true, // ★ 真流式：delta 实时下发，主进程不再整块等待
         }, resolveAgentMaxTokens(settings.max_tokens)), { signal: abortSignal });
+
+        // 流式消费：reasoning 增量节流推送，content 乐观转发
+        for await (const chunk of stream) {
+          // 用户中断：跳出循环后走下方统一中断处理
+          if (abortSignal.aborted) break;
+          const choice = chunk.choices?.[0];
+          if (!choice) continue;
+          if (choice.finish_reason) acc.finishReason = choice.finish_reason;
+          const { reasoningDelta, contentDelta } = acc.ingest(choice.delta);
+          // 思维链增量 → 节流推送，前端实时追加（真流式核心链路）
+          if (reasoningDelta) reasoningThrottle.push(reasoningDelta);
+          // 最终回复增量 → 乐观转发；首片时切换 speaking 状态
+          if (contentDelta) {
+            if (!speakingNotified) {
+              speakingNotified = true;
+              sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
+            }
+            sender.send('llm-chunk', contentDelta);
+          }
+        }
+
+        // 用户在流消费期间中断：flush 已缓冲增量后正常收尾（与改造前中断语义一致）
+        if (abortSignal.aborted) {
+          reasoningThrottle.finish();
+          console.log('[Agent] Aborted by user during stream consumption');
+          sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          sender.send('llm-done');
+          return;
+        }
+
+        // 流正常结束：flush 节流缓冲的最后一片 reasoning
+        reasoningThrottle.finish();
+        if (acc.reasoning) {
+          console.log(`[Agent] Step ${i + 1}: Reasoning content streamed (${acc.reasoning.length} chars)`);
+        }
+
+        // 重建与非流式结构完全一致的 assistant message（messages 历史回填依赖）
+        assistantMessage = acc.buildAssistantMessage();
+        finishReason = acc.finishReason;
+
+        // ★ 工具轮重置：乐观转发的 content 本轮被判定为工具调用前导文本，
+        // 按现状语义（工具轮 content 不进正文区）通知前端清空正文，agentSteps 保留
+        if (acc.content && assistantMessage.tool_calls) {
+          sender.send('llm-content-reset');
+          console.log(`[Agent] Step ${i + 1}: Tool round, reset ${acc.content.length} chars of speculative content`);
+        }
       } catch (err: any) {
         // 用户主动中断，正常结束
         if (err.name === 'AbortError' || abortSignal.aborted) {
@@ -628,47 +703,68 @@ export class LLMService {
           sender.send('llm-done');
           return;
         }
-        console.error('[Agent] LLM API call failed:', err);
-        const errorStep: AgentStep = { type: 'error', step: i + 1, content: err.message };
-        sender.send('agent-status', errorStep);
-        sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
-        // L2 兜底：检测上下文超限错误，给出友好提示
-        const agentErrMsg = err.message || '';
-        if (agentErrMsg.includes('context length') || agentErrMsg.includes('maximum context') || agentErrMsg.includes('too long')) {
-          sender.send('llm-chunk', '\n\n⚠️ 对话内容过长，已超出模型上下文窗口。建议开启新对话窗口继续，以保证响应质量。');
+        // ★ 兼容性兜底：流启动即失败且零数据 → 降级重试一次非流式（行为退回改造前）。
+        // 流中途失败（已收到部分数据）不重试：半截数据无法拼出可靠响应，走原错误路径
+        if (acc.isEmpty()) {
+          console.warn('[Agent] Stream call failed, fallback to non-stream:', err.message);
+          try {
+            const response: OpenAI.Chat.Completions.ChatCompletion = await client.chat.completions.create(
+              applyMaxTokens({
+                model,
+                messages,
+                tools: toolDefinitions,
+                tool_choice: 'auto',
+                temperature: settings.temperature,
+              }, resolveAgentMaxTokens(settings.max_tokens)),
+              { signal: abortSignal }
+            );
+            const fallbackChoice = response.choices[0];
+            if (!fallbackChoice) {
+              throw new Error('LLM 未返回有效响应');
+            }
+            streamed = false;
+            finishReason = fallbackChoice.finish_reason;
+            assistantMessage = fallbackChoice.message;
+            // 降级路径：思维链无法流式，保持改造前全量推送协议
+            const fallbackReasoning = (assistantMessage as any).reasoning_content;
+            if (fallbackReasoning && typeof fallbackReasoning === 'string' && fallbackReasoning.trim()) {
+              sender.send('agent-status', {
+                type: 'reasoning',
+                step: i + 1,
+                reasoning: fallbackReasoning,
+              } as AgentStep);
+              console.log(`[Agent] Step ${i + 1}: Reasoning content via fallback (${fallbackReasoning.length} chars)`);
+            }
+          } catch (fallbackErr: any) {
+            // 降级也失败（含中断）→ 统一错误路径收尾
+            if (fallbackErr.name === 'AbortError' || abortSignal.aborted) {
+              console.log('[Agent] Aborted by user during fallback call');
+              sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+              sender.send('llm-done');
+              return;
+            }
+            console.error('[Agent] LLM API call failed (stream + fallback):', fallbackErr);
+            const errorStep: AgentStep = { type: 'error', step: i + 1, content: fallbackErr.message };
+            sender.send('agent-status', errorStep);
+            sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+            sendContextLimitOrError(sender, fallbackErr.message);
+            sender.send('llm-done');
+            return;
+          }
         } else {
-          sender.send('llm-chunk', `\n[Agent 错误: ${agentErrMsg}]`);
+          // 流中途失败：走原错误路径
+          console.error('[Agent] LLM stream failed mid-flight:', err);
+          const errorStep: AgentStep = { type: 'error', step: i + 1, content: err.message };
+          sender.send('agent-status', errorStep);
+          sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          sendContextLimitOrError(sender, err.message);
+          sender.send('llm-done');
+          return;
         }
-        sender.send('llm-done');
-        return;
       }
 
-      const choice = response.choices[0];
-      if (!choice) {
-        console.error('[Agent] No choice in response');
-        sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
-        sender.send('llm-chunk', '\n[Agent 错误: LLM 未返回有效响应]');
-        sender.send('llm-done');
-        return;
-      }
-
-      const finishReason = choice.finish_reason;
-      const assistantMessage = choice.message;
-
-      // 提取推理模型的思考过程（DeepSeek-R1 / 通义 QwQ / 智谱 GLM-Zero 等国内推理模型）
-      // 这些模型会在 message.reasoning_content 字段返回思考链，与 content 并列。
-      // OpenAI SDK 类型未声明该字段，但运行时确实存在，用 as any 安全读取。
-      // 无论最终回答还是工具调用前，都可能伴随 reasoning_content，统一在此推送。
-      const reasoningContent = (assistantMessage as any).reasoning_content;
-      if (reasoningContent && typeof reasoningContent === 'string' && reasoningContent.trim()) {
-        const reasoningStep: AgentStep = {
-          type: 'reasoning',
-          step: i + 1,
-          reasoning: reasoningContent,
-        };
-        sender.send('agent-status', reasoningStep);
-        console.log(`[Agent] Step ${i + 1}: Reasoning content (${reasoningContent.length} chars)`);
-      }
+      // 注：finishReason / assistantMessage 已在上方流式 try/catch 中赋值
+      //（流式路径由 StreamAccumulator 重建；降级路径取非流式 message；reasoning 已增量/全量推送）
 
       // 情况1：LLM 返回普通文本（无工具调用），Agent 结束 → 流式输出最终回答
       // 注意：不能以 finishReason === 'tool_calls' 作为分流条件——
@@ -676,19 +772,22 @@ export class LLMService {
       // 此时必须走下方工具执行路径 + JSON 解析失败自愈，而非误判为最终回复导致 Agent 中途终止
       if (!assistantMessage.tool_calls || assistantMessage.tool_calls.length === 0) {
         const finalContent = assistantMessage.content || '';
-        console.log(`[Agent] Step ${i + 1}: Final response (length: ${finalContent.length})`);
+        console.log(`[Agent] Step ${i + 1}: Final response (length: ${finalContent.length}, streamed: ${streamed})`);
 
-        // 通知前端：系统状态切换为 speaking
-        sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
-
-        // 流式发送最终内容（模拟流式输出，分块发送）
-        if (finalContent) {
-          const chunkSize = 8;
-          for (let offset = 0; offset < finalContent.length; offset += chunkSize) {
-            const chunk = finalContent.substring(offset, offset + chunkSize);
-            sender.send('llm-chunk', chunk);
-            // 微小延迟模拟流式效果
-            await new Promise(resolve => setTimeout(resolve, 10));
+        if (streamed) {
+          // 流式路径：content 已在流消费中逐片实时转发（乐观转发），
+          // speaking 状态已在首片时切换，此处无需再发送正文
+        } else {
+          // 降级路径：content 尚未发送，保留改造前打字机播放（模拟流式，分块发送）
+          sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
+          if (finalContent) {
+            const chunkSize = 8;
+            for (let offset = 0; offset < finalContent.length; offset += chunkSize) {
+              const chunk = finalContent.substring(offset, offset + chunkSize);
+              sender.send('llm-chunk', chunk);
+              // 微小延迟模拟流式效果
+              await new Promise(resolve => setTimeout(resolve, 10));
+            }
           }
         }
 
