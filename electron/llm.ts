@@ -633,6 +633,9 @@ export class LLMService {
       // 本轮 LLM 响应结果（流式路径由累积器重建；降级路径取非流式 message）
       let assistantMessage: any;
       let finishReason: string | null | undefined;
+      // ★ 状态文本修正：首个 content 片到达时发送 content 步骤，将右下角进度
+      // 从"推理思考中"切换为"回复生成中"（content 本身仍保守缓冲，流式呈现见下一排期方案）
+      let contentStepSent = false;
 
       try {
         // Agent 路径：用户"不限制"时不传 max_tokens（真正由模型决定上限）；
@@ -658,9 +661,15 @@ export class LLMService {
           const choice = chunk.choices?.[0];
           if (!choice) continue;
           if (choice.finish_reason) acc.finishReason = choice.finish_reason;
-          const { reasoningDelta } = acc.ingest(choice.delta);
+          const { reasoningDelta, contentDelta } = acc.ingest(choice.delta);
           // 思维链增量 → 节流推送，前端实时追加（真流式核心链路）
           if (reasoningDelta) reasoningThrottle.push(reasoningDelta);
+          // ★ 状态文本修正：content 生成开始即推送 content 步骤（仅一次），
+          // 让右下角进度从"推理思考中"切换为"回复生成中"——content 仍仅累积不转发
+          if (contentDelta && !contentStepSent) {
+            contentStepSent = true;
+            sender.send('agent-status', { type: 'content', step: i + 1 } as AgentStep);
+          }
         }
 
         // 用户在流消费期间中断：flush 已缓冲增量后正常收尾（与改造前中断语义一致）
@@ -720,6 +729,10 @@ export class LLMService {
                 reasoning: fallbackReasoning,
               } as AgentStep);
               console.log(`[Agent] Step ${i + 1}: Reasoning content via fallback (${fallbackReasoning.length} chars)`);
+            }
+            // 降级路径：最终回复轮在打字机播放前发送 content 步骤，进度同样切换为"回复生成中"
+            if (assistantMessage.content && (!assistantMessage.tool_calls || assistantMessage.tool_calls.length === 0)) {
+              sender.send('agent-status', { type: 'content', step: i + 1 } as AgentStep);
             }
           } catch (fallbackErr: any) {
             // 降级也失败（含中断）→ 统一错误路径收尾

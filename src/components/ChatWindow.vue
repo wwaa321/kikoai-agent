@@ -1782,6 +1782,9 @@ function getAgentProgressText(): string {
       return `用户已响应 ${getToolDisplayName(lastStep.tool || '')}`;
     case 'reasoning':
       return `推理思考中 (Step ${lastStep.step})...`;
+    case 'content':
+      // content 生成中（含打字机播放期）：模型已完成推理，正在构建回复正文
+      return `回复生成中 (Step ${lastStep.step})...`;
     case 'error':
       return `Agent 出错: ${lastStep.content || '未知错误'}`;
     default:
@@ -1814,6 +1817,7 @@ function getStepIcon(step: AgentStepDisplay): string {
     case 'hitl_request': return '🔒';
     case 'hitl_response': return '✅';
     case 'reasoning': return '🧠';
+    case 'content': return '✍️';
     case 'error': return '❌';
     default: return '•';
   }
@@ -1830,6 +1834,9 @@ function getStepDescription(step: AgentStepDisplay): string {
       const preview = text.length > 80 ? text.substring(0, 80) + '...' : text;
       return `推理思考 (Step ${step.step}): ${preview}`;
     }
+    case 'content':
+      // content 生成阶段的过程记录行（正文本体仍由 llm-chunk 承载）
+      return `生成回复内容 (Step ${step.step})`;
     case 'tool_call':
       return `调用 ${getToolDisplayName(step.tool || '')}`;
     case 'tool_result': {
