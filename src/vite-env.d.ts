@@ -22,6 +22,12 @@ interface AgentStepStatus {
     placeholder?: string;
     defaultInput?: string;
     timeout?: number;
+    /** 结构化详情块（可选）：内容保留行结构，按 markdown 分块渲染 */
+    details?: Array<{
+      label: string;
+      content: string;
+      tone?: 'removed' | 'added' | 'neutral';
+    }>;
   };
   /** HITL 响应结果（仅 type=hitl_response 时存在） */
   approved?: boolean;

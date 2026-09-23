@@ -44,6 +44,15 @@ export interface AgentTool {
         placeholder?: string;
         /** 自定义超时(ms) */
         timeout?: number;
+        /** 结构化详情块声明（方案②）：内容按行保留 markdown 结构，前端分块渲染对比预览 */
+        details?: Array<{
+          /** 块标题（支持 {param} 占位符） */
+          label: string;
+          /** 工具参数名：构建时取该参数值作为块内容 */
+          param: string;
+          /** 语义色调：removed 红调 / added 绿调 / neutral 中性 */
+          tone?: 'removed' | 'added' | 'neutral';
+        }>;
       };
     };
   };
@@ -392,10 +401,16 @@ const editNoteTool: AgentTool = {
         },
         required: ['path', 'old_text', 'new_text'],
       },
-      // ★ 声明式 HITL：局部修改需用户确认（消息中含前后内容摘要，:80 为截断字数）
+      // ★ 声明式 HITL：局部修改需用户确认（方案②结构化详情块）
+      // 原文/新文不再塞进 message 模板（{param:80} 会折叠空白+字符截断，markdown 结构尽毁），
+      // 而是作为 details 内容块携带：主进程按行截断保留结构，前端分块渲染为红/绿对比预览
       'x-hitl': {
         type: 'confirm',
-        message: '即将修改笔记「{path}」中的一段内容。原文: {old_text:80} → 替换为: {new_text:80}。是否继续？',
+        message: '即将修改笔记「{path}」中的一段内容，请核对以下替换预览。',
+        details: [
+          { label: '原文（替换前）', param: 'old_text', tone: 'removed' },
+          { label: '替换为（替换后）', param: 'new_text', tone: 'added' },
+        ],
       },
     },
   },

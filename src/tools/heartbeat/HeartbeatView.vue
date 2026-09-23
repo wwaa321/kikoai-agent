@@ -3,6 +3,9 @@ import { ref, onMounted, computed, watch } from 'vue';
 import { useHeartbeatStore } from './HeartbeatStore';
 import type { HeartbeatRule, HeartbeatLog, MentalModel, HeartbeatTemplate } from './types';
 import { useModalA11y } from '../../composables/useModalA11y';
+// 复用 Task Workspace 的 MarkdownText 组件渲染 Agent 输出：
+// 自带 markdown-it 实例（html:false 防 XSS）+ 全套排版样式 + 渲染失败兜底，零重复配置
+import MarkdownText from '../../components/task-workspace/widgets/MarkdownText.vue';
 
 /** 预置范式模板（内联定义，避免 Rollup tree-shaking 裁剪独立模块导出） */
 const HEARTBEAT_TEMPLATES: HeartbeatTemplate[] = [
@@ -1189,7 +1192,10 @@ onMounted(async () => {
           </div>
           <div class="detail-block" v-if="logDetailData.thinking">
             <span class="detail-label">Agent 输出</span>
-            <pre class="detail-pre">{{ logDetailData.thinking }}</pre>
+            <!-- markdown 渲染（替代原 pre 纯文本）：Agent 输出天然携带 markdown 语法 -->
+            <div class="detail-md">
+              <MarkdownText :content="logDetailData.thinking" mode="full" />
+            </div>
           </div>
           <!-- 轻量反馈标记 -->
           <div class="detail-block log-feedback-section">
@@ -1512,10 +1518,10 @@ onMounted(async () => {
 .detail-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: var(--fs-sm); }
 .detail-label { color: var(--muted); font-weight: 600; }
 .detail-block { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
-.detail-pre {
-  font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; word-break: break-all;
-  background: var(--input-bg); border: 1px solid var(--input-border); border-radius: var(--radius-md);
-  padding: 8px; max-height: 300px; overflow-y: auto; color: var(--secondary);
+/* Agent 输出 markdown 容器：沿用原 detail-pre 的框体视觉与滚动上限 */
+.detail-md {
+  font-size: var(--fs-sm); background: var(--input-bg); border: 1px solid var(--input-border);
+  border-radius: var(--radius-md); padding: 8px; max-height: 300px; overflow-y: auto;
 }
 
 /* ── 弹窗 ── */
@@ -1640,7 +1646,6 @@ onMounted(async () => {
 .detail-row { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: var(--fs-sm); }
 .detail-label { color: var(--muted); font-weight: 600; }
 .detail-block { margin-top: 8px; }
-.detail-pre { font-size: var(--fs-sm); background: var(--chip-bg); padding: 8px; border-radius: var(--radius-md); white-space: pre-wrap; word-break: break-all; max-height: 300px; overflow-y: auto; line-height: 1.4; }
 
 /* ── 加载更多 ── */
 .load-more { width: 100%; margin-top: 8px; }

@@ -8,7 +8,7 @@ import { getMemoryService } from './memory-service';
 import type { BrowserWindowManager } from './browser/browser-window-manager';
 import { isCapabilityRegistrationIntent, CAPABILITY_REGISTRATION_KNOWLEDGE, consumeCapabilityExecutionKnowledge } from './extension-tools/capability-agent-knowledge';
 import { HITLType, HITL_DEFAULT_TIMEOUT } from './hitl-types';
-import type { HITLRequest, HITLResponse, HITLDeclaration } from './hitl-types';
+import type { HITLRequest, HITLResponse, HITLDeclaration, HITLDetailBlock, HITLDetailDeclaration } from './hitl-types';
 
 /** 浏览器管理器获取函数，由 main.ts 在初始化后注入，避免循环依赖 */
 let _getBrowserManager: (() => BrowserWindowManager | null) | null = null;
@@ -253,6 +253,52 @@ function resolveHITLTemplate(template: string, args: Record<string, any>): strin
       }
     }
     return text;
+  });
+}
+
+// ===== HITL 结构化详情块（方案②）=====
+// 与模板占位符 {param:N} 的"折叠空白 + 字符截断"策略不同：
+// 详情块按行截断，保留换行与缩进——markdown 的标题/列表/代码块结构均依赖行结构。
+/** 详情块最大行数：超出部分截断并附提示（防止整篇长文撑爆确认面板） */
+const HITL_DETAIL_MAX_LINES = 30;
+/** 详情块单行最大字符数：防单行巨长（如超长 URL/代码行）撑破面板布局 */
+const HITL_DETAIL_MAX_LINE_CHARS = 200;
+
+/**
+ * 解析 x-hitl 声明中的结构化详情块：
+ * 从工具 args 取参数值作为内容，按行截断保留结构，空值以「（空）」占位
+ * （如 edit_note 删除语义下 new_text 为空串，需让用户明确看到"替换后为空"）。
+ */
+function resolveHITLDetails(
+  decls: HITLDetailDeclaration[] | undefined,
+  args: Record<string, any>
+): HITLDetailBlock[] | undefined {
+  // 未声明或空数组：不产生 details 字段，前端行为与旧版完全一致（向后兼容）
+  if (!decls || decls.length === 0) return undefined;
+  return decls.map(decl => {
+    const val = args[decl.param];
+    let text = val === undefined || val === null ? '' : String(val);
+    if (text === '') {
+      text = '（空）';
+    } else {
+      // 行数截断：保留前 N 行 + 截断提示行（不折叠空白，markdown 结构完整）
+      const lines = text.split('\n');
+      if (lines.length > HITL_DETAIL_MAX_LINES) {
+        text = lines.slice(0, HITL_DETAIL_MAX_LINES).join('\n')
+          + `\n…（内容共 ${lines.length} 行，已截断）`;
+      }
+      // 单行超长截断：防单行巨长破坏面板布局；逐行处理，行结构保持
+      text = text.split('\n')
+        .map(line => line.length > HITL_DETAIL_MAX_LINE_CHARS
+          ? line.slice(0, HITL_DETAIL_MAX_LINE_CHARS) + '…'
+          : line)
+        .join('\n');
+    }
+    return {
+      label: resolveHITLTemplate(decl.label, args),
+      content: text,
+      tone: decl.tone,
+    };
   });
 }
 
@@ -870,6 +916,8 @@ export class LLMService {
             options: actualOptions,
             placeholder: hitlDecl.placeholder ? resolveHITLTemplate(hitlDecl.placeholder, args) : undefined,
             timeout: hitlDecl.timeout,
+            // ★ 结构化详情块（方案②）：按行保留 markdown 结构，前端分块渲染对比预览
+            details: resolveHITLDetails(hitlDecl.details, args),
           };
 
           // 通知前端：展示 HITL 交互请求

@@ -23,6 +23,14 @@ const HITLType = {
 
 type HITLTypeValue = typeof HITLType[keyof typeof HITLType];
 
+/** HITL 结构化详情块（与主进程 hitl-types.ts HITLDetailBlock 保持一致） */
+interface HITLDetail {
+  label: string;
+  content: string;
+  /** 语义色调：removed 红调（原内容）/ added 绿调（新内容）/ neutral 中性 */
+  tone?: 'removed' | 'added' | 'neutral';
+}
+
 interface HITLRequest {
   id: string;
   type: HITLTypeValue;
@@ -32,6 +40,8 @@ interface HITLRequest {
   placeholder?: string;
   defaultInput?: string;
   timeout?: number;
+  /** 结构化详情块（可选）：内容保留行结构，按 markdown 分块渲染 */
+  details?: HITLDetail[];
 }
 
 interface HITLResponse {
@@ -227,6 +237,8 @@ interface AgentStepDisplay {
     placeholder?: string;
     defaultInput?: string;
     timeout?: number;
+    /** 结构化详情块（可选）：内容保留行结构，按 markdown 分块渲染 */
+    details?: HITLDetail[];
   };
   /** HITL 响应结果（仅 type=hitl_response） */
   approved?: boolean;
@@ -277,6 +289,27 @@ function renderMessageContent(msg: Message): string {
 /** 清空渲染缓存（切换会话时调用，避免不同会话的 msg.id 撞 key） */
 function clearMdRenderCache() {
   mdRenderCache.clear();
+}
+
+// ===== HITL 详情块 markdown 渲染缓存（方案②）=====
+// 与消息级缓存同理：HITL 面板存续期间的响应式更新不重复 parse + render。
+// 详情块数量少（通常 ≤3 块），缓存上限取小值即可。
+const hitlDetailRenderCache = new Map<string, string>();
+
+/**
+ * 渲染 HITL 详情块内容为 markdown HTML。
+ * 安全：复用消息正文的 md 实例（html:false 禁用原始 HTML 注入，XSS 防护同级），
+ * 自定义 fence / link / code_inline 规则自动生效（代码块带语言标签+复制按钮）。
+ */
+function renderHITLDetail(detail: HITLDetail): string {
+  const hit = hitlDetailRenderCache.get(detail.content);
+  if (hit) return hit;
+  const html = md.render(detail.content);
+  if (hitlDetailRenderCache.size >= 16) {
+    hitlDetailRenderCache.clear();
+  }
+  hitlDetailRenderCache.set(detail.content, html);
+  return html;
 }
 
 // ===== 流式 chunk rAF 合并（性能优化） =====
@@ -1236,6 +1269,8 @@ onMounted(() => {
       hitlRequest.value = status.hitl;
       hitlInputValue.value = status.hitl.defaultInput || '';
       hitlSelectedOption.value = '';
+      // 新 HITL 请求到达：清理上一轮详情块渲染缓存（内容 keyed，不清也不会错，但保持干净）
+      hitlDetailRenderCache.clear();
       // HITL 等待期间不重置安全超时，避免用户还在思考时触发超时
       // 仍将步骤加入追踪
       currentAgentSteps.value.push(status);
@@ -2415,6 +2450,18 @@ function toggleAgentSteps(msg: Message) {
         <span class="hitl-title">{{ hitlRequest.title }}</span>
       </div>
       <p class="hitl-message">{{ hitlRequest.message }}</p>
+
+      <!-- 结构化详情块（方案②）：原文/新文对比预览，内容按 markdown 渲染 -->
+      <!-- markdown-body 类复用消息正文的全部 :deep 样式（代码块/表格/列表/引用） -->
+      <div
+        v-for="(detail, idx) in hitlRequest.details"
+        :key="hitlRequest.id + '-detail-' + idx"
+        class="hitl-detail"
+        :class="'hitl-detail--' + (detail.tone || 'neutral')"
+      >
+        <div class="hitl-detail-label">{{ detail.label }}</div>
+        <div class="hitl-detail-content markdown-body" v-html="renderHITLDetail(detail)"></div>
+      </div>
 
       <!-- INPUT 类型：文本输入 -->
       <div v-if="hitlRequest.type === 'input'" class="hitl-input-group">
@@ -3666,6 +3713,60 @@ function toggleAgentSteps(msg: Message) {
   color: var(--muted);
   line-height: 1.6;
   margin: 0 0 16px 0;
+}
+
+/* ===== 结构化详情块（方案②）：原文红调 / 新文绿调，内容按 markdown 渲染 ===== */
+.hitl-detail {
+  margin: 0 0 12px 0;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: var(--radius-lg);
+  background: var(--bg-tertiary);
+  overflow: hidden; /* 子内容不盖住容器圆角 */
+}
+
+/* 语义色调：removed 红（原内容）/ added 绿（新内容），变量两主题自适应 */
+.hitl-detail--removed {
+  border-left-color: var(--error);
+  background: var(--error-bg);
+}
+
+.hitl-detail--added {
+  border-left-color: var(--success);
+  background: var(--success-bg);
+}
+
+.hitl-detail-label {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  padding: 6px 12px;
+  border-bottom: 1px dashed var(--line);
+  letter-spacing: 0.5px;
+}
+
+.hitl-detail-content {
+  padding: 10px 12px;
+  /* 超长内容块内部滚动，避免撑爆确认面板（主进程已按 30 行截断，这是第二道防线） */
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* 面板内更紧凑的排版：链式类选择器（.a.b）编译后带 [data-v] 特异性高于
+   消息正文的 :deep(.markdown-body)，且源顺序靠后，稳定覆盖基础字号 */
+.hitl-detail-content.markdown-body {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+/* 详情块内压缩标题尺寸：预览场景不需要消息正文的大标题层级 */
+.hitl-detail-content.markdown-body :deep(h1),
+.hitl-detail-content.markdown-body :deep(h2),
+.hitl-detail-content.markdown-body :deep(h3),
+.hitl-detail-content.markdown-body :deep(h4),
+.hitl-detail-content.markdown-body :deep(h5),
+.hitl-detail-content.markdown-body :deep(h6) {
+  font-size: 1.05em;
+  margin: 8px 0 4px 0;
 }
 
 .hitl-input-group {
