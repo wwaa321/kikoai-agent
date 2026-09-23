@@ -179,17 +179,26 @@ body {
   background: rgba(255, 255, 255, 0.25);
 }
 
+/* 亮色主题滚动条：对比度需明显高于浅色背景（如代码块 #f6f8fa），
+   否则 6px 细滚动条几乎隐形（15% 黑在浅底上不可见，实测至少 30% 起可辨识） */
 :root.light-theme ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.15);
+  background: rgba(0, 0, 0, 0.3);
 }
 
 :root.light-theme ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.45);
 }
 
 ::selection {
   background: var(--accent-glow);
   color: var(--text);
+}
+
+/* 亮色主题选区：全局 --accent-glow 仅 10% 透明度，叠加浅色背景后近乎不可见，
+   导致选中文字难以辨认。此处提高到 30% 保证底色可辨识；不覆盖 color，
+   文字保持元素本色（黑字/代码 token 彩色字均可读） */
+:root.light-theme ::selection {
+  background: rgba(140, 123, 103, 0.3);
 }
 
 button {

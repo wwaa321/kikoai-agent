@@ -3,7 +3,9 @@ import { ref, nextTick, onMounted, onUnmounted, watch, computed } from 'vue';
 import MarkdownIt from 'markdown-it';
 // 代码块语法高亮：highlight.js + 深色主题（与项目默认深色主题匹配）
 // 浅色主题下通过 :root.light-theme .hljs 覆盖背景与文字色
-import hljs from 'highlight.js';
+// 使用 lib/common 子集（约 40 种常用语言）：全量引入会打包全部 ~190 种语言（900KB+），
+// 未注册语言在 highlight 回调中自动回退为转义纯文本输出，不影响渲染
+import hljs from 'highlight.js/lib/common';
 import 'highlight.js/styles/github-dark.css';
 import { useUserStore } from '../store/user';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
@@ -82,25 +84,52 @@ function wikilinkPlugin(md: any) {
 }
 
 // 安全：html: false 禁用原始 HTML 注入，防止 XSS（参考 MarkdownText.vue 实现）
-// 自定义 link_open / code_inline / wikilink 渲染均通过 markdown-it renderer.rules 实现，不依赖 html:true
+// 自定义 link_open / code_inline / wikilink / fence 渲染均通过 markdown-it renderer.rules 实现，不依赖 html:true
 const md = new MarkdownIt({
   html: false,
   linkify: true,
   typographer: true,
-  // 代码块语法高亮：若语言已注册则用 highlight.js 染色，否则转义原样输出
-  highlight: function (str: string, lang: string): string {
-    if (lang && hljs.getLanguage(lang)) {
-      try {
-        return '<pre class="hljs"><code>' +
-               hljs.highlight(str, { language: lang, ignoreIllegals: true }).value +
-               '</code></pre>';
-      } catch (e) {
-        // 高亮失败时回退到转义输出，保证不抛错中断渲染
-      }
-    }
-    return '<pre class="hljs"><code>' + md.utils.escapeHtml(str) + '</code></pre>';
-  },
 });
+
+/**
+ * 自定义 fence 渲染（方案 C-⑤⑥）：
+ * 1. 普通代码块 → 带语言标签 + 复制按钮的容器结构（点击代理见 handleGlobalClick）
+ * 2. mermaid 代码块 → 占位容器（data-src 保留源码），流式完成后由
+ *    renderMermaidBlocks() 懒加载 mermaid 库渲染为 SVG（流式期间显示源码占位）
+ */
+md.renderer.rules.fence = (tokens: any, idx: number) => {
+  const token = tokens[idx];
+  // info 形如 "typescript foo=bar"，取第一个词作为语言标识
+  const lang = (token.info || '').trim().split(/\s+/)[0].toLowerCase();
+  const code = token.content;
+
+  // mermaid：不进 hljs，交给懒加载渲染器
+  if (lang === 'mermaid') {
+    const escaped = md.utils.escapeHtml(code);
+    // data-src 存转义源码（attribute 解析时浏览器自动反转义，渲染时可取回原文）
+    return `<div class="md-mermaid" data-src="${escaped}"><pre class="md-mermaid-src">${escaped}</pre></div>`;
+  }
+
+  // 普通代码块：hljs 高亮（语言已注册则染色，否则转义输出）
+  let highlighted: string;
+  if (lang && hljs.getLanguage(lang)) {
+    try {
+      highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+    } catch {
+      // 高亮失败时回退到转义输出，保证不抛错中断渲染
+      highlighted = md.utils.escapeHtml(code);
+    }
+  } else {
+    highlighted = md.utils.escapeHtml(code);
+  }
+
+  const langLabel = lang || 'text';
+  return `<div class="md-code-block">` +
+    `<div class="md-code-header"><span class="md-code-lang">${langLabel}</span>` +
+    `<button class="md-code-copy" type="button">复制</button></div>` +
+    `<pre class="hljs"><code>${highlighted}</code></pre>` +
+    `</div>`;
+};
 
 // 自定义 note:// 协议链接渲染，点击跳转到笔记仓库
 const defaultLinkRender = md.renderer.rules.link_open || function (tokens: any, idx: number, options: any, _env: any, self: any) {
@@ -204,6 +233,143 @@ interface AgentStepDisplay {
 }
 
 const messages = ref<Message[]>([]);
+
+// ===== 消息级 markdown 渲染缓存（性能优化） =====
+// 背景：模板中 v-html 直接调用 md.render 不会缓存，任何响应式更新（如输入框打字）
+// 都会触发全部历史消息重新 parse + render（含 hljs 同步高亮），长对话下输入明显卡顿。
+// 策略：以 msg.id 为 key 缓存 { content 快照, html }，content 未变化时直接命中缓存。
+// 流式中的消息 content 持续变化，快照比对不命中 → 每次全量渲染（必要开销）；
+// 内容定格后自动开始命中 → 历史消息渲染开销降为字符串比较。
+const MD_RENDER_CACHE_LIMIT = 500; // 防呆上限：极端长对话下整表重建，避免内存无限增长
+const mdRenderCache = new Map<string, { content: string; html: string }>();
+
+/**
+ * 检测未闭合代码围栏（方案 C-⑦：流式中间态降级）：
+ * 流式中 fence 尚未闭合时，markdown-it 会把后续所有内容当作代码块渲染到文末，
+ * 与闭合后的最终布局存在差异且可能引发跳动；渲染前在副本末尾补一个闭合围栏，
+ * 让中间态与最终态的块结构一致。简化实现：按行统计 ``` 开头行数的奇偶，
+ * 四反引号嵌套等边缘场景不处理（AI 输出中极罕见）。仅影响渲染副本，不污染原内容。
+ */
+function hasUnclosedFence(src: string): boolean {
+  let count = 0;
+  for (const line of src.split('\n')) {
+    if (/^\s*```/.test(line)) count++;
+  }
+  return count % 2 === 1;
+}
+
+/** 渲染消息 markdown（带缓存）。模板专用，替代直接调用 md.render */
+function renderMessageContent(msg: Message): string {
+  const hit = mdRenderCache.get(msg.id);
+  if (hit && hit.content === msg.content) {
+    return hit.html;
+  }
+  // 未闭合 fence 补全：确定性变换，相同 content 产出相同 html，不影响缓存正确性
+  const source = hasUnclosedFence(msg.content) ? msg.content + '\n```' : msg.content;
+  const html = md.render(source);
+  if (mdRenderCache.size >= MD_RENDER_CACHE_LIMIT) {
+    mdRenderCache.clear();
+  }
+  mdRenderCache.set(msg.id, { content: msg.content, html });
+  return html;
+}
+
+/** 清空渲染缓存（切换会话时调用，避免不同会话的 msg.id 撞 key） */
+function clearMdRenderCache() {
+  mdRenderCache.clear();
+}
+
+// ===== 流式 chunk rAF 合并（性能优化） =====
+// 背景：llm-chunk 高频到达（每个 chunk 都触发响应式更新 → 整条消息重新 markdown 渲染），
+// O(n²) 开销随回复变长线性恶化。策略：chunk 先累积到缓冲区，每帧（requestAnimationFrame）
+// 最多 commit 一次；onDone 时同步 flush 保证落库内容完整。
+// 注意：Electron 窗口最小化时 rAF 暂停，内容仅延迟显示不丢失（flush 兜底在 onDone）。
+let pendingChunkText = '';
+let chunkFlushScheduled = false;
+
+/** 将缓冲的 chunk 文本追加到最后一条 assistant 消息（rAF 回调 / onDone 同步调用） */
+function flushPendingChunks() {
+  chunkFlushScheduled = false;
+  if (!pendingChunkText) return;
+  const text = pendingChunkText;
+  pendingChunkText = '';
+  const lastMsg = messages.value[messages.value.length - 1];
+  if (lastMsg && lastMsg.role === 'assistant') {
+    lastMsg.content += text;
+    scrollToBottom();
+  }
+  // 无 assistant 目标消息时丢弃缓冲（与原逻辑一致：chunk 仅在存在 assistant 消息时追加）
+}
+
+// ===== 聊天内 mermaid 懒加载渲染（方案 C-⑥） =====
+// fence rule 将 ```mermaid 输出为 .md-mermaid 占位（内含源码 pre），本函数在
+// 消息完成后（onDone / 历史加载）扫描未渲染的占位块，懒加载 mermaid 库渲染为 SVG。
+// 不在流式期间触发：源码不全时 mermaid 必然解析失败，且 done 标记会阻止完成后重试。
+// 复用 Task Workspace Mermaid Widget 的同款方案：动态 import 不进主 bundle、
+// strict 安全级、主题跟随（observer 监听 html class 切换后重渲染）。
+let mermaidRenderSeq = 0;
+let mermaidThemeObserver: MutationObserver | null = null;
+
+/** 扫描消息容器内未渲染的 mermaid 占位块并渲染（幂等，可安全重复调用） */
+async function renderMermaidBlocks() {
+  const container = messagesContainerRef.value;
+  if (!container) return;
+  const blocks = container.querySelectorAll<HTMLElement>('.md-mermaid:not([data-mm-done])');
+  if (!blocks.length) return;
+
+  let mermaidLib: any;
+  try {
+    // 动态 import：mermaid ~2MB，仅在首次出现 mermaid 图表时加载
+    mermaidLib = (await import('mermaid')).default;
+    mermaidLib.initialize({
+      startOnLoad: false,
+      // strict 模式对 SVG 消毒，防注入
+      securityLevel: 'strict',
+      theme: document.documentElement.classList.contains('light-theme') ? 'default' : 'dark',
+    });
+  } catch (err) {
+    console.error('[ChatWindow] mermaid 库加载失败:', err);
+    return; // 库加载失败不标记 done，下次触发时重试
+  }
+
+  for (const block of Array.from(blocks)) {
+    const el = block as HTMLElement;
+    // data-src 在 attribute 解析时已反转义，直接得到原始源码
+    const src = el.getAttribute('data-src') || '';
+    if (!src.trim()) {
+      el.setAttribute('data-mm-done', '1');
+      continue;
+    }
+    try {
+      mermaidRenderSeq++;
+      const chartId = `chat-mermaid-${mermaidRenderSeq}`;
+      const { svg } = await mermaidLib.render(chartId, src);
+      el.innerHTML = svg;
+      el.setAttribute('data-mm-done', '1');
+      // mermaid 渲染失败时可能在 body 留下临时错误元素（社区已知问题），防御性清理
+      const orphan = document.getElementById(`d${chartId}`);
+      if (orphan) orphan.remove();
+    } catch (err) {
+      // 语法错误：标记已处理避免反复重试，保留源码占位供用户阅读/复制
+      el.setAttribute('data-mm-done', '1');
+      el.classList.add('md-mermaid-error');
+      console.error('[ChatWindow] mermaid 图表渲染失败:', err);
+    }
+  }
+}
+
+/** 主题切换时重渲染已完成的 mermaid 图表（SVG 不消费 CSS 变量，需换主题重绘） */
+function resetRenderedMermaid() {
+  const container = messagesContainerRef.value;
+  if (!container) return;
+  // 仅重置已成功渲染（存在 SVG）的块；失败块保持源码降级显示，不重试
+  container.querySelectorAll<HTMLElement>('.md-mermaid[data-mm-done]').forEach((el) => {
+    if (el.querySelector('svg')) {
+      el.removeAttribute('data-mm-done');
+    }
+  });
+  renderMermaidBlocks();
+}
 
 const inputValue = ref('');
 const inputRef = ref<HTMLTextAreaElement | null>(null);
@@ -448,11 +614,15 @@ watch(() => props.sessionId, async (newId) => {
     await loadSession(newId);
   } else {
     messages.value = [];
+    // 会话清空时同步清空渲染缓存，避免残留旧会话的缓存条目
+    clearMdRenderCache();
   }
 });
 
 async function loadSession(id: string) {
   setLoading(true);
+  // 切换会话：清空渲染缓存，避免不同会话的 msg.id 撞 key 导致串渲染
+  clearMdRenderCache();
   try {
     const dbMessages = await window.electron.history.getMessages(id);
     messages.value = dbMessages.map((m: any) => {
@@ -474,6 +644,8 @@ async function loadSession(id: string) {
       };
     });
     scrollToBottom();
+    // 历史消息可能含 mermaid 图表，DOM 就绪后渲染
+    nextTick(renderMermaidBlocks);
   } catch (err) {
     console.error(err);
     showNotification('Failed to load history', 'error');
@@ -889,6 +1061,22 @@ function scrollToBottom() {
 async function handleGlobalClick(e: MouseEvent) {
   const target = e.target as HTMLElement;
 
+  // 处理代码块复制按钮点击（方案 C-⑤：fence rule 生成的 .md-code-copy）
+  const copyBtn = target.closest('.md-code-copy') as HTMLButtonElement | null;
+  if (copyBtn) {
+    e.preventDefault();
+    // 从同容器的 pre 元素取代码原文（textContent 天然无高亮标签）
+    const pre = copyBtn.closest('.md-code-block')?.querySelector('pre');
+    const code = pre?.textContent ?? '';
+    const ok = await copyTextToClipboard(code);
+    // 按钮文案即时反馈，短暂延时后复原
+    copyBtn.textContent = ok ? '已复制' : '失败';
+    setTimeout(() => {
+      copyBtn.textContent = '复制';
+    }, 1200);
+    return;
+  }
+
   // 拦截普通 <a> 标签点击，阻止窗口内导航导致白屏
   const anchorEl = target.closest('a') as HTMLAnchorElement | null;
   if (anchorEl) {
@@ -974,20 +1162,32 @@ onMounted(() => {
   document.addEventListener('click', closeDropdown);
   document.addEventListener('click', handleGlobalClick);
 
+  // 主题切换时重渲染已完成的 mermaid 图表（SVG 不消费 CSS 变量，需换主题重绘）
+  mermaidThemeObserver = new MutationObserver(() => {
+    resetRenderedMermaid();
+  });
+  mermaidThemeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['class'],
+  });
+
   // Listen for chunks from main process
   window.electron.llm.onChunk((chunk) => {
     // Check if we are still on the same session
     if (generatingSessionId.value && generatingSessionId.value !== props.sessionId) {
-      return; 
+      return;
     }
 
     // 每次收到内容输出时重置安全超时，防止长时间流式输出触发误超时
     resetSafetyTimer();
 
-    const lastMsg = messages.value[messages.value.length - 1];
-    if (lastMsg && lastMsg.role === 'assistant') {
-      lastMsg.content += chunk;
-      scrollToBottom();
+    if (!chunk) return;
+
+    // rAF 合并：chunk 只进缓冲区，每帧统一 commit 一次（见 flushPendingChunks 注释）
+    pendingChunkText += chunk;
+    if (!chunkFlushScheduled) {
+      chunkFlushScheduled = true;
+      requestAnimationFrame(flushPendingChunks);
     }
   });
 
@@ -1084,6 +1284,13 @@ onMounted(() => {
   });
 
   window.electron.llm.onDone(() => {
+    // 同步 flush 流式缓冲：onDone 会将 lastMsg.content 落库，
+    // 必须先把 pending chunk 追加进去，否则尾部内容丢失
+    // （已调度的 rAF 回调随后空转一次，无害）
+    flushPendingChunks();
+    // 消息内容已定格：渲染本轮新增的 mermaid 图表（等 v-html 更新进 DOM）
+    nextTick(renderMermaidBlocks);
+
     setLoading(false);
     // Save assistant message
     const lastMsg = messages.value[messages.value.length - 1];
@@ -1136,6 +1343,9 @@ onMounted(() => {
     window.electron.llm.removeListener('llm-chunk');
     window.electron.llm.removeListener('llm-done');
     window.electron.llm.removeListener('agent-status');
+    // 清理主题观察器
+    mermaidThemeObserver?.disconnect();
+    mermaidThemeObserver = null;
   });
 });
 
@@ -1679,13 +1889,12 @@ async function saveToNewNote(content: string) {
   }
 }
 
-// 复制消息内容到系统剪贴板
-// 优先使用 navigator.clipboard API；若不可用（部分 Electron 上下文隔离场景）则回退到 execCommand
-async function copyMessage(content: string) {
+/** 复制文本到剪贴板（clipboard API + execCommand 回退），返回是否成功 */
+async function copyTextToClipboard(content: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(content);
-    showNotification('已复制到剪贴板');
-  } catch (err: any) {
+    return true;
+  } catch {
     // 回退方案：临时创建 textarea 触发 execCommand('copy')
     try {
       const textarea = document.createElement('textarea');
@@ -1696,14 +1905,19 @@ async function copyMessage(content: string) {
       textarea.select();
       const ok = document.execCommand('copy');
       document.body.removeChild(textarea);
-      if (ok) {
-        showNotification('已复制到剪贴板');
-      } else {
-        showNotification('复制失败，请手动选择文本复制', 'error');
-      }
-    } catch (e: any) {
-      showNotification('复制失败: ' + e.message, 'error');
+      return ok;
+    } catch {
+      return false;
     }
+  }
+}
+
+async function copyMessage(content: string) {
+  const ok = await copyTextToClipboard(content);
+  if (ok) {
+    showNotification('已复制到剪贴板');
+  } else {
+    showNotification('复制失败，请手动选择文本复制', 'error');
   }
 }
 
@@ -1974,7 +2188,7 @@ function toggleAgentSteps(msg: Message) {
           <div
             v-else
             class="markdown-body"
-            v-html="md.render(msg.content)"
+            v-html="renderMessageContent(msg)"
           ></div>
         </div>
 
@@ -2593,6 +2807,88 @@ function toggleAgentSteps(msg: Message) {
   border-radius: var(--radius-lg);
   overflow-x: auto;
   border: 1px solid var(--line);
+}
+
+/* ===== 代码块容器：语言标签 + 复制按钮（fence rule 生成，方案 C-⑤） ===== */
+/* 两主题统一深色 header（与黑底代码块策略一致，无需 light-theme 覆盖） */
+:deep(.markdown-body .md-code-block) {
+  margin: 12px 0;
+}
+
+:deep(.markdown-body .md-code-header) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-bottom: none;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+:deep(.markdown-body .md-code-lang) {
+  font-size: var(--fs-xs);
+  color: #8b949e;
+  font-family: monospace;
+  letter-spacing: 0.3px;
+}
+
+:deep(.markdown-body .md-code-copy) {
+  background: transparent;
+  border: none;
+  color: #8b949e;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  transition: all 0.15s;
+}
+
+:deep(.markdown-body .md-code-copy:hover) {
+  color: #f3f4f6;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 容器内 pre：承接 header 边框，闭合下圆角（覆盖基础 pre 的独立边框） */
+:deep(.markdown-body .md-code-block pre.hljs) {
+  margin: 0;
+  border: 1px solid #30363d;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+/* ===== mermaid 图表容器（方案 C-⑥：流式期间显示源码占位，完成后替换为 SVG） ===== */
+:deep(.markdown-body .md-mermaid) {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+  overflow-x: auto;
+}
+
+:deep(.markdown-body .md-mermaid svg) {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+/* 源码占位（流式中/渲染失败时可见）：覆盖基础 pre 样式，避免双重边框与横向滚动 */
+:deep(.markdown-body .md-mermaid .md-mermaid-src) {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+/* 渲染失败的图表：警示边框提示用户源码有语法问题 */
+:deep(.markdown-body .md-mermaid.md-mermaid-error) {
+  border-color: var(--warning);
 }
 
 /* highlight.js 代码块：使用主题自带的深色背景与文字色（github-dark） */
@@ -3540,79 +3836,31 @@ function toggleAgentSteps(msg: Message) {
   }
 }
 
-/* ===== 浅色主题：覆盖 highlight.js 深色主题背景与 token 颜色 ===== */
-/* 项目默认深色主题使用 github-dark；浅色主题下切换为 github 风格浅色配色，保证可读性 */
-/* 关键点：
-   1. light-theme class 加在 <html> 元素（不在本组件作用域），必须用 :global() 包裹，
-      否则 :deep() 之前的 :root.light-theme 会被加上 [data-v-xxx]，导致永远匹配不上 html 元素；
-   2. pre.hljs 及其内部 .hljs-xxx 均为 markdown-it 通过 v-html 渲染，
-      不携带当前组件的 data-v-xxx 属性，必须用 :deep() 包裹才能在 scoped 样式下生效。 */
-:global(:root.light-theme) :deep(.markdown-body pre.hljs) {
-  background: #f6f8fa;
-  color: #24292f;
-  border: 1px solid #d0d7de;
+/* ===== 代码块配色策略：两主题统一黑底（github-dark） ===== */
+/* 设计取向（2026-09 确认）：浅色界面 + 深色代码块形成层次对比（类似 Notion），
+   不做浅色主题下的浅色代码块覆盖，直接回落到基础样式 pre.hljs { background: #0d1117 }。 */
+/* 写法要点（旧写法 :global(:root.light-theme) :deep(...) 会被编译器静默丢弃，
+   正确写法是直接写选择器、:deep() 只包 v-html 渲染的部分）：
+   1. 黑底代码块在浅色主题下有两个全局样式的连锁问题，需在此覆盖：
+      a) 全局滚动条 thumb 浅色主题为黑色透明，黑底上不可见 → 代码块内固定浅色 thumb；
+      b) 全局 ::selection 浅色主题为深色文字（var(--text)），黑底上不可读 → 代码块内反相选区。 */
+/* 代码块滚动条：黑底上用浅色 thumb（两主题一致，深色主题全局 thumb 本就是浅色，此处统一） */
+:deep(.markdown-body pre.hljs::-webkit-scrollbar-thumb) {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-xs);
 }
 
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-comment),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-quote) {
-  color: #6e7781;
+:deep(.markdown-body pre.hljs::-webkit-scrollbar-thumb:hover) {
+  background: rgba(255, 255, 255, 0.4);
 }
 
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-keyword),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-selector-tag),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-built_in) {
-  color: #cf222e;
+/* 代码块选区：反相配色（加亮暖灰底 + 浅色文字），黑底上清晰可读；
+   亮色主题下特异性高于全局 :root.light-theme ::selection，深色主题下选中态也更醒目 */
+:deep(.markdown-body pre.hljs ::selection) {
+  background: rgba(214, 208, 196, 0.45);
+  color: #f3f4f6;
 }
 
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-string),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-attr) {
-  color: #0a3069;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-number),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-literal) {
-  color: #0550ae;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-title),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-section),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-name) {
-  color: #0550ae;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-variable),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-template-variable) {
-  color: #953800;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-type),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-class .hljs-title) {
-  color: #953800;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-tag) {
-  color: #116329;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-attribute) {
-  color: #0550ae;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-regexp),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-link) {
-  color: #0a3069;
-}
-
-:global(:root.light-theme) :deep(.markdown-body pre.hljs .hljs-meta) {
-  color: #6e7781;
-}
-
-/* 浅色主题代码块选中态：背景与文字反相，避免选中后看不清 */
-:global(:root.light-theme) :deep(.markdown-body pre.hljs ::selection),
-:global(:root.light-theme) :deep(.markdown-body pre.hljs::selection) {
-  background: #24292f;
-  color: #f6f8fa;
-}
 
 :root.light-theme .ai-card {
   background: rgba(0, 0, 0, 0.02);
