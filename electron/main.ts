@@ -16,7 +16,6 @@ import { vaultWatcher } from './vault-watcher';
 import { vaultSearchEngine } from './vault-search';
 import { registerMemoHandlers } from './extension-tools/memo-handlers';
 import { registerTodoHandlers } from './extension-tools/todo-handlers';
-import { registerPomodoroHandlers } from './extension-tools/pomodoro-handlers';
 import { registerSchedulerHandlers } from './extension-tools/scheduler-service';
 import { registerCommunicationHandlers } from './extension-tools/communication-service';
 import { registerLicenseHandlers } from './license-handler';
@@ -323,7 +322,6 @@ app.whenReady().then(async () => {
 
   registerMemoHandlers(db);
   registerTodoHandlers(db);
-  registerPomodoroHandlers(db);
   registerSchedulerHandlers(db);
   registerCommunicationHandlers(db);
   registerLicenseHandlers(db);

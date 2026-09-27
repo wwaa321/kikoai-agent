@@ -406,7 +406,6 @@ async function submitCommandForm(command: QuickCommand, formValues: Record<strin
 │  ┌────────────────────────────────────┐   │ 📦 扩展工具            │ │
 │  │ 变量名: topic  描述: 搜索主题         │   │  - memo_create        │ │
 │  │ 必填: [✓]  默认值: [          ]      │   │  - todo_add           │ │
-│  │                     [+ 添加变量]    │   │  - pomodoro_start     │ │
 │  └────────────────────────────────────┘   │  ...                 │ │
 │                                           │                      │ │
 │                                           │                     │ │
@@ -487,7 +486,6 @@ export function registerAllTools() {
     quickCommandTool,   // 新增：快捷指令
     noteVaultTool,
     memoTool,
-    pomodoroTool,
     todolistTool,
     schedulerTool,
     communicationTool,
@@ -784,4 +782,4 @@ P1 阶段只需以下改动即可让快捷指令跑起来：
 3. **融入 Toolbox**：复用现有的工具箱管理、启用/禁用、Premium 控制体系
 4. **保留核心能力**：原有 3 个插件的功能通过预置指令保留，行为等价
 
-改动范围可控，新增约 7 个文件，删除 5 个文件，修改 6 个文件，不影响现有 Toolbox 工具（memo、pomodoro 等）的运行。
+改动范围可控，新增约 7 个文件，删除 5 个文件，修改 6 个文件，不影响现有 Toolbox 工具（memo、todolist 等）的运行。

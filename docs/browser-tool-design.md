@@ -15,7 +15,7 @@
 
 | 维度 | 评估 | 说明 |
 |------|------|------|
-| 架构兼容性 | ✅ 完全兼容 | 浏览器工具可按 `ToolDefinition` 标准注册，与现有工具（备忘录、番茄时钟等）平级 |
+| 架构兼容性 | ✅ 完全兼容 | 浏览器工具可按 `ToolDefinition` 标准注册，与现有工具（备忘录、待办清单等）平级 |
 | Agent 集成 | ✅ 天然支持 | `DynamicAgentToolRegistry` 已支持扩展工具动态注册，浏览器 Agent 函数可按相同模式接入 |
 | 侧边栏集成 | ✅ 已有模式 | `SidebarEntry` + `icon-resolver` 机制可直接复用 |
 | Electron 能力 | ✅ 原生支持 | Electron 基于 Chromium，天然具备浏览器渲染能力 |

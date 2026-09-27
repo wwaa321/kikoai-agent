@@ -3,7 +3,6 @@ import type sqlite3 from 'sqlite3';
 import { randomUUID } from 'crypto';
 import nodemailer from 'nodemailer';
 import { getDecryptedConfig } from './communication-service';
-import { startPomodoro, stopPomodoro, getPomodoroState } from './pomodoro-state';
 
 function dbRun(db: sqlite3.Database, sql: string, params: any[] = []): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -286,77 +285,6 @@ const todoDeleteTool: AgentTool = {
   },
 };
 
-// ========== 番茄时钟 Agent 工具（使用共享状态） ==========
-
-const pomodoroStartTool: AgentTool = {
-  definition: {
-    type: 'function',
-    function: {
-      name: 'pomodoro_start',
-      description: '启动一个番茄时钟',
-      parameters: {
-        type: 'object',
-        properties: {
-          duration: { type: 'number', description: '时长（分钟），默认 25' },
-          type: { type: 'string', enum: ['work', 'break'], description: '类型：work 或 break' },
-        },
-      },
-    },
-  },
-  execute: async (args, db) => {
-    try {
-      await startPomodoro(db, { duration: args?.duration, type: args?.type });
-      const duration = args?.duration || 25;
-      const type = args?.type || 'work';
-      return `番茄时钟已启动: ${duration}分钟 ${type === 'break' ? '休息' : '工作'}模式`;
-    } catch (err: any) {
-      return `启动番茄时钟失败: ${err.message}`;
-    }
-  },
-};
-
-const pomodoroStopTool: AgentTool = {
-  definition: {
-    type: 'function',
-    function: {
-      name: 'pomodoro_stop',
-      description: '停止当前番茄时钟',
-      parameters: {
-        type: 'object',
-        properties: {},
-      },
-    },
-  },
-  execute: async (_args, db) => {
-    try {
-      await stopPomodoro(db);
-      return '番茄时钟已停止';
-    } catch (err: any) {
-      return `停止番茄时钟失败: ${err.message}`;
-    }
-  },
-};
-
-const pomodoroStatusTool: AgentTool = {
-  definition: {
-    type: 'function',
-    function: {
-      name: 'pomodoro_status',
-      description: '获取当前番茄时钟状态',
-      parameters: {
-        type: 'object',
-        properties: {},
-      },
-    },
-  },
-  execute: async (_args, _db) => {
-    const state = getPomodoroState();
-    if (!state?.isRunning) return '当前没有运行中的番茄时钟';
-    const remaining = Math.ceil((state.endTime - Date.now()) / 60000);
-    return `番茄时钟运行中: ${state.type === 'break' ? '休息' : '工作'}模式，剩余 ${remaining} 分钟`;
-  },
-};
-
 // ========== 定时任务 Agent 工具 ==========
 
 const schedulerCreateTaskTool: AgentTool = {
@@ -590,9 +518,6 @@ export const extensionAgentTools: AgentTool[] = [
   todoCompleteTool,
   todoListTool,
   todoDeleteTool,
-  pomodoroStartTool,
-  pomodoroStopTool,
-  pomodoroStatusTool,
   schedulerCreateTaskTool,
   schedulerListTasksTool,
   schedulerDeleteTaskTool,

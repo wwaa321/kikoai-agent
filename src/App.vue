@@ -12,7 +12,6 @@ import { useHeartbeatStore } from './tools/heartbeat/HeartbeatStore';
 import { ref, onMounted, type Component } from 'vue';
 
 import MemoView from './tools/memo/MemoView.vue';
-import PomodoroView from './tools/pomodoro/PomodoroView.vue';
 import TodolistView from './tools/todolist/TodolistView.vue';
 import SchedulerView from './tools/scheduler/SchedulerView.vue';
 import CommunicationView from './tools/communication/CommunicationView.vue';
@@ -27,7 +26,6 @@ import TaskWorkspace from './components/task-workspace/TaskWorkspace.vue';
 
 const extensionComponentMap: Record<string, Component> = {
   memo: MemoView,
-  pomodoro: PomodoroView,
   todolist: TodolistView,
   scheduler: SchedulerView,
   communication: CommunicationView,
@@ -126,10 +124,6 @@ onMounted(async () => {
       <component
         v-if="activePage === 'memo'"
         :is="MemoView"
-      />
-      <component
-        v-if="activePage === 'pomodoro'"
-        :is="PomodoroView"
       />
       <component
         v-if="activePage === 'todolist'"

@@ -41,15 +41,15 @@
 
 ### 2.1 能力中心 = Toolbox 的扩展工具
 
-能力注册中心（Capability Center）是 Toolbox 下的一个扩展工具，与 memo、pomodoro、todolist 等内置工具同级：
+能力注册中心（Capability Center）是 Toolbox 下的一个扩展工具，与 memo、todolist 等内置工具同级：
 
 ```
 ┌─────────────────────────────────────────────────┐
 │                  Toolbox                         │
 │                                                  │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐        │
-│  │  memo    │ │ pomodoro │ │ todolist │  ...    │
-│  └──────────┘ └──────────┘ └──────────┘        │
+│  ┌──────────┐ ┌──────────┐                       │
+│  │  memo    │ │ todolist │  ...                 │
+│  └──────────┘ └──────────┘                       │
 │                                                  │
 │  ┌──────────────────────────────────────────┐   │
 │  │  capability-center（能力中心）             │   │
@@ -63,7 +63,7 @@
 ```
 
 **关键区别**：
-- 内置工具（memo、pomodoro 等）= 代码级工具，每个工具注册自己的 Agent 函数
+- 内置工具（memo、todolist 等）= 代码级工具，每个工具注册自己的 Agent 函数
 - 能力中心 = 一个扩展工具，注册 `capability_discover` 和 `capability_execute` 两个 Agent 函数
 - 能力中心内部管理的能力 = 配置级能力，不直接暴露为 Agent 函数
 
@@ -1614,7 +1614,7 @@ capability: {
 
 ### 7.1 注册流程
 
-能力中心作为 Toolbox 的标准扩展工具注册，与 memo、pomodoro 等完全一致：
+能力中心作为 Toolbox 的标准扩展工具注册，与 memo、todolist 等完全一致：
 
 ```typescript
 // src/toolbox/register.ts 新增
@@ -1926,7 +1926,7 @@ module.exports = { execute };
 
 | # | 决策 | 选择 | 理由 |
 |---|------|------|------|
-| D1 | 能力中心的定位 | Toolbox 的一个扩展工具 | 与 memo、pomodoro 同级，复用现有注册机制，零侵入 |
+| D1 | 能力中心的定位 | Toolbox 的一个扩展工具 | 与 memo、todolist 同级，复用现有注册机制，零侵入 |
 | D2 | Agent 调用模式 | 渐进式 discover + execute | 避免能力数量增长导致 Agent 上下文爆炸；2 个函数 vs N 个函数 |
 | D3 | 能力不注册为独立 AgentTool | 通过能力中心间接提供 | 能力中心本身是工具，能力是能力中心内部管理的数据 |
 | D4 | 能力数据存储 | 数据库而非文件系统 | 避免 Electron 打包后只读问题；与现有 plugins 表管理模式一致 |

@@ -8,7 +8,7 @@
 
 ## 一、设计背景与目标
 
-当前 KikoAI Plus 已具备聊天、Agent 模式、知识库、Obsidian 集成、人格配置等核心能力，但扩展工具（番茄时钟、TodoList、备忘录等）尚无统一的接入框架。本设计旨在建立一套**低侵入、松耦合**的扩展工具箱体系，使新工具可以像"插卡"一样接入系统，同时满足以下关键需求：
+当前 KikoAI Plus 已具备聊天、Agent 模式、知识库、Obsidian 集成、人格配置等核心能力，但扩展工具（TodoList、备忘录等）尚无统一的接入框架。本设计旨在建立一套**低侵入、松耦合**的扩展工具箱体系，使新工具可以像"插卡"一样接入系统，同时满足以下关键需求：
 
 | # | 需求 | 核心关注点 |
 |---|------|-----------|
@@ -149,7 +149,7 @@ export type ToolCategory = 'productivity' | 'reminder' | 'note' | 'social' | 'ot
 export interface SidebarEntry {
   id: ToolId;
   icon: string;           // lucide icon name，如 'Clock'、'ListTodo'、'StickyNote'
-  label: string;          // 显示名称，如 '番茄时钟'
+  label: string;          // 显示名称，如 '备忘录'
   order: number;          // 排序权重，越小越靠前
   badge?: string | number; // 可选角标，如未读数量
   component?: string;      // 对应的 Vue 组件路径（动态导入用）
@@ -482,7 +482,7 @@ import { AgentTool } from './agent-tools';
  * 
  * 核心思路：
  * - 核心工具（current_time, search_note 等）始终可用
- * - 扩展工具（memo, todo, pomodoro 等）根据启用状态动态注册/移除
+ * - 扩展工具（memo, todo 等）根据启用状态动态注册/移除
  * - 渲染进程通过 IPC 同步当前启用的工具函数名列表
  */
 class DynamicAgentToolRegistry {
@@ -700,10 +700,6 @@ export function resolveIcon(name: string, fallback: Component = FileText): Compo
 │  └──────────────────────────────────┘   │
 │                                         │
 │  ┌─────────────────────────────────────┐│
-│  │ 🍅 番茄时钟           [开关]       ││
-│  │    专注计时与休息提醒               ││
-│  │    👑 高级功能                      ││
-│  ├─────────────────────────────────────┤│
 │  │ ✅ 待办清单           [开关]       ││
 │  │    任务管理与追踪                   ││
 │  │    👑 高级功能                      ││
@@ -779,10 +775,6 @@ watch(() => toolboxStore.sidebarEntries, (entries) => {
 
 ```
 src/tools/
-├── pomodoro/                    # 番茄时钟
-│   ├── index.ts                 # ToolDefinition 导出
-│   ├── PomodoroView.vue         # UI 组件
-│   └── agent-handlers.ts        # Agent 函数执行器
 ├── todolist/
 │   ├── index.ts
 │   ├── TodolistView.vue
@@ -913,14 +905,12 @@ export const agentHandlers: Record<string, Function> = {
 
 import { useToolboxStore } from './ToolboxStore';
 import { memoTool } from '../tools/memo';
-import { pomodoroTool } from '../tools/pomodoro';
 import { todolistTool } from '../tools/todolist';
 
 export function registerAllTools() {
   const store = useToolboxStore();
   store.registerTools([
     memoTool,
-    pomodoroTool,
     todolistTool,
     // 后续新增工具在此处注册
   ]);
@@ -1009,7 +999,6 @@ export const memoAgentTools: AgentTool[] = [
 
 import { dynamicToolRegistry } from '../toolbox-service';
 import { memoAgentTools } from './memo';
-// import { pomodoroAgentTools } from './pomodoro';
 // import { todolistAgentTools } from './todolist';
 
 export function registerExtensionTools() {
@@ -1079,18 +1068,6 @@ CREATE TABLE IF NOT EXISTS todos (
   updated_at TEXT
 );
 
--- 番茄时钟记录表
-CREATE TABLE IF NOT EXISTS pomodoro_records (
-  id TEXT PRIMARY KEY,
-  type TEXT NOT NULL DEFAULT 'work',
-  duration INTEGER NOT NULL DEFAULT 25,
-  started_at TEXT,
-  ended_at TEXT,
-  is_completed INTEGER DEFAULT 0,
-  note TEXT,
-  created_at TEXT
-);
-
 -- 通知记录表（用于系统通知服务持久化）
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
@@ -1109,7 +1086,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 ```sql
 -- 已有表，无需修改
 CREATE TABLE IF NOT EXISTS plugins (
-  id TEXT PRIMARY KEY,       -- 工具 ID，如 'memo', 'pomodoro'
+  id TEXT PRIMARY KEY,       -- 工具 ID，如 'memo'
   version TEXT,              -- 工具版本号
   enabled INTEGER,          -- 是否启用 (0/1)
   settings TEXT,             -- 工具专属设置 (JSON)
@@ -1158,15 +1135,6 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('todo-list', { category }),
     delete: (id: string) =>
       ipcRenderer.invoke('todo-delete', { id }),
-  },
-
-  pomodoro: {
-    start: (duration?: number, type?: string) =>
-      ipcRenderer.invoke('pomodoro-start', { duration, type }),
-    stop: () =>
-      ipcRenderer.invoke('pomodoro-stop'),
-    getStatus: () =>
-      ipcRenderer.invoke('pomodoro-status'),
   },
 });
 ```
@@ -1241,7 +1209,7 @@ async checkStatus() {
 | `electron/llm.ts` | 小 | `runAgentLoop` 中将 `agentTools` 替换为 `dynamicToolRegistry` |
 | `electron/main.ts` | 小 | 新增 `initToolboxService` 和 `registerExtensionTools` 调用 |
 | `electron/db.ts` | 小 | schema 中追加扩展工具相关表 |
-| `electron/preload.ts` | 中 | 新增 `toolbox`、`memo`、`todo`、`pomodoro` IPC 通道 |
+| `electron/preload.ts` | 中 | 新增 `toolbox`、`memo`、`todo` IPC 通道 |
 | `src/main.ts` | 小 | 新增 `registerAllTools()` 调用 |
 | `src/App.vue` | 中 | 新增扩展工具组件动态加载逻辑 |
 | `src/components/Sidebar.vue` | 中 | `menuItems` 改为动态获取，增加扩展工具区域 |
@@ -1260,7 +1228,6 @@ async checkStatus() {
 | `src/tools/memo/index.ts` | 备忘录工具定义 |
 | `src/tools/memo/MemoView.vue` | 备忘录 UI 组件 |
 | `src/tools/memo/agent-handlers.ts` | 备忘录 Agent 函数（渲染进程侧） |
-| `src/tools/pomodoro/...` | 番茄时钟（同上结构） |
 | `src/tools/todolist/...` | 待办清单（同上结构） |
 | `src/components/ToolboxManager.vue` | 工具箱管理界面 |
 | `electron/toolbox-service.ts` | 主进程动态工具注册表 |
@@ -1303,8 +1270,7 @@ async checkStatus() {
 ### Phase 3: 首批工具实现
 
 1. 实现备忘录工具
-2. 实现番茄时钟工具
-3. 实现待办清单工具
+2. 实现待办清单工具
 
 ### Phase 4: 许可证联动与测试
 

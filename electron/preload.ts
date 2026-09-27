@@ -246,17 +246,6 @@ contextBridge.exposeInMainWorld('electron', {
     update: (id: string, fields: Record<string, any>) =>
       ipcRenderer.invoke('todo-update', { id, ...fields }),
   },
-  pomodoro: {
-    start: (duration?: number, type?: string) =>
-      ipcRenderer.invoke('pomodoro-start', { duration, type }),
-    stop: () =>
-      ipcRenderer.invoke('pomodoro-stop'),
-    getStatus: () =>
-      ipcRenderer.invoke('pomodoro-status'),
-    onFinished: (callback: (data: { type: string; duration: number }) => void) => {
-      ipcRenderer.on('pomodoro:finished', (_event, data) => callback(data));
-    },
-  },
   scheduler: {
     createTask: (args: {
       title: string;

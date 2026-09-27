@@ -174,12 +174,6 @@ declare global {
         delete: (id: string) => Promise<void>;
         update: (id: string, fields: Record<string, any>) => Promise<void>;
       };
-      pomodoro: {
-        start: (duration?: number, type?: string) => Promise<any>;
-        stop: () => Promise<{ isRunning: boolean }>;
-        getStatus: () => Promise<any>;
-        onFinished: (callback: (data: { type: string; duration: number }) => void) => void;
-      };
       scheduler: {
         createTask: (args: {
           title: string;

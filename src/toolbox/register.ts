@@ -1,6 +1,5 @@
 import { useToolboxStore } from './ToolboxStore';
 import { memoTool } from '../tools/memo';
-import { pomodoroTool } from '../tools/pomodoro';
 import { todolistTool } from '../tools/todolist';
 import { schedulerTool } from '../tools/scheduler';
 import { communicationTool } from '../tools/communication';
@@ -20,7 +19,6 @@ export function registerAllTools() {
   store.registerTools([
     noteVaultTool,
     memoTool,
-    pomodoroTool,
     todolistTool,
     schedulerTool,
     communicationTool,

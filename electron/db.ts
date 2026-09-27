@@ -189,17 +189,6 @@ export function initDB() {
       updated_at TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS pomodoro_records (
-      id TEXT PRIMARY KEY,
-      type TEXT NOT NULL DEFAULT 'work',
-      duration INTEGER NOT NULL DEFAULT 25,
-      started_at TEXT,
-      ended_at TEXT,
-      is_completed INTEGER DEFAULT 0,
-      note TEXT,
-      created_at TEXT
-    );
-
     CREATE TABLE IF NOT EXISTS notifications (
       id TEXT PRIMARY KEY,
       type TEXT NOT NULL DEFAULT 'info',
