@@ -1,0 +1,149 @@
+# 前端 UI 重构 · 实施方案
+
+> 制定日期：2026-09-28 ｜ 前置输入：[前端UI重构-现状分析.md](file:///d:/project/kikoai_plus/docs/前端UI重构-现状分析.md)
+> 基线存档点：`67c3165` ｜ 本文档是唯一进度跟踪源，每完成一项勾选一项，每阶段结束打 git 存档点
+
+---
+
+## 0. 已确认决策（用户拍板，2026-09-28）
+
+| # | 决策项 | 结论 |
+|---|---|---|
+| D-1 | 主题默认方向 | **亮色暖纸底优先**（`:root` = 亮色，`[data-theme="dark"]` 属性覆盖） |
+| D-2 | 强调色 | **换赭橙 `#D9734F`**（+ `--accent-soft` 浅底，每屏至多一处实心强调） |
+| D-3 | 侧栏形态 | **保留可收缩 rail 交互，只换视觉皮肤**；信息架构维持"核心 + 动态扩展"不变 |
+| D-4 | Demo 定位 | 仅提取设计语言（令牌/组件样式/动效），布局以现有产品为准；demo 未画的功能全部保留 |
+| D-5 | 扩展色 | `--info`（蓝）与 `--purple` 保留为功能扩展色，不强行收编进三大语义色（图谱节点分色是功能语义） |
+| D-6 | 圆角体系 | 现有 `--radius-*` 8 档保留，新增 `--r-sm/md/lg` 别名指向归并值（6/10/12px），新代码用 `--r-*` |
+
+## 1. 目标与总原则
+
+1. **渐进式迁移**：新令牌层 + 旧变量别名兼容，29 个文件、133 处硬编码分批消化，任何阶段结束应用都必须可构建、可运行。
+2. **每阶段一个 git 存档点**：commit message 格式 `refactor(ui): 阶段N-<名称>`，翻车按阶段粒度回滚。
+3. **功能零变更**：只动视觉层（模板结构/样式/令牌），不动业务逻辑、数据契约、IPC 通道。
+4. **拿不准就停**：各阶段标注了"阶段前决策项"，到达时先问再动。
+
+## 2. 阶段划分与任务清单
+
+### 阶段 0 · 令牌与主题地基（全局性，一次完成）
+
+- [ ] T0-1 重写 `src/style.css` 令牌区：`:root` 亮色暖纸底全套（--bg #FBFAF8 / --panel / --panel-2 / --sidebar / --border / --border-soft / --text / --text-2 / --text-3 / --accent 赭橙系 / --ok / --warn / --danger / --chip-bg / --kbd-bg / --track-off / --neutral-soft），`[data-theme="dark"]` 暗色映射（规范 2.2 节对照表）
+- [ ] T0-2 新增字体双轨令牌：`--sans`（Inter 栈）/ `--mono`（SF Mono 栈），body 切换到 `--sans`
+- [ ] T0-3 新增 `--shadow-1/2` 阴影令牌；保留并并入现有 `--space-*` / `--z-*` / `--fs-*` / `--radius-*`
+- [ ] T0-4 建立别名兼容层：`--muted→var(--text-2)`、`--secondary→var(--text-3)`、`--line→var(--border)`、`--soft→var(--panel-2)`、`--success→var(--ok)`、`--warning→var(--warn)`、`--error→var(--danger)`、`--accent-glow→var(--accent-soft)` 等，全量旧变量必须有映射目标
+- [ ] T0-5 主题机制切换：`documentElement.classList('light-theme')` → `documentElement.setAttribute('data-theme', ...)`；localStorage 键 `theme` → `kiko-theme`（含旧键值迁移逻辑：旧值 dark→置 dark，其余/缺失→亮色）；新增 `prefers-color-scheme` 首次启动兜底
+- [ ] T0-6 改造 [Sidebar.vue](file:///d:/project/kikoai_plus/src/components/Sidebar.vue) `toggleTheme()`（L116-125）与所有读取 `light-theme` class 的位置（含 mermaid 主题重绘监听、`:root.light-theme` 全局覆盖规则）
+- [ ] T0-7 全局滚动条令牌化（`--track-off`），移除 body radial-gradient 改纯色 `--bg`
+- [ ] T0-8 验证：`npm run build` 通过；应用启动默认亮色暖纸底；切换深色无样式失效；抽检 5 个视图（聊天/记忆/设置/笔记/心跳）无大面积视觉崩坏（允许整体色系变化，不允许布局错乱/文字不可读）
+
+**存档点：`refactor(ui): 阶段0-令牌与主题地基`**
+
+### 阶段 1 · 公共样式与组件沉淀
+
+- [ ] T1-1 全局滚动条样式统一（替代 3 个文件 9 处各自实现）
+- [ ] T1-2 沉淀基础组件类（全局样式表 `src/styles/components.css`）：chip 家族（标准/btn-new/active/on-state/paused-state/chip-sm）、btn-primary、icon-btn（danger 变体）、switch / switch-sm、kbd、status-pill、badge、空状态容器、卡片基础类
+- [ ] T1-3 沉淀通用模态样式（背景遮罩/面板/标题/按钮组/进入退出动效），形成 `KikoModal` 或共享样式包，覆盖现有 15 个文件 31 处 Teleport 模态的视觉规范
+- [ ] T1-4 空状态规范落地：`·︿·` mono 脸标 + 主文案 + 引导文案结构类
+- [ ] T1-5 验证：build 通过；用 2 个现有视图（Todolist + Memo）试点接入公共类，确认视觉符合预期
+
+**存档点：`refactor(ui): 阶段1-公共样式沉淀`**
+
+### 阶段 2 · 应用外壳改造（TitleBar / Sidebar / App）
+
+- [ ] T2-1 [TitleBar.vue](file:///d:/project/kikoai_plus/src/components/TitleBar.vue)：高 38px、`--sidebar` 底色、`-webkit-app-region: drag`、窗口按钮 46×38、关闭键 hover 系统红
+- [ ] T2-2 [Sidebar.vue](file:///d:/project/kikoai_plus/src/components/Sidebar.vue) rail 皮肤：选中态 = `--panel` 白底 + `--shadow-1` + 左侧 3px 强调竖条；hover = `--hover`；图标 16px stroke 1.6；强调色计数 badge；pulse-dot 心跳指示
+- [ ] T2-3 保留并适配：rail 收缩/展开交互、扩展工具溢出检测（渐隐遮罩 + 弹出层）、表情帧动画引擎（脸标底色随主题反转 `--face-bg`）
+- [ ] T2-4 侧栏底部主题开关改 `switch-sm` 规格，开启位 = 深色模式
+- [ ] T2-5 [App.vue](file:///d:/project/kikoai_plus/src/App.vue) 主内容区：padding 28px、页头规格（20px 28px 14px）
+- [ ] T2-6 验证：build + 侧栏全交互回归清单（收缩/展开/溢出弹出/表情动画/主题开关/视图切换）
+
+**存档点：`refactor(ui): 阶段2-应用外壳`**
+
+### 阶段 3 · 次级视图热身（小组件先行）
+
+- [ ] T3-1 [HistoryView.vue](file:///d:/project/kikoai_plus/src/components/HistoryView.vue)（629 行，参考 history demo）：卡片 hover 描边加深 + translateY(-1px)、置顶卡左侧 2px 竖线、搜索框 + kbd 提示、下划线 tabs
+- [ ] T3-2 [UserView.vue](file:///d:/project/kikoai_plus/src/components/UserView.vue) / [ActivationModal.vue](file:///d:/project/kikoai_plus/src/components/ActivationModal.vue) / [ToolboxManager.vue](file:///d:/project/kikoai_plus/src/components/ToolboxManager.vue)：接入公共组件类
+- [ ] T3-3 验证：build + 历史页视觉对照 demo 检查
+
+**存档点：`refactor(ui): 阶段3-次级视图`**
+
+### 阶段 4 · 工具视图批量改造
+
+> 按风险从低到高排序；每个视图改完即自测，本阶段结束统一存档
+
+- [ ] T4-1 [MemoView.vue](file:///d:/project/kikoai_plus/src/tools/memo/MemoView.vue)（791 行）
+- [ ] T4-2 [TodolistView.vue](file:///d:/project/kikoai_plus/src/tools/todolist/TodolistView.vue)（959 行）——阶段 1 已试点，补全剩余部分
+- [ ] T4-3 [SchedulerView.vue](file:///d:/project/kikoai_plus/src/tools/scheduler/SchedulerView.vue)（1142 行）
+- [ ] T4-4 [QuickCommandManager.vue](file:///d:/project/kikoai_plus/src/tools/quick-commands/QuickCommandManager.vue)（1140 行，参考 commands demo：指令卡网格 3 列、开关联动卡片降透明度、分组分隔线）
+- [ ] T4-5 [KnowledgeView.vue](file:///d:/project/kikoai_plus/src/components/KnowledgeView.vue)（1543 行，参考 knowledge demo：19px 统计大数字、索引状态 pill、批量浮条）
+- [ ] T4-6 [HeartbeatView.vue](file:///d:/project/kikoai_plus/src/tools/heartbeat/HeartbeatView.vue)（1681 行，参考 heartbeat demo：34px BPM 大数字、ECG 曲线、role 角色标签思考流）
+- [ ] T4-7 [BrowserView.vue](file:///d:/project/kikoai_plus/src/tools/browser/BrowserView.vue) / [CommunicationView.vue](file:///d:/project/kikoai_plus/src/tools/communication/CommunicationView.vue)（各约 1700 行）
+- [ ] T4-8 [NoteVaultView.vue](file:///d:/project/kikoai_plus/src/tools/note-vault/NoteVaultView.vue)（1940 行）——⚠️ 注意保持代码块黑底统一（与 ChatWindow 同步的 github-dark 风格）
+- [ ] T4-9 其余：VisionConfigView / CapabilityCenter / aaa-runtime / task-workspace widgets（⚠️ Task Workspace 硬性约束：camelCase 契约、`--success/--error/--warning` 别名映射、widget 注册表分离）
+- [ ] T4-10 验证：build + 每视图冒烟（打开无报错、核心操作可用、亮暗切换抽查）
+
+**存档点：`refactor(ui): 阶段4-工具视图批量`**
+
+### 阶段 5 · 记忆视图
+
+- [ ] T5-1 [MemoryView.vue](file:///d:/project/kikoai_plus/src/components/MemoryView.vue)（3697 行，参考 memory demo——注意该 demo 不在规范 v1.0 审计内，以规范令牌为准 + demo 布局参考）
+- [ ] T5-2 图谱 [GraphCanvas.vue](file:///d:/project/kikoai_plus/src/components/GraphCanvas.vue)：节点按 memoryType 分色（active 绿/核心蓝/反思紫/归档灰——**功能语义色，不收编**）、标签深灰白描边可读性规则保留
+- [ ] T5-3 8 个 tab（stats/core/active/archive/reflection/graph/cognitive/settings）统一下划线 tabs + 卡片语言；编辑/查看模态接入阶段 1 通用模态
+- [ ] T5-4 验证：build + 记忆归档标记、关系增删改、图谱交互回归
+
+**存档点：`refactor(ui): 阶段5-记忆视图`**
+
+### 阶段 6 · 设置视图
+
+- [ ] T6-1 [Settings.vue](file:///d:/project/kikoai_plus/src/components/Settings.vue)（2071 行，参考 persona demo：人格卡片 3 列网格、使用中角标、chip-sm"使用"按钮）
+- [ ] T6-2 验证：build + 设置项全功能回归（模型配置/视觉工具/主题等）
+
+**存档点：`refactor(ui): 阶段6-设置视图`**
+
+### 阶段 7 · 对话窗口（最高风险，最后动）
+
+> ⚠️ **阶段前决策项（开始时先与用户确认）**：
+> - C-2 对话头部：demo 提案独立头部（agent 身份 + 模型胶囊 + 仓库状态 + 新对话），现有产品无——是否新增？
+> - C-3 消息区：agent 无气泡流式正文 + tool-card 卡片语言 + hover 操作组——工具卡片样式采纳程度？
+> - C-4 输入区：底部合规提示条（文件类型支持/本地存储说明）是否采纳？
+
+- [ ] T7-1 消息区视觉：用户消息右对齐白底气泡（圆角 14px 右下 4px）、agent 区头像渐变 + 无气泡正文、日期分隔胶囊
+- [ ] T7-2 agent steps / 工具调用卡片：规范 tool-card 结构（图标 + 工具名 + mono 能力标识 + 状态徽章，头部可折叠）——映射现有 AgentStep 渲染
+- [ ] T7-3 HITL 面板：保持结构化 details 分块渲染（红调原文/绿调替换），外框接入新令牌 ⚠️ 不得破坏 48bb80b 的渲染逻辑
+- [ ] T7-4 输入区 composer：圆角 14px + `--shadow-2`、引用 chip、kbd 提示行、字数统计、发送键（32×32 赭橙实心，唯一实心强调）
+- [ ] T7-5 上下文长度指示器：三级胶囊语言按规范（`--ok`/`--warn`/`--danger` 别名映射）
+- [ ] T7-6 保留功能全数验证：图片附件（视觉工具条件显示）、流式渲染、mermaid 懒加载 + 主题重绘、markdown 代码块黑底 + 复制按钮、渲染缓存
+- [ ] T7-7 验证：build + 完整对话回归（流式/HITL/附件/快捷指令/引用笔记/上下文指示器/主题切换 mermaid 重绘）
+
+**存档点：`refactor(ui): 阶段7-对话窗口`**
+
+### 阶段 8 · 收尾清理
+
+- [ ] T8-1 移除别名兼容层中已无引用的旧变量（grep 验证零引用后删）
+- [ ] T8-2 硬编码 hex 清理验收：133 处 → 目标 ≤ 20 处（图谱功能色、mermaid 主题色等白名单除外）
+- [ ] T8-3 全局视觉走查：亮/暗双主题下逐视图检查（对照 demo 视觉语言）
+- [ ] T8-4 更新相关文档（工具箱使用指南中涉及 UI 的描述如有变化）
+- [ ] T8-5 最终存档 + 用户验收
+
+**存档点：`refactor(ui): 阶段8-收尾清理`**
+
+## 3. 进度跟踪表
+
+| 阶段 | 状态 | 存档点 |
+|---|---|---|
+| 0 令牌与主题地基 | ⬜ 未开始 | — |
+| 1 公共样式沉淀 | ⬜ 未开始 | — |
+| 2 应用外壳 | ⬜ 未开始 | — |
+| 3 次级视图 | ⬜ 未开始 | — |
+| 4 工具视图批量 | ⬜ 未开始 | — |
+| 5 记忆视图 | ⬜ 未开始 | — |
+| 6 设置视图 | ⬜ 未开始 | — |
+| 7 对话窗口 | ⬜ 未开始 | — |
+| 8 收尾清理 | ⬜ 未开始 | — |
+
+## 4. 风险与回滚
+
+- **回滚命令**：任一阶段翻车且无法快修时，`git reset --hard <该阶段上一存档点>`，按阶段粒度回退。
+- **最大雷区**：ChatWindow 渲染子系统（缓存/mermaid/流式）只改模板类名与样式，不碰逻辑；主题切换机制改造时必须同步 mermaid 重绘监听（T0-6）。
+- **scoped CSS 陷阱**：涉及 v-html 区域（markdown/HITL）的样式改动，必须实测验证（`:global`+`:deep` 组合会被静默丢弃）。
+- **别名层纪律**：阶段 0-7 期间不删旧变量；只有 T8-1 在零引用验证后才允许清理。
