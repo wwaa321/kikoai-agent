@@ -108,16 +108,16 @@
 
 > 按风险从低到高排序；每个视图改完即自测，本阶段结束统一存档
 
-- [ ] T4-1 [MemoView.vue](file:///d:/project/kikoai_plus/src/tools/memo/MemoView.vue)（791 行）
-- [ ] T4-2 [TodolistView.vue](file:///d:/project/kikoai_plus/src/tools/todolist/TodolistView.vue)（959 行）——阶段 1 已试点，补全剩余部分
-- [ ] T4-3 [SchedulerView.vue](file:///d:/project/kikoai_plus/src/tools/scheduler/SchedulerView.vue)（1142 行）
-- [ ] T4-4 [QuickCommandManager.vue](file:///d:/project/kikoai_plus/src/tools/quick-commands/QuickCommandManager.vue)（1140 行，参考 commands demo：指令卡网格 3 列、开关联动卡片降透明度、分组分隔线）
-- [ ] T4-5 [KnowledgeView.vue](file:///d:/project/kikoai_plus/src/components/KnowledgeView.vue)（1543 行，参考 knowledge demo：19px 统计大数字、索引状态 pill、批量浮条）
-- [ ] T4-6 [HeartbeatView.vue](file:///d:/project/kikoai_plus/src/tools/heartbeat/HeartbeatView.vue)（1681 行，参考 heartbeat demo：34px BPM 大数字、ECG 曲线、role 角色标签思考流）
-- [ ] T4-7 [BrowserView.vue](file:///d:/project/kikoai_plus/src/tools/browser/BrowserView.vue) / [CommunicationView.vue](file:///d:/project/kikoai_plus/src/tools/communication/CommunicationView.vue)（各约 1700 行）
-- [ ] T4-8 [NoteVaultView.vue](file:///d:/project/kikoai_plus/src/tools/note-vault/NoteVaultView.vue)（1940 行）——⚠️ 注意保持代码块黑底统一（与 ChatWindow 同步的 github-dark 风格）
-- [ ] T4-9 其余：VisionConfigView / CapabilityCenter / aaa-runtime / task-workspace widgets（⚠️ Task Workspace 硬性约束：camelCase 契约、`--success/--error/--warning` 别名映射、widget 注册表分离）
-- [ ] T4-10 验证：build + 每视图冒烟（打开无报错、核心操作可用、亮暗切换抽查）
+- [x] T4-1 [MemoView.vue](file:///d:/project/kikoai_plus/src/tools/memo/MemoView.vue)（791 行）
+- [x] T4-2 [TodolistView.vue](file:///d:/project/kikoai_plus/src/tools/todolist/TodolistView.vue)（959 行）——阶段 1 已试点，补全剩余部分
+- [x] T4-3 [SchedulerView.vue](file:///d:/project/kikoai_plus/src/tools/scheduler/SchedulerView.vue)（1142 行）
+- [x] T4-4 [QuickCommandManager.vue](file:///d:/project/kikoai_plus/src/tools/quick-commands/QuickCommandManager.vue)（1140 行，参考 commands demo：指令卡网格 3 列、开关联动卡片降透明度、分组分隔线）
+- [x] T4-5 [KnowledgeView.vue](file:///d:/project/kikoai_plus/src/components/KnowledgeView.vue)（1543 行，参考 knowledge demo：19px 统计大数字、索引状态 pill、批量浮条）
+- [x] T4-6 [HeartbeatView.vue](file:///d:/project/kikoai_plus/src/tools/heartbeat/HeartbeatView.vue)（1681 行，参考 heartbeat demo：34px BPM 大数字、ECG 曲线、role 角色标签思考流）
+- [x] T4-7 [BrowserView.vue](file:///d:/project/kikoai_plus/src/tools/browser/BrowserView.vue) / [CommunicationView.vue](file:///d:/project/kikoai_plus/src/tools/communication/CommunicationView.vue)（各约 1700 行）
+- [x] T4-8 [NoteVaultView.vue](file:///d:/project/kikoai_plus/src/tools/note-vault/NoteVaultView.vue)（1940 行）——⚠️ 注意保持代码块黑底统一（与 ChatWindow 同步的 github-dark 风格）
+- [x] T4-9 其余：VisionConfigView / CapabilityCenter / aaa-runtime / task-workspace widgets（⚠️ Task Workspace 硬性约束：camelCase 契约、`--success/--error/--warning` 别名映射、widget 注册表分离）——widgets 的 `--success/--error/--warning` 按硬约束保留（别名层已映射至 `--ok/--danger/--warn`），其余旧令牌全部清扫
+- [x] T4-10 验证：build + 每视图冒烟（打开无报错、核心操作可用、亮暗切换抽查）——vue-tsc + vite build 通过，产物 CSS 抽查 17 项关键类编译正确（empty-state/modal 三件套/card-hover/pre.hljs 黑底/card-tag.folder 等）；每视图运行时冒烟留待手动统一验证
 
 **存档点：`refactor(ui): 阶段4-工具视图批量`**
 

@@ -81,7 +81,7 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
 
 .tl-empty {
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   padding: 32px;
 }
@@ -104,8 +104,8 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--soft);
-  box-shadow: 0 0 0 1px var(--line);
+  background: var(--panel-2);
+  box-shadow: 0 0 0 1px var(--border);
   font-size: var(--fs-lg);
   line-height: 1;
 }
@@ -116,7 +116,7 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
 
 .tl-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tl-title {
@@ -128,7 +128,7 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
 .tl-desc {
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.5;
 }
 
@@ -165,7 +165,7 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
   left: 50%;
   transform: translateX(-50%);
   width: 2px;
-  background: var(--line);
+  background: var(--border);
 }
 
 .tl-content {
@@ -198,7 +198,7 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
 
 .tl-h-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin-bottom: 8px;
 }
 
@@ -220,7 +220,7 @@ const dir = computed<'vertical' | 'horizontal'>(() => props.direction ?? 'vertic
   right: -100%;
   transform: translateY(-50%);
   height: 2px;
-  background: var(--line);
+  background: var(--border);
   z-index: 0;
 }
 

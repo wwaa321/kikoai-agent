@@ -268,14 +268,14 @@ onBeforeUnmount(() => {
 .config-header .hint {
   margin: 0;
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-3);
   line-height: 1.5;
 }
 
 .loading {
   padding: var(--space-10);
   text-align: center;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .preset-section {
@@ -287,7 +287,7 @@ onBeforeUnmount(() => {
   margin-bottom: var(--space-2);
   font-size: var(--fs-base);
   font-weight: 500;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .preset-buttons {
@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
 
 .preset-btn {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--text);
@@ -334,7 +334,7 @@ onBeforeUnmount(() => {
 
 .input {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--fs-base);
   color: var(--text);
@@ -354,7 +354,7 @@ onBeforeUnmount(() => {
 
 .field-hint {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .radio-group {
@@ -395,7 +395,7 @@ onBeforeUnmount(() => {
 
 .btn-test {
   background: var(--panel);
-  border-color: var(--card-border);
+  border-color: var(--border);
   color: var(--text);
 }
 
@@ -449,12 +449,12 @@ onBeforeUnmount(() => {
 }
 
 .message.success {
-  background: var(--success);
+  background: var(--ok);
   color: var(--bg);
 }
 
 .message.error {
-  background: var(--error);
+  background: var(--danger);
   color: var(--bg);
 }
 

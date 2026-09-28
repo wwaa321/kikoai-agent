@@ -976,11 +976,11 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 
 <template>
   <div class="note-vault-view">
-    <!-- 未配置仓库提示 -->
-    <div v-if="!vaultReady" class="state-block">
-      <div class="empty-icon">📂</div>
-      <p class="empty-title">未配置笔记仓库</p>
-      <p class="empty-hint">请前往 设置 → 笔记仓库 配置本地目录</p>
+    <!-- 未配置仓库提示（全局 empty-state 结构：脸标 + 主文案 + 引导文案） -->
+    <div v-if="!vaultReady" class="empty-state">
+      <div class="face">·︿·</div>
+      <p class="title">未配置笔记仓库</p>
+      <p class="hint">请前往 设置 → 笔记仓库 配置本地目录</p>
     </div>
 
     <!-- 笔记详情视图 -->
@@ -993,7 +993,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           </button>
           <div class="detail-actions">
             <button
-              class="btn-toggle-mode"
+              class="btn-toggle-mode chip"
               :class="{ active: isEditMode }"
               @click="toggleEditMode"
               :title="isEditMode ? (isPreview ? '继续编辑' : '预览') : '编辑'"
@@ -1098,14 +1098,14 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           <h2>笔记仓库</h2>
         </div>
         <div class="topbar-actions">
-          <button class="btn-action" @click="handleCreateFolder" title="新建文件夹">
+          <button class="icon-btn" @click="handleCreateFolder" title="新建文件夹">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
           </button>
-          <button class="btn-action" @click="handleCreateNote" title="新建笔记">
+          <button class="icon-btn" @click="handleCreateNote" title="新建笔记">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
           <div class="search-box">
-            <span class="search-icon">⌘</span>
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             <input
               v-model="searchQuery"
               type="text"
@@ -1120,10 +1120,10 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
       <!-- 面包屑导航 + 统计 -->
       <div class="filter-bar">
         <div class="breadcrumb">
-          <button class="breadcrumb-chip" :class="{ active: !currentFolder }" @click="navigateBreadcrumb(-1)">根目录</button>
+          <button class="breadcrumb-chip chip" :class="{ active: !currentFolder }" @click="navigateBreadcrumb(-1)">根目录</button>
           <template v-for="(seg, idx) in breadcrumbSegments" :key="idx + '-' + seg">
             <span class="breadcrumb-sep">/</span>
-            <button class="breadcrumb-chip" :class="{ active: idx === breadcrumbSegments.length - 1 }" @click="navigateBreadcrumb(idx)">{{ seg }}</button>
+            <button class="breadcrumb-chip chip" :class="{ active: idx === breadcrumbSegments.length - 1 }" @click="navigateBreadcrumb(idx)">{{ seg }}</button>
           </template>
         </div>
         <span class="note-count">{{ notes.length }} 篇笔记</span>
@@ -1137,25 +1137,25 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           <p>加载中...</p>
         </div>
 
-        <!-- 空状态 -->
-        <div v-else-if="notes.length === 0 && folders.length === 0" class="state-block">
-          <div class="empty-icon">📝</div>
-          <p class="empty-title">暂无笔记</p>
-          <p class="empty-hint">在仓库目录中添加 .md 文件即可自动识别</p>
+        <!-- 空状态（全局 empty-state 结构） -->
+        <div v-else-if="notes.length === 0 && folders.length === 0" class="empty-state">
+          <div class="face">·︿·</div>
+          <p class="title">暂无笔记</p>
+          <p class="hint">在仓库目录中添加 .md 文件即可自动识别</p>
         </div>
 
         <!-- 卡片网格 -->
         <div v-else class="note-grid">
-          <!-- 文件夹卡片 -->
+          <!-- 文件夹卡片（UI 去 emoji：tag 用纯文字，folder 变体以 accent 语义色区分） -->
           <div
             v-for="folder in folders"
             :key="'f-' + folder"
-            class="note-card folder-card"
+            class="note-card folder-card card card-hover"
             @click="navigateFolder(currentFolder ? currentFolder + '/' + folder : folder)"
             @contextmenu="onContextMenu($event, 'folder', folder, currentFolder ? currentFolder + '/' + folder : folder)"
           >
             <div class="card-top">
-              <span class="card-tag">📁 文件夹</span>
+              <span class="card-tag folder">文件夹</span>
             </div>
             <h3 class="card-title">{{ folder }}</h3>
           </div>
@@ -1163,12 +1163,12 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           <div
             v-for="note in notes"
             :key="note.path"
-            class="note-card"
+            class="note-card card card-hover"
             @click="selectNote(note.path)"
             @contextmenu="onContextMenu($event, 'note', note.title, note.path)"
           >
             <div class="card-top">
-              <span class="card-tag">📄 笔记</span>
+              <span class="card-tag">笔记</span>
               <span class="card-time">{{ formatDate(note.modifiedAt) }}</span>
             </div>
             <h3 class="card-title">{{ note.title }}</h3>
@@ -1215,35 +1215,41 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
       </div>
     </Teleport>
 
-    <!-- 确认弹窗 -->
+    <!-- 确认弹窗（全局 modal 三件套：overlay + modal-card + actions） -->
     <Teleport to="body">
       <div v-if="confirmVisible" class="modal-overlay" @click.self="onConfirmCancel">
-        <div class="modal-dialog" ref="confirmModalRef" v-bind="confirmModalAttrs">
-          <h4 class="modal-title">{{ confirmTitle }}</h4>
-          <p class="modal-message">{{ confirmMessage }}</p>
+        <div class="modal-card modal-sm" ref="confirmModalRef" v-bind="confirmModalAttrs">
+          <div class="modal-header">
+            <h3>{{ confirmTitle }}</h3>
+          </div>
+          <div class="modal-body">{{ confirmMessage }}</div>
           <div class="modal-actions">
-            <button class="btn-modal btn-cancel" @click="onConfirmCancel">取消</button>
-            <button class="btn-modal" :class="confirmDanger ? 'btn-danger' : 'btn-primary'" @click="onConfirmOk">确定</button>
+            <button class="btn-cancel" @click="onConfirmCancel">取消</button>
+            <button :class="confirmDanger ? 'btn-danger' : 'btn-save'" @click="onConfirmOk">确定</button>
           </div>
         </div>
       </div>
     </Teleport>
 
-    <!-- 输入对话框 -->
+    <!-- 输入对话框（全局 modal + form-input） -->
     <Teleport to="body">
       <div v-if="inputVisible" class="modal-overlay" @click.self="onInputCancel">
-        <div class="modal-dialog" ref="inputModalRef" v-bind="inputModalAttrs">
-          <h4 class="modal-title">{{ inputTitle }}</h4>
-          <input
-            v-model="inputValue"
-            class="modal-input"
-            :placeholder="inputPlaceholder"
-            @keydown.enter="onInputOk"
-            autofocus
-          />
+        <div class="modal-card modal-sm" ref="inputModalRef" v-bind="inputModalAttrs">
+          <div class="modal-header">
+            <h3>{{ inputTitle }}</h3>
+          </div>
+          <div class="modal-body">
+            <input
+              v-model="inputValue"
+              class="form-input"
+              :placeholder="inputPlaceholder"
+              @keydown.enter="onInputOk"
+              autofocus
+            />
+          </div>
           <div class="modal-actions">
-            <button class="btn-modal btn-cancel" @click="onInputCancel">取消</button>
-            <button class="btn-modal btn-primary" @click="onInputOk">确定</button>
+            <button class="btn-cancel" @click="onInputCancel">取消</button>
+            <button class="btn-save" @click="onInputOk">确定</button>
           </div>
         </div>
       </div>
@@ -1265,17 +1271,18 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px; /* TitleBar 38px 浮层让位（阶段2 定律） */
 }
 
 /* ========== 顶部栏 ========== */
+/* 页头范式（阶段3 定型）：padding 20px 0 14px，左右 28px 由 App main-content 提供 */
 .vault-topbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .vault-brand {
@@ -1288,7 +1295,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .vault-brand h2 {
@@ -1310,15 +1317,19 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   height: 38px;
   padding: 0 14px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   gap: 8px;
   width: 220px;
+  transition: border-color 0.12s ease;
+}
+
+.search-box:focus-within {
+  border-color: var(--text-3);
 }
 
 .search-icon {
-  color: var(--muted);
-  font-size: var(--fs-base);
+  color: var(--text-3);
   flex-shrink: 0;
 }
 
@@ -1334,7 +1345,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 筛选栏（面包屑+统计） ========== */
@@ -1343,8 +1354,8 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .breadcrumb {
@@ -1355,83 +1366,37 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   white-space: nowrap;
 }
 
+/* 面包屑层级 chip：已挂全局 .chip；
+   当前位置由全局 .chip.active（accent-soft 底 + accent 描边）接管 */
 .breadcrumb-chip {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--radius-full);
-  border: 1px solid transparent;
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.breadcrumb-chip.active {
-  background: var(--hover-bg);
-  border-color: var(--line);
-  color: var(--text);
+  background: transparent;
+  border-color: transparent;
 }
 
 .breadcrumb-chip:hover:not(.active) {
-  color: var(--muted);
+  border-color: var(--border);
+  color: var(--text-2);
 }
 
 .breadcrumb-sep {
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-sm);
 }
 
 .note-count {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 内容区 ========== */
 .vault-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 100px;
+  padding: 20px 0 100px;
 }
 
-/* ========== 状态提示 ========== */
-.state-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 0;
-  color: var(--muted);
-  gap: 12px;
-}
-
-.empty-icon {
-  font-size: var(--fs-3xl);
-  opacity: 0.6;
-}
-
-.empty-title {
-  font-size: var(--fs-md);
-  color: var(--muted);
-}
-
-.empty-hint {
-  font-size: var(--fs-base);
-}
-
-.loading-spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
+/* 状态提示：.state-block / .loading-spinner / .empty-state
+   均已沉淀至全局（components.css），本地副本删除 */
 
 /* ========== 卡片网格 ========== */
 .note-grid {
@@ -1441,23 +1406,14 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 /* ========== 卡片 ========== */
+/* 视觉底座已挂全局 .card .card-hover（panel 底 + border 描边 + r-md 圆角 +
+   hover 描边加深）；本地仅保留布局与内容排版 */
 .note-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-xl);
   padding: 18px;
   min-height: 140px;
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  transition: all 0.25s ease;
-  position: relative;
-}
-
-.note-card:hover {
-  transform: translateY(-2px);
-  background: var(--hover-bg);
-  border-color: var(--line);
 }
 
 .card-top {
@@ -1470,18 +1426,24 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .card-tag {
   height: 24px;
   padding: 0 10px;
-  border-radius: var(--radius-full);
-  background: var(--chip-bg);
+  border-radius: 99px;
+  background: var(--neutral-soft);
   font-size: var(--fs-sm);
   display: flex;
   align-items: center;
-  color: var(--muted);
+  color: var(--text-3);
   letter-spacing: 0.3px;
+}
+
+/* 文件夹变体：accent 语义色区分（两主题自适应，替代旧 rgba 硬编码+亮色特判） */
+.card-tag.folder {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .card-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .card-title {
@@ -1500,7 +1462,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .card-preview {
   margin: -4px 0 10px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   line-height: 1.5;
   word-break: break-word;
   overflow: hidden;
@@ -1525,26 +1487,16 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 
 .card-meta {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .card-path {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 60%;
-}
-
-/* ========== 文件夹卡片特殊样式 ========== */
-.folder-card .card-tag {
-  background: rgba(214, 208, 196, 0.08);
-  color: var(--accent);
-}
-
-:root[data-theme="light"] .folder-card .card-tag {
-  background: rgba(140, 123, 103, 0.1);
 }
 
 /* ========== 笔记列表视图 ========== */
@@ -1564,9 +1516,9 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 .detail-header {
-  padding: 0 24px 12px;
+  padding: 0 0 12px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 /* 正文 + TOC 横向布局容器 */
@@ -1607,54 +1559,9 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   opacity: 0.8;
 }
 
-.btn-toggle-mode {
-  background: var(--chip-bg);
-  border: 1px solid var(--line);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.2s ease;
-  font-family: inherit;
-}
-
-.btn-toggle-mode:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.btn-toggle-mode.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
-}
-
-.btn-save {
-  height: 30px;
-  padding: 0 16px;
-  border-radius: var(--radius-full);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: opacity 0.2s ease;
-}
-
-.btn-save:hover {
-  opacity: 0.88;
-}
-
-.btn-save:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
+/* 模式切换按钮：已挂全局 .chip（28px 描边式），
+   active 态由全局 .chip.active（accent-soft 底 + accent 描边）接管；
+   保存按钮：全局 .btn-save（34px 实心强调）接管 */
 
 .detail-title {
   margin: 0 0 4px;
@@ -1665,14 +1572,14 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 
 .detail-path {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 编辑器 ========== */
 .detail-editor {
   flex: 1;
   overflow: hidden;
-  padding: 16px 24px;
+  padding: 16px 0;
   display: flex;
   flex-direction: column;
 }
@@ -1683,7 +1590,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   gap: 2px;
   padding: 6px 8px;
   background: var(--chip-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 14px 14px 0 0;
   flex-shrink: 0;
   flex-wrap: wrap;
@@ -1692,10 +1599,10 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .toolbar-btn {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   padding: 4px 6px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1703,27 +1610,29 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 .toolbar-btn:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--accent);
 }
 
 .toolbar-sep {
   width: 1px;
   height: 16px;
-  background: var(--line);
+  background: var(--border);
   margin: 0 4px;
 }
 
+/* 编辑器正文：与 toolbar 连体的特殊结构（上圆角归 toolbar、下圆角归 textarea），
+   故不走全局 .form-textarea，仅做令牌替换 */
 .editor-textarea {
   width: 100%;
   flex: 1;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-top: none;
   border-radius: 0 0 14px 14px;
-  background: var(--input-bg);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-md);
-  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-family: var(--mono);
   line-height: 1.6;
   padding: 12px;
   resize: none;
@@ -1739,7 +1648,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .detail-content {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 24px;
+  padding: 16px 0;
   min-width: 0; /* 允许收缩，让 TOC 侧边栏有空间 */
 }
 
@@ -1749,7 +1658,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   flex-shrink: 0;
   overflow-y: auto;
   padding: 16px 12px 16px 16px;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--border);
   background: var(--bg);
 }
 .toc-header {
@@ -1757,12 +1666,12 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   align-items: center;
   gap: 6px;
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-3);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding-bottom: 10px;
   margin-bottom: 6px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   font-weight: 600;
 }
 .toc-list {
@@ -1774,21 +1683,21 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   padding: 5px 8px;
   font-size: var(--fs-xs);
   line-height: 1.4;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   transition: background 0.15s, color 0.15s;
 }
 .toc-item:hover {
-  background: var(--input-bg);
+  background: var(--chip-bg);
   color: var(--text);
 }
 /* 当前章节高亮 */
 .toc-item.active {
-  background: var(--chip-bg);
+  background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
 }
@@ -1801,24 +1710,24 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .toc-level-6 { padding-left: 58px; }
 
 /* ========== Markdown 渲染样式 ========== */
-.detail-content :deep(h1) { font-size: var(--fs-xl); margin: 16px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.detail-content :deep(h1) { font-size: var(--fs-xl); margin: 16px 0 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
 .detail-content :deep(h2) { font-size: var(--fs-xl); margin: 14px 0 6px; }
 .detail-content :deep(h3) { font-size: var(--fs-lg); margin: 12px 0 4px; }
 .detail-content :deep(h4) { font-size: var(--fs-md); margin: 10px 0 4px; }
-.detail-content :deep(p) { margin: 8px 0; line-height: 1.7; font-size: var(--fs-md); color: var(--muted); }
+.detail-content :deep(p) { margin: 8px 0; line-height: 1.7; font-size: var(--fs-md); color: var(--text-2); }
 .detail-content :deep(ul), .detail-content :deep(ol) { padding-left: 20px; margin: 8px 0; }
-.detail-content :deep(li) { margin: 4px 0; font-size: var(--fs-md); color: var(--muted); line-height: 1.6; }
+.detail-content :deep(li) { margin: 4px 0; font-size: var(--fs-md); color: var(--text-2); line-height: 1.6; }
 .detail-content :deep(code) {
-  background: var(--hover-bg);
+  background: var(--chip-bg);
   padding: 2px 6px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   font-size: var(--fs-base);
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: var(--mono);
 }
 .detail-content :deep(pre) {
-  background: var(--input-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
   padding: 12px;
   overflow-x: auto;
   margin: 12px 0;
@@ -1852,8 +1761,8 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   border-left: 3px solid var(--accent);
   margin: 12px 0;
   padding: 8px 16px;
-  color: var(--muted);
-  background: var(--hover-bg);
+  color: var(--text-3);
+  background: var(--hover);
   border-radius: 0 8px 8px 0;
 }
 .detail-content :deep(table) {
@@ -1863,12 +1772,12 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   font-size: var(--fs-base);
 }
 .detail-content :deep(th), .detail-content :deep(td) {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   padding: 8px 12px;
   text-align: left;
 }
 .detail-content :deep(th) {
-  background: var(--hover-bg);
+  background: var(--hover);
   font-weight: 600;
 }
 .detail-content :deep(a) {
@@ -1890,34 +1799,15 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 .detail-content :deep(img) {
   max-width: 100%;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
 }
 .detail-content :deep(hr) {
   border: none;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   margin: 16px 0;
 }
 
-/* ========== 顶部操作按钮 ========== */
-.btn-action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--muted);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-action:hover {
-  color: var(--text);
-  background: var(--hover-bg);
-  border-color: var(--line);
-}
+/* 顶部操作按钮：已挂全局 .icon-btn（透明底 + hover 浮现），本地副本删除 */
 
 /* ========== 预览模式提示 ========== */
 .preview-hint {
@@ -1927,8 +1817,8 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   gap: 6px;
   padding: 8px 0;
   font-size: var(--fs-sm);
-  color: var(--warning);
-  border-top: 1px solid var(--line);
+  color: var(--warn);
+  border-top: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -1936,18 +1826,18 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .context-overlay {
   position: fixed;
   inset: 0;
-  z-index: var(--z-max);
+  z-index: var(--z-popover);
 }
 
 .context-menu {
   position: fixed;
   min-width: 160px;
   padding: 6px;
-  border-radius: var(--radius-lg);
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
-  z-index: var(--z-max);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-modal);
+  z-index: var(--z-popover);
 }
 
 .ctx-item {
@@ -1957,7 +1847,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   width: 100%;
   padding: 8px 12px;
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text);
   font-size: var(--fs-base);
@@ -1967,118 +1857,22 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 .ctx-item:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .ctx-item.ctx-danger {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .ctx-item.ctx-danger:hover {
-  background: rgba(232, 120, 120, 0.1);
+  background: var(--danger-soft);
 }
 
-/* ========== 弹窗通用 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-max);
-}
-
-.modal-dialog {
-  width: 360px;
-  max-width: 90vw;
-  padding: 24px;
-  border-radius: var(--radius-xl);
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.3);
-}
-
-.modal-title {
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  color: var(--text);
-  margin-bottom: 10px;
-}
-
-.modal-message {
-  font-size: var(--fs-base);
-  color: var(--muted);
-  line-height: 1.6;
-  margin-bottom: 20px;
-}
-
-.modal-input {
-  width: 100%;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  margin-bottom: 20px;
-  transition: border-color 0.2s;
-}
-
-.modal-input:focus {
-  border-color: var(--accent);
-}
-
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.btn-modal {
-  padding: 8px 20px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-cancel {
-  background: var(--input-bg);
-  color: var(--muted);
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.btn-primary {
-  background: var(--accent);
-  color: var(--bg);
-  border-color: var(--accent);
-  font-weight: 500;
-}
-
-.btn-primary:hover {
-  opacity: 0.85;
-}
-
-.btn-danger {
-  background: var(--error);
-  color: #fff;
-  border-color: var(--error);
-  font-weight: 500;
-}
-
-.btn-danger:hover {
-  opacity: 0.85;
-}
+/* ========== 弹窗与按钮 ==========
+   T4-8 起接入全局公共类（src/styles/components.css）：
+   .modal-overlay / .modal-card(.modal-sm) / .modal-header / .modal-body /
+   .modal-actions / .form-input / .btn-cancel / .btn-save / .btn-danger，
+   本地 modal 全套副本删除 */
 
 /* ========== Toast 通知 ========== */
 .toast {
@@ -2086,22 +1880,22 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
-  background: var(--toast-bg);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--border);
   padding: 12px 22px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-lg);
   color: var(--text);
-  z-index: var(--z-max);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  z-index: var(--z-toast);
+  box-shadow: var(--shadow-2);
   font-size: var(--fs-base);
 }
 
 .toast.success {
-  border-left: 3px solid var(--success);
+  border-left: 3px solid var(--ok);
 }
 
 .toast.error {
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--danger);
 }
 
 .toast-fade-enter-active,

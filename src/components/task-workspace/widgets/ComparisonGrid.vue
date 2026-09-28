@@ -120,7 +120,7 @@ function onImgError(e: Event) {
 .cg-scroll {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--panel);
 }
@@ -134,14 +134,14 @@ function onImgError(e: Event) {
 
 .cg-table thead th {
   padding: 12px;
-  background: var(--soft);
-  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
   vertical-align: top;
   text-align: left;
 }
 
 .cg-corner {
-  color: var(--muted);
+  color: var(--text-2);
   font-weight: 500;
   white-space: nowrap;
   width: 120px;
@@ -176,7 +176,7 @@ function onImgError(e: Event) {
 
 .cg-table tbody td {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
 
@@ -185,7 +185,7 @@ function onImgError(e: Event) {
 }
 
 .cg-row-label {
-  color: var(--muted);
+  color: var(--text-2);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -208,7 +208,7 @@ function onImgError(e: Event) {
 
 .cg-empty {
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
   padding: 32px 12px !important;
 }
 

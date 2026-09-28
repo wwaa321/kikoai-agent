@@ -774,13 +774,13 @@ watch(() => props.app, (newApp) => {
   align-items: center;
   justify-content: space-between;
   padding: 16px 24px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   gap: 16px;
 }
 
 .back-btn {
   background: none;
-  border: 1px solid var(--input-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
   padding: 6px 12px;
@@ -790,7 +790,7 @@ watch(() => props.app, (newApp) => {
 }
 
 .back-btn:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .view-brand {
@@ -813,7 +813,7 @@ watch(() => props.app, (newApp) => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .view-brand h2 {
@@ -833,7 +833,7 @@ watch(() => props.app, (newApp) => {
   display: flex;
   gap: 4px;
   padding: 0 24px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 /* 数据截断提示 banner */
@@ -852,7 +852,7 @@ watch(() => props.app, (newApp) => {
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   cursor: pointer;
   transition: color 0.15s, border-color 0.15s;
@@ -877,7 +877,7 @@ watch(() => props.app, (newApp) => {
 .view-empty {
   padding: 48px 24px;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-md);
   line-height: 1.7;
 }
@@ -888,9 +888,9 @@ watch(() => props.app, (newApp) => {
   align-items: center;
   justify-content: center;
   padding: 12px 24px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* 弹窗样式 */
@@ -908,7 +908,7 @@ watch(() => props.app, (newApp) => {
 }
 
 .modal-card {
-  background: var(--modal-bg);
+  background: var(--panel);
   border-radius: var(--radius-lg);
   width: 90%;
   max-width: 600px;
@@ -923,7 +923,7 @@ watch(() => props.app, (newApp) => {
   justify-content: space-between;
   align-items: center;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .modal-header h3 {
@@ -934,7 +934,7 @@ watch(() => props.app, (newApp) => {
 .modal-close {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   font-size: var(--fs-lg);
 }
@@ -950,12 +950,12 @@ watch(() => props.app, (newApp) => {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .btn-cancel {
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
   padding: 8px 16px;
@@ -974,7 +974,7 @@ watch(() => props.app, (newApp) => {
 }
 
 .btn-danger {
-  background: var(--error);
+  background: var(--danger);
   color: #fff;
   border: none;
   border-radius: var(--radius-md);
@@ -984,7 +984,7 @@ watch(() => props.app, (newApp) => {
 }
 
 .form-unavailable {
-  color: var(--muted);
+  color: var(--text-2);
   text-align: center;
   padding: 32px;
 }
@@ -1008,7 +1008,7 @@ watch(() => props.app, (newApp) => {
   justify-content: center;
   padding: 32px;
   gap: 12px;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .ai-action-loading p {

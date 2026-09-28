@@ -102,8 +102,8 @@ function formatAuthors(authors?: string[]): string {
 }
 
 .pl-paper {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 14px 16px;
 }
@@ -119,7 +119,7 @@ function formatAuthors(authors?: string[]): string {
 .pl-title-link {
   color: var(--text);
   text-decoration: none;
-  border-bottom: 1px dashed var(--muted);
+  border-bottom: 1px dashed var(--text-2);
 }
 
 .pl-title-link:hover {
@@ -147,7 +147,7 @@ function formatAuthors(authors?: string[]): string {
   align-items: center;
   padding: 2px 8px;
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
   border: 1px solid var(--chip-border);
   border-radius: var(--radius-full);
@@ -165,7 +165,7 @@ function formatAuthors(authors?: string[]): string {
 .pl-doi {
   margin-top: 8px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   word-break: break-all;
 }
 </style>

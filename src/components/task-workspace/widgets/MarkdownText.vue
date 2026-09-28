@@ -122,14 +122,14 @@ function escapeHtml(str: string): string {
 .tw-markdown-text :deep(blockquote) {
   margin: 8px 0;
   padding: 4px 12px;
-  border-left: 3px solid var(--line);
-  color: var(--muted);
+  border-left: 3px solid var(--border);
+  color: var(--text-2);
 }
 
 .tw-markdown-text :deep(code) {
   padding: 2px 5px;
   border-radius: var(--radius-sm);
-  background: var(--soft);
+  background: var(--panel-2);
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
   font-size: var(--fs-base);
 }
@@ -138,7 +138,7 @@ function escapeHtml(str: string): string {
   margin: 10px 0;
   padding: 12px;
   border-radius: var(--radius-md);
-  background: var(--soft);
+  background: var(--panel-2);
   overflow-x: auto;
 }
 
@@ -157,12 +157,12 @@ function escapeHtml(str: string): string {
 .tw-markdown-text :deep(th),
 .tw-markdown-text :deep(td) {
   padding: 8px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   text-align: left;
 }
 
 .tw-markdown-text :deep(th) {
-  background: var(--soft);
+  background: var(--panel-2);
   font-weight: 500;
 }
 
@@ -174,6 +174,6 @@ function escapeHtml(str: string): string {
 .tw-markdown-text :deep(hr) {
   margin: 16px 0;
   border: none;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 </style>

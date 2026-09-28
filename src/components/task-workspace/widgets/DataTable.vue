@@ -118,7 +118,7 @@ function onImgError(e: Event) {
 .tw-data-table {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--panel);
 }
@@ -133,16 +133,16 @@ function onImgError(e: Event) {
 .dt-table thead th {
   text-align: left;
   padding: 10px 12px;
-  color: var(--muted);
+  color: var(--text-2);
   font-weight: 500;
-  background: var(--soft);
-  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 
 .dt-table tbody td.dt-cell {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   color: var(--text);
   vertical-align: middle;
   overflow: hidden;
@@ -160,12 +160,12 @@ function onImgError(e: Event) {
 }
 
 .dt-row:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .dt-empty {
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
   padding: 32px 12px !important;
 }
 

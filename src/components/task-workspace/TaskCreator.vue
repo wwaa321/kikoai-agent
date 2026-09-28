@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 /**
  * TaskCreator — 任务创建器
  *
@@ -140,7 +140,7 @@ function handleKeydown(e: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--card-bg);
+  background: var(--panel);
 }
 
 /* 头部 */
@@ -149,7 +149,7 @@ function handleKeydown(e: KeyboardEvent) {
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .tc-header h3 {
@@ -165,7 +165,7 @@ function handleKeydown(e: KeyboardEvent) {
   border-radius: var(--radius-md);
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-xl);
   cursor: pointer;
   transition: all 0.15s;
@@ -195,18 +195,18 @@ function handleKeydown(e: KeyboardEvent) {
 .tc-label {
   font-size: var(--fs-sm);
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tc-required {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .tc-input {
   width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
   color: var(--text);
   font-size: var(--fs-md);
@@ -230,7 +230,7 @@ function handleKeydown(e: KeyboardEvent) {
   display: flex;
   justify-content: space-between;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* 底部 */
@@ -239,13 +239,13 @@ function handleKeydown(e: KeyboardEvent) {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .tc-btn {
   padding: 8px 16px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
   font-size: var(--fs-base);

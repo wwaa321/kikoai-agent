@@ -303,7 +303,9 @@ onMounted(() => {
       </div>
       <div class="topbar-actions">
         <div class="search-box">
-          <span class="search-icon">⌘</span>
+          <span class="search-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </span>
           <input
             v-model="searchQuery"
             type="text"
@@ -311,7 +313,7 @@ onMounted(() => {
             class="search-input"
           />
         </div>
-        <button class="btn-create" @click="openCreateEditor">+ 新建指令</button>
+        <button class="btn-primary" @click="openCreateEditor">+ 新建指令</button>
       </div>
     </header>
 
@@ -319,13 +321,15 @@ onMounted(() => {
     <main class="qcm-content">
       <!-- 预置指令 -->
       <section v-if="builtinCommands.length > 0" class="cmd-section">
-        <h3 class="section-title">预置指令</h3>
+        <div class="group-divider">
+          <span class="g-tag">预置指令 <i class="count-tag">{{ builtinCommands.length }}</i></span>
+        </div>
         <div class="cmd-grid">
           <div
             v-for="cmd in builtinCommands"
             :key="cmd.id"
-            class="cmd-card"
-            :class="{ active: cmd.enabled }"
+            class="cmd-card card card-hover"
+            :class="{ disabled: !cmd.enabled }"
           >
             <div class="cmd-info">
               <div class="cmd-name-row">
@@ -349,13 +353,15 @@ onMounted(() => {
 
       <!-- 自定义指令 -->
       <section v-if="customCommands.length > 0" class="cmd-section">
-        <h3 class="section-title">自定义指令</h3>
+        <div class="group-divider">
+          <span class="g-tag">自定义指令 <i class="count-tag">{{ customCommands.length }}</i></span>
+        </div>
         <div class="cmd-grid">
           <div
             v-for="cmd in customCommands"
             :key="cmd.id"
-            class="cmd-card"
-            :class="{ active: cmd.enabled }"
+            class="cmd-card card card-hover"
+            :class="{ disabled: !cmd.enabled }"
           >
             <div class="cmd-info">
               <div class="cmd-name-row">
@@ -373,10 +379,10 @@ onMounted(() => {
                 />
                 <span class="slider"></span>
               </label>
-              <button class="btn-icon" @click="openEditEditor(cmd)" title="编辑">
+              <button class="icon-btn" @click="openEditEditor(cmd)" title="编辑">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
-              <button class="btn-icon btn-danger" @click="deleteCommand(cmd)" title="删除">
+              <button class="icon-btn danger" @click="deleteCommand(cmd)" title="删除">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
               </button>
             </div>
@@ -384,17 +390,17 @@ onMounted(() => {
         </div>
       </section>
 
-      <div v-if="allCommands.length === 0" class="state-block">
-        <div class="empty-icon">⚡</div>
-        <p class="empty-title">暂无快捷指令</p>
-        <p class="empty-hint">点击右上角"新建指令"创建</p>
+      <div v-if="allCommands.length === 0" class="empty-state">
+        <div class="face">·︿·</div>
+        <p class="title">暂无快捷指令</p>
+        <p class="hint">点击右上角"新建指令"创建</p>
       </div>
     </main>
 
     <!-- 编辑器模态框 -->
     <Teleport to="body">
       <div v-if="showEditor" class="modal-overlay" @click.self="closeEditor">
-        <div class="editor-modal" ref="showEditorModalRef" v-bind="showEditorModalAttrs">
+        <div class="modal-card modal-xl editor-modal" ref="showEditorModalRef" v-bind="showEditorModalAttrs">
           <div class="modal-header">
             <h3>{{ isCreating ? '新建指令' : '编辑指令' }}</h3>
             <button class="modal-close" @click="closeEditor">✕</button>
@@ -437,7 +443,7 @@ onMounted(() => {
                 </label>
                 <button class="btn-remove" @click="removeVariable(idx)">&times;</button>
               </div>
-              <div v-if="formVariables.length === 0" class="empty-hint">
+              <div v-if="formVariables.length === 0" class="form-hint">
                 暂无变量，点击"添加变量"按钮添加
               </div>
             </div>
@@ -472,7 +478,7 @@ onMounted(() => {
               ></textarea>
 
               <!-- 右侧：Agent 工具引用面板 -->
-              <div v-if="showToolPanel" class="tool-panel">
+              <div v-if="showToolPanel" class="tool-panel card">
                 <div class="tool-panel-header">
                   <span>Agent 工具</span>
                   <button class="btn-close-panel" @click="showToolPanel = false">&times;</button>
@@ -490,7 +496,7 @@ onMounted(() => {
                       <span class="tool-name">{{ tool.name }}</span>
                     </div>
                   </div>
-                  <div v-if="agentToolList.length === 0" class="empty-hint">
+                  <div v-if="agentToolList.length === 0" class="form-hint">
                     暂无可用 Agent 工具
                   </div>
                 </div>
@@ -521,7 +527,7 @@ onMounted(() => {
     <!-- 删除确认弹窗 -->
     <Teleport to="body">
       <div v-if="confirmVisible" class="modal-overlay" @click.self="onConfirmCancel">
-        <div class="modal-card confirm-card" ref="confirmModalRef" v-bind="confirmModalAttrs">
+        <div class="modal-card modal-sm" ref="confirmModalRef" v-bind="confirmModalAttrs">
           <div class="modal-header">
             <h3>{{ confirmTitle }}</h3>
             <button class="modal-close" @click="onConfirmCancel">✕</button>
@@ -529,7 +535,7 @@ onMounted(() => {
           <div class="modal-body">{{ confirmMessage }}</div>
           <div class="modal-actions">
             <button class="btn-cancel" @click="onConfirmCancel">取消</button>
-            <button class="btn-confirm-danger" @click="onConfirmOk">确认删除</button>
+            <button class="btn-danger" @click="onConfirmOk">确认删除</button>
           </div>
         </div>
       </div>
@@ -544,7 +550,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px;
 }
 
 /* ========== 顶部栏 ========== */
@@ -553,8 +559,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .qcm-brand {
@@ -567,7 +573,7 @@ onMounted(() => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .qcm-brand h2 {
@@ -589,15 +595,15 @@ onMounted(() => {
   height: 38px;
   padding: 0 14px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   gap: 8px;
   width: 200px;
 }
 
 .search-icon {
-  color: var(--muted);
-  font-size: var(--fs-base);
+  color: var(--text-3);
+  display: inline-flex;
   flex-shrink: 0;
 }
 
@@ -613,76 +619,81 @@ onMounted(() => {
 }
 
 .search-input::placeholder {
-  color: var(--muted);
-}
-
-/* ========== 新建按钮 ========== */
-.btn-create {
-  height: 38px;
-  padding: 0 16px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  white-space: nowrap;
-}
-
-.btn-create:hover {
-  opacity: 0.88;
-  transform: translateY(-1px);
+  color: var(--text-3);
 }
 
 /* ========== 指令列表 ========== */
 .qcm-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 100px;
+  padding: 20px 0 100px;
 }
 
 .cmd-section {
-  margin-bottom: 28px;
+  margin-bottom: 8px;
 }
 
-.section-title {
-  font-size: var(--fs-base);
+/* 分组分隔线：中性浅底胶囊标签 + 延伸细线（commands demo） */
+.group-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 12px;
+}
+
+.group-divider:first-child {
+  margin-top: 4px;
+}
+
+.group-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+}
+
+.group-divider .g-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
   font-weight: 500;
-  color: var(--muted);
-  margin: 0 0 14px 0;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  background: var(--neutral-soft);
+  padding: 2px 9px;
+  border-radius: 99px;
 }
 
-/* 双列网格布局 */
+/* 指令卡片网格：3 列，窄屏降 2 列（commands demo） */
 .cmd-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
+@media (max-width: 1100px) {
+  .cmd-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 卡片视觉底座挂全局 .card.card-hover，本地仅保留布局与禁用联动 */
 .cmd-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-xl);
-  padding: 18px;
+  padding: 14px 15px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  transition: all 0.25s ease;
+  transition: border-color 0.12s, opacity 0.18s;
 }
 
-.cmd-card:hover {
-  transform: translateY(-2px);
-  background: var(--hover-bg);
-  border-color: var(--line);
+/* 开关联动：停用卡片整体降透明度 */
+.cmd-card.disabled {
+  opacity: 0.62;
 }
 
-.cmd-card.active {
-  border-color: var(--accent);
-  background: var(--accent-glow);
+.cmd-card.disabled:hover {
+  border-color: var(--border);
 }
 
 .cmd-info {
@@ -701,7 +712,7 @@ onMounted(() => {
   font-size: var(--fs-base);
   font-weight: 600;
   color: var(--accent);
-  font-family: monospace;
+  font-family: var(--mono);
 }
 
 .cmd-name {
@@ -712,7 +723,7 @@ onMounted(() => {
 
 .cmd-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -727,30 +738,8 @@ onMounted(() => {
   margin-left: 12px;
 }
 
-.btn-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.btn-icon:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.btn-icon.btn-danger:hover {
-  color: var(--error);
-}
-
 /* ========== 开关 ========== */
+/* label.switch input 结构保留（阶段1 决策），仅做令牌化 */
 .switch {
   display: flex;
   align-items: center;
@@ -769,8 +758,7 @@ onMounted(() => {
 .slider {
   width: 36px;
   height: 20px;
-  background-color: var(--chip-bg);
-  border: 1px solid var(--line);
+  background-color: var(--track-off);
   border-radius: var(--radius-full);
   position: relative;
   transition: 0.3s ease;
@@ -783,7 +771,8 @@ onMounted(() => {
   width: 14px;
   left: 3px;
   bottom: 3px;
-  background-color: var(--muted);
+  background-color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
   transition: 0.3s;
   border-radius: 50%;
 }
@@ -794,107 +783,15 @@ input:checked + .slider {
 
 input:checked + .slider:before {
   transform: translateX(16px);
-  background-color: #fff;
-}
-
-/* ========== 状态提示 ========== */
-.state-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 0;
-  color: var(--muted);
-  gap: 12px;
-}
-
-.empty-icon {
-  font-size: var(--fs-3xl);
-  opacity: 0.6;
-}
-
-.empty-title {
-  font-size: var(--fs-md);
-  color: var(--muted);
-}
-
-.empty-hint {
-  font-size: var(--fs-base);
-  color: var(--muted);
 }
 
 /* ========== 模态框 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-sticky);
-  animation: fadeIn 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
+/* 遮罩/面板/头部/关闭钮视觉均挂全局 .modal-overlay / .modal-card 系列；
+   本地仅保留编辑器的 flex 纵向布局（内部 body 独立滚动） */
 .editor-modal {
-  width: 720px;
-  max-width: 92vw;
-  max-height: 85vh;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
-  padding: 24px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  animation: slideUp 0.25s ease;
   display: flex;
   flex-direction: column;
-}
-
-:root[data-theme="light"] .editor-modal {
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
-}
-
-@keyframes slideUp {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.modal-header h3 {
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.modal-close {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.modal-close:hover {
-  background: var(--hover-bg);
-  color: var(--text);
+  overflow: hidden;
 }
 
 /* ========== 编辑器主体 ========== */
@@ -913,7 +810,7 @@ input:checked + .slider:before {
   display: block;
   margin-bottom: 6px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   letter-spacing: 0.3px;
 }
 
@@ -923,8 +820,8 @@ input:checked + .slider:before {
   width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-base);
   font-family: inherit;
@@ -940,7 +837,7 @@ input:checked + .slider:before {
 
 .form-group input::placeholder,
 .form-group textarea::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .form-row {
@@ -956,8 +853,8 @@ input:checked + .slider:before {
 .trigger-input-wrap {
   display: flex;
   align-items: center;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
   transition: border-color 0.2s ease;
@@ -971,7 +868,7 @@ input:checked + .slider:before {
   padding: 10px 0 10px 12px;
   color: var(--accent);
   font-weight: 600;
-  font-family: monospace;
+  font-family: var(--mono);
 }
 
 .trigger-input-wrap input {
@@ -997,14 +894,14 @@ input:checked + .slider:before {
   padding: 4px 10px;
   background: var(--chip-bg);
   color: var(--accent);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: background 0.2s;
 }
 
 .btn-small:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .btn-small:disabled {
@@ -1039,7 +936,7 @@ input:checked + .slider:before {
   align-items: center;
   gap: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -1047,7 +944,7 @@ input:checked + .slider:before {
 .btn-remove {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   font-size: var(--fs-lg);
   padding: 4px;
@@ -1055,7 +952,7 @@ input:checked + .slider:before {
 }
 
 .btn-remove:hover {
-  color: var(--error);
+  color: var(--danger);
 }
 
 /* ========== 系统变量提示 ========== */
@@ -1069,23 +966,23 @@ input:checked + .slider:before {
 
 .hint-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .system-var-tag {
   font-size: var(--fs-xs);
   padding: 2px 6px;
   background: var(--chip-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--accent);
   cursor: pointer;
-  font-family: monospace;
+  font-family: var(--mono);
   transition: background 0.2s;
 }
 
 .system-var-tag:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 /* ========== 模板编辑区 + 右侧工具面板 ========== */
@@ -1096,13 +993,13 @@ input:checked + .slider:before {
 
 .template-editor {
   flex: 1;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: var(--mono);
   font-size: var(--fs-sm);
   line-height: 1.6;
   resize: vertical;
   min-height: 160px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 10px 12px;
   color: var(--text);
@@ -1115,15 +1012,13 @@ input:checked + .slider:before {
 }
 
 .template-editor::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
+/* 视觉底座挂全局 .card，本地仅保留布局尺寸 */
 .tool-panel {
   width: 200px;
   flex-shrink: 0;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   max-height: 280px;
@@ -1134,16 +1029,16 @@ input:checked + .slider:before {
   align-items: center;
   justify-content: space-between;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   flex-shrink: 0;
 }
 
 .btn-close-panel {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   font-size: var(--fs-md);
   padding: 0 2px;
@@ -1164,7 +1059,7 @@ input:checked + .slider:before {
 
 .cat-title {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   padding: 6px 10px 2px;
   font-weight: 500;
 }
@@ -1176,18 +1071,18 @@ input:checked + .slider:before {
 }
 
 .tool-item:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .tool-name {
   font-size: var(--fs-sm);
-  font-family: monospace;
+  font-family: var(--mono);
   color: var(--accent);
 }
 
 .form-hint {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin: 6px 0 0 0;
   opacity: 0.7;
 }
@@ -1203,82 +1098,12 @@ input:checked + .slider:before {
 }
 
 /* ========== 模态框按钮 ========== */
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.btn-cancel {
-  height: 38px;
-  padding: 0 18px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.btn-save {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-save:hover {
-  opacity: 0.88;
-}
-
-/* ========== 删除确认弹窗 ========== */
-.confirm-card {
-  width: 400px;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
-  padding: 24px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  animation: slideUp 0.25s ease;
-}
+/* .modal-actions / .btn-cancel / .btn-save / .btn-danger 均挂全局类 */
 
 .modal-body {
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.7;
   margin-bottom: 20px;
-}
-
-.btn-confirm-danger {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--error);
-  color: #fff;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-confirm-danger:hover {
-  opacity: 0.85;
 }
 </style>

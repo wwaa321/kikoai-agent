@@ -201,7 +201,8 @@ onUnmounted(() => {
       </div>
       <div class="topbar-actions">
         <div class="search-box">
-          <span class="search-icon">⌘</span>
+          <!-- 搜索图标：与 HistoryView 同款 svg 放大镜（替换旧 ⌘ 字符） -->
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
           <input
             v-model="searchQuery"
             type="text"
@@ -253,12 +254,13 @@ onUnmounted(() => {
           class="memo-card card card-hover"
         >
           <div class="card-top">
+            <!-- 标签用纯 CSS 色点替代 emoji（规范 7.2 状态徽章语言） -->
             <span class="card-tag" :class="{ 'tag-remind': memo.remind_at }">
-              {{ memo.remind_at ? '🔔 提醒' : '📌 备忘' }}
+              <i></i>{{ memo.remind_at ? '提醒' : '备忘' }}
             </span>
             <div class="card-actions">
-              <button class="action-btn" @click="editMemo(memo)" title="编辑">✎</button>
-              <button class="action-btn" @click="deleteMemo(memo.id)" title="删除">✕</button>
+              <button class="icon-btn" @click="editMemo(memo)" title="编辑">✎</button>
+              <button class="icon-btn danger" @click="deleteMemo(memo.id)" title="删除">✕</button>
             </div>
           </div>
 
@@ -268,7 +270,7 @@ onUnmounted(() => {
           <div class="card-footer">
             <span class="card-time">{{ formatTime(memo.created_at) }}</span>
             <span v-if="memo.remind_at" class="card-remind">
-              🔔 {{ formatTime(memo.remind_at) }}
+              {{ formatTime(memo.remind_at) }}
             </span>
           </div>
         </div>
@@ -352,17 +354,18 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px; /* TitleBar 38px 浮层让位（阶段2 定律） */
 }
 
 /* ========== 顶部栏 ========== */
+/* 页头范式（阶段3 定型）：padding 20px 0 14px，左右 28px 由 App main-content 提供 */
 .memo-topbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .memo-brand {
@@ -375,7 +378,7 @@ onUnmounted(() => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .memo-brand h2 {
@@ -397,15 +400,14 @@ onUnmounted(() => {
   height: 38px;
   padding: 0 14px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   gap: 8px;
   width: 200px;
 }
 
-.search-icon {
-  color: var(--muted);
-  font-size: var(--fs-base);
+.search-box svg {
+  color: var(--text-3);
   flex-shrink: 0;
 }
 
@@ -421,7 +423,7 @@ onUnmounted(() => {
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 新建按钮：T1-5 起接入全局 .btn-primary（components.css） ========== */
@@ -432,8 +434,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .filters {
@@ -445,39 +447,19 @@ onUnmounted(() => {
 
 .memo-count {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 内容区 ========== */
 .memo-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 100px;
+  padding: 20px 0 100px;
 }
 
-/* ========== 状态提示（加载态；空状态已接入全局 .empty-state） ========== */
-.state-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 0;
-  color: var(--muted);
-  gap: 12px;
-}
-
-.loading-spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
+/* ========== 状态提示 ========== */
+/* 加载态与空状态：T4-1 起接入全局 .state-block / .loading-spinner /
+   .empty-state（components.css） */
 
 /* ========== 卡片网格 ========== */
 .memo-grid {
@@ -508,19 +490,29 @@ onUnmounted(() => {
   border-radius: var(--radius-full);
   background: var(--chip-bg);
   font-size: var(--fs-sm);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  color: var(--muted);
+  gap: 6px;
+  color: var(--text-2);
   letter-spacing: 0.3px;
 }
 
+/* 状态色点：纯 CSS 指示器替代 emoji（规范 7.2 徽章语言） */
+.card-tag i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+
 .card-tag.tag-remind {
-  background: rgba(214, 208, 196, 0.08);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
-:root[data-theme="light"] .card-tag.tag-remind {
-  background: rgba(140, 123, 103, 0.1);
+.card-tag.tag-remind i {
+  background: var(--accent);
 }
 
 .card-actions {
@@ -528,25 +520,7 @@ onUnmounted(() => {
   gap: 4px;
 }
 
-.action-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.action-btn:hover {
-  background: var(--hover-bg);
-  color: var(--error);
-}
+/* 卡片操作钮：T4-1 起接入全局 .icon-btn / .icon-btn.danger（components.css） */
 
 .card-title {
   font-size: var(--fs-lg);
@@ -559,7 +533,7 @@ onUnmounted(() => {
 
 .card-body {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.7;
   flex: 1;
   word-break: break-word;
@@ -578,7 +552,7 @@ onUnmounted(() => {
 
 .card-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .card-remind {
@@ -596,19 +570,16 @@ onUnmounted(() => {
   border-radius: var(--radius-xl);
   border: none;
   background: var(--accent);
-  color: var(--bg);
+  color: #fff;
   font-size: var(--fs-2xl);
   cursor: pointer;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+  /* 强调色光晕投影（rgba 组合令牌，两主题自适应，无需 light 特判） */
+  box-shadow: 0 8px 24px rgba(var(--accent-rgb), 0.4);
   transition: all 0.25s ease;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: var(--z-dropdown);
-}
-
-:root[data-theme="light"] .fab {
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
 }
 
 .fab:hover {

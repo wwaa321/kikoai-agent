@@ -216,7 +216,7 @@ onUnmounted(() => {
 }
 
 .modal-card {
-  background: var(--modal-bg);
+  background: var(--panel);
   border-radius: var(--radius-lg);
   width: 90%;
   max-width: 600px;
@@ -235,7 +235,7 @@ onUnmounted(() => {
   justify-content: space-between;
   align-items: center;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .modal-header h3 {
@@ -246,14 +246,14 @@ onUnmounted(() => {
 .modal-close {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   font-size: var(--fs-lg);
 }
 
 .modal-body {
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.7;
   padding: 20px;
 }
@@ -263,12 +263,12 @@ onUnmounted(() => {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .btn-cancel {
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
   padding: 8px 16px;
@@ -277,7 +277,7 @@ onUnmounted(() => {
 }
 
 .btn-cancel:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .btn-save {
@@ -295,7 +295,7 @@ onUnmounted(() => {
 }
 
 .btn-danger {
-  background: var(--error);
+  background: var(--danger);
   color: #fff;
   border: none;
   border-radius: var(--radius-md);

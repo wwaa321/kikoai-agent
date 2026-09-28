@@ -164,8 +164,8 @@ const METHOD_LABELS: Record<string, string> = {
 
 <style scoped>
 .tw-claim-verify {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 16px;
   overflow: hidden;
@@ -203,7 +203,7 @@ const METHOD_LABELS: Record<string, string> = {
 }
 
 .cv-badge-inconclusive {
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
   border-color: var(--chip-border);
 }
@@ -219,7 +219,7 @@ const METHOD_LABELS: Record<string, string> = {
 
 .cv-hint {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin-left: auto;
 }
 
@@ -241,7 +241,7 @@ const METHOD_LABELS: Record<string, string> = {
 .cv-section {
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .cv-section-title {
@@ -311,7 +311,7 @@ const METHOD_LABELS: Record<string, string> = {
   align-items: center;
   padding: 2px 10px;
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
   border: 1px solid var(--chip-border);
   border-radius: var(--radius-full);

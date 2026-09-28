@@ -158,8 +158,8 @@ function colSpanStyle(colSpan?: number) {
 
 <style scoped>
 .tw-frame {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 20px;
   display: flex;
@@ -204,13 +204,13 @@ function colSpanStyle(colSpan?: number) {
   padding: 2px 8px;
   border-radius: var(--radius-lg);
   background: rgba(245, 158, 11, 0.15);
-  color: var(--warning);
+  color: var(--warn);
   border: 1px solid rgba(245, 158, 11, 0.3);
 }
 
 .fr-subtitle {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0;
   line-height: 1.5;
 }
@@ -232,7 +232,7 @@ function colSpanStyle(colSpan?: number) {
 .fr-widget-title {
   font-size: var(--fs-base);
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-2);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -242,7 +242,7 @@ function colSpanStyle(colSpan?: number) {
   background: rgba(239, 68, 68, 0.08);
   border: 1px dashed rgba(239, 68, 68, 0.4);
   border-radius: var(--radius-md);
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-base);
 }
 
@@ -266,7 +266,7 @@ function colSpanStyle(colSpan?: number) {
 
 .fr-note-label {
   font-weight: 600;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* 动作按钮区 */
@@ -275,7 +275,7 @@ function colSpanStyle(colSpan?: number) {
   flex-wrap: wrap;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .fr-action-btn {
@@ -284,7 +284,7 @@ function colSpanStyle(colSpan?: number) {
   gap: 6px;
   padding: 8px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: var(--bg-secondary, rgba(255, 255, 255, 0.04));
   color: var(--text);
   font-size: var(--fs-base);
@@ -314,7 +314,7 @@ function colSpanStyle(colSpan?: number) {
 
 .fr-action-btn.variant-danger {
   border-color: rgba(239, 68, 68, 0.4);
-  color: var(--error);
+  color: var(--danger);
 }
 
 .fr-action-btn.variant-danger:hover:not(:disabled) {
@@ -332,7 +332,7 @@ function colSpanStyle(colSpan?: number) {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--border);
 }
 
 /* 标记任务完成按钮 */
@@ -344,7 +344,7 @@ function colSpanStyle(colSpan?: number) {
   border-radius: var(--radius-md);
   border: 1px solid rgba(34, 197, 94, 0.3);
   background: transparent;
-  color: var(--success);
+  color: var(--ok);
   font-size: var(--fs-sm);
   cursor: pointer;
   transition: all 0.15s;
@@ -352,7 +352,7 @@ function colSpanStyle(colSpan?: number) {
 
 .fr-complete-btn:hover:not(:disabled) {
   background: rgba(34, 197, 94, 0.08);
-  border-color: var(--success);
+  border-color: var(--ok);
 }
 
 .fr-complete-btn:disabled {
@@ -366,9 +366,9 @@ function colSpanStyle(colSpan?: number) {
   gap: 6px;
   padding: 6px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   cursor: pointer;
   transition: all 0.15s;

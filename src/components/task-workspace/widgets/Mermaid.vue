@@ -130,9 +130,9 @@ onBeforeUnmount(() => {
 .mm-container {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--card-bg);
+  background: var(--panel);
   padding: 12px;
 }
 
@@ -150,9 +150,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   height: 160px;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--border);
   border-radius: var(--radius-md);
 }
 

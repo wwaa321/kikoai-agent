@@ -210,9 +210,9 @@ onBeforeUnmount(() => {
 .dm-canvas {
   width: 100%;
   height: 420px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--card-bg);
+  background: var(--panel);
   overflow: hidden;
 }
 
@@ -221,9 +221,9 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   height: 200px;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--border);
   border-radius: var(--radius-md);
 }
 </style>

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 /**
  * TaskList — 任务列表
  *
@@ -312,7 +312,7 @@ function formatRelativeTime(iso: string): string {
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -349,7 +349,7 @@ function formatRelativeTime(iso: string): string {
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -371,8 +371,8 @@ function formatRelativeTime(iso: string): string {
   width: 100%;
   padding: 6px 28px 6px 26px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--card-border);
-  background: var(--card-bg);
+  border: 1px solid var(--border);
+  background: var(--panel);
   color: var(--text);
   font-size: var(--fs-sm);
   outline: none;
@@ -384,7 +384,7 @@ function formatRelativeTime(iso: string): string {
 }
 
 .tl-search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
   opacity: 0.7;
 }
 
@@ -393,7 +393,7 @@ function formatRelativeTime(iso: string): string {
   right: 6px;
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   cursor: pointer;
   padding: 2px 4px;
@@ -415,9 +415,9 @@ function formatRelativeTime(iso: string): string {
 .tl-filter-btn {
   padding: 3px 10px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   cursor: pointer;
   transition: all 0.15s;
@@ -442,7 +442,7 @@ function formatRelativeTime(iso: string): string {
   align-items: center;
   justify-content: center;
   padding: 40px 20px;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tl-empty-icon {
@@ -474,8 +474,8 @@ function formatRelativeTime(iso: string): string {
 
 .tl-card {
   padding: 12px 14px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   cursor: pointer;
   transition: all 0.15s;
@@ -514,21 +514,21 @@ function formatRelativeTime(iso: string): string {
 
 .tl-status-badge.status-active {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--success);
+  color: var(--ok);
 }
 
 .tl-status-badge.status-completed {
   background: rgba(107, 114, 128, 0.15);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tl-status-badge.status-archived {
   background: rgba(107, 114, 128, 0.1);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tl-frame-count {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* 卡片标题与描述 */
@@ -543,7 +543,7 @@ function formatRelativeTime(iso: string): string {
 
 .tl-card-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0;
   line-height: 1.5;
   display: -webkit-box;
@@ -562,7 +562,7 @@ function formatRelativeTime(iso: string): string {
 
 .tl-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tl-actions {
@@ -573,9 +573,9 @@ function formatRelativeTime(iso: string): string {
 .tl-action-btn {
   padding: 3px 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   cursor: pointer;
   transition: all 0.15s;
@@ -587,7 +587,7 @@ function formatRelativeTime(iso: string): string {
 }
 
 .tl-action-btn.danger {
-  color: var(--error);
+  color: var(--danger);
   border-color: rgba(239, 68, 68, 0.3);
 }
 
@@ -596,8 +596,8 @@ function formatRelativeTime(iso: string): string {
 }
 
 .tl-action-btn.danger.confirming {
-  background: var(--error);
+  background: var(--danger);
   color: #fff;
-  border-color: var(--error);
+  border-color: var(--danger);
 }
 </style>

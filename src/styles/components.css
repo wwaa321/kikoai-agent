@@ -336,6 +336,33 @@ span.switch-sm.on::after {
   color: var(--text-3);
 }
 
+/* ========== 加载态（T4-1 沉淀：6 视图重复的 spinner + 容器） ========== */
+/* 状态容器：flex 纵向居中；上下留白由使用处按需覆盖 */
+.state-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 0;
+  color: var(--text-3);
+  gap: 12px;
+}
+
+/* 旋转指示器：24px，强调色顶弧 */
+.loading-spinner {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: kikoSpin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes kikoSpin {
+  to { transform: rotate(360deg); }
+}
+
 /* ========== 通用模态样式包（T1-3：覆盖 15+ 文件 Teleport 模态） ========== */
 /* 遮罩：半透明黑 + 毛玻璃，两主题一致 */
 .modal-overlay {

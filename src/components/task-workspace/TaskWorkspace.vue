@@ -293,7 +293,7 @@ onMounted(() => {
 .tw-sidebar {
   width: 280px;
   flex-shrink: 0;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border);
   overflow: hidden;
 }
 
@@ -342,7 +342,7 @@ onMounted(() => {
 
 .tw-creating-subtext {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0;
 }
 
@@ -354,7 +354,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   padding: 40px 20px;
-  color: var(--muted);
+  color: var(--text-2);
   gap: 8px;
 }
 
@@ -417,8 +417,8 @@ onMounted(() => {
 }
 
 .tw-alert-dialog {
-  background: var(--card-bg);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 24px;
   max-width: 400px;

@@ -446,7 +446,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .brand {
@@ -459,7 +459,7 @@ onMounted(() => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .brand h2 {
@@ -481,14 +481,14 @@ onMounted(() => {
   height: 38px;
   padding: 0 14px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   gap: 8px;
   width: 200px;
 }
 
 .search-icon {
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   flex-shrink: 0;
 }
@@ -505,7 +505,7 @@ onMounted(() => {
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* ========== 按钮 ========== */
@@ -533,9 +533,9 @@ onMounted(() => {
   height: 38px;
   padding: 0 16px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   font-weight: 500;
   font-family: inherit;
@@ -545,7 +545,7 @@ onMounted(() => {
 }
 
 .btn-import:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -556,7 +556,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 24px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .filters {
@@ -570,7 +570,7 @@ onMounted(() => {
   border-radius: var(--radius-full);
   border: 1px solid transparent;
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   font-family: inherit;
   cursor: pointer;
@@ -578,18 +578,18 @@ onMounted(() => {
 }
 
 .filter-chip.active {
-  background: var(--hover-bg);
-  border-color: var(--line);
+  background: var(--hover);
+  border-color: var(--border);
   color: var(--text);
 }
 
 .filter-chip:hover:not(.active) {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .count {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 /* ========== 内容区 ========== */
@@ -606,7 +606,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   padding: 60px 0;
-  color: var(--muted);
+  color: var(--text-2);
   gap: 12px;
 }
 
@@ -617,7 +617,7 @@ onMounted(() => {
 
 .empty-title {
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .empty-hint {
@@ -627,7 +627,7 @@ onMounted(() => {
 .loading-spinner {
   width: 24px;
   height: 24px;
-  border: 2px solid var(--line);
+  border: 2px solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -646,8 +646,8 @@ onMounted(() => {
 
 /* ========== 卡片 ========== */
 .cap-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   padding: 18px;
   min-height: 160px;
@@ -658,8 +658,8 @@ onMounted(() => {
 
 .cap-card:hover {
   transform: translateY(-2px);
-  background: var(--hover-bg);
-  border-color: var(--line);
+  background: var(--hover);
+  border-color: var(--border);
 }
 
 .cap-card.disabled {
@@ -691,7 +691,7 @@ onMounted(() => {
 
 .tag-category {
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .tag-executor {
@@ -719,21 +719,21 @@ onMounted(() => {
 /* 可直接执行：绿色 */
 .tag-readiness.readiness-ok {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--success);
+  color: var(--ok);
   border: 1px solid rgba(34, 197, 94, 0.3);
 }
 
 /* 可执行但有提示：黄色 */
 .tag-readiness.readiness-warning {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--warning);
+  color: var(--warn);
   border: 1px solid rgba(245, 158, 11, 0.3);
 }
 
 /* 配置未完成：红色 */
 .tag-readiness.readiness-error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--error);
+  color: var(--danger);
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
@@ -748,7 +748,7 @@ onMounted(() => {
   border-radius: var(--radius-md);
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   cursor: pointer;
   display: flex;
@@ -758,7 +758,7 @@ onMounted(() => {
 }
 
 .action-btn:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -773,7 +773,7 @@ onMounted(() => {
 
 .card-desc {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.6;
   flex: 1;
   word-break: break-word;
@@ -792,7 +792,7 @@ onMounted(() => {
 
 .tag-item {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .card-footer {
@@ -804,7 +804,7 @@ onMounted(() => {
 
 .card-id {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   font-family: monospace;
 }
 
@@ -812,9 +812,9 @@ onMounted(() => {
   height: 26px;
   padding: 0 12px;
   border-radius: var(--radius-full);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   font-family: inherit;
   cursor: pointer;
@@ -841,7 +841,7 @@ onMounted(() => {
   border-radius: var(--radius-full);
   border: 1px solid rgba(245, 158, 11, 0.4);
   background: rgba(245, 158, 11, 0.1);
-  color: var(--warning);
+  color: var(--warn);
   font-size: var(--fs-sm);
   font-family: inherit;
   cursor: pointer;
@@ -919,8 +919,8 @@ onMounted(() => {
   width: 520px;
   max-width: 92vw;
   max-height: 80vh;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
   padding: 24px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
@@ -954,9 +954,9 @@ onMounted(() => {
   width: 34px;
   height: 34px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-md);
   cursor: pointer;
   display: flex;
@@ -966,7 +966,7 @@ onMounted(() => {
 }
 
 .modal-close:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -984,9 +984,9 @@ onMounted(() => {
   height: 38px;
   padding: 0 18px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   font-family: inherit;
   cursor: pointer;
@@ -994,7 +994,7 @@ onMounted(() => {
 }
 
 .btn-cancel:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -1003,7 +1003,7 @@ onMounted(() => {
   padding: 0 20px;
   border-radius: var(--radius-lg);
   border: none;
-  background: var(--error);
+  background: var(--danger);
   color: #fff;
   font-size: var(--fs-base);
   font-weight: 500;
@@ -1028,17 +1028,17 @@ onMounted(() => {
 
 .test-badge.success {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--success);
+  color: var(--ok);
 }
 
 .test-badge.fail {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--error);
+  color: var(--danger);
 }
 
 .test-output {
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 14px;
   font-size: var(--fs-sm);
@@ -1051,7 +1051,7 @@ onMounted(() => {
 }
 
 .test-error {
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-base);
   line-height: 1.6;
 }

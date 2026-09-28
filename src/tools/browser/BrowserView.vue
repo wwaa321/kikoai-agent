@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 /**
  * BrowserView.vue — AI 增强浏览器面板
  *
@@ -267,7 +267,7 @@ interface Bookmark {
   id: string;
   title: string;
   url: string;
-  icon?: string; // emoji 图标
+  icon?: string; // 可选自定义图标（留空显示标题首字符）
 }
 
 const bookmarks = ref<Bookmark[]>([]);
@@ -275,14 +275,14 @@ const showBookmarkEditor = ref(false);
 const editingBookmark = ref<Bookmark | null>(null);
 const bookmarkForm = ref({ title: '', url: '', icon: '' });
 
-// 默认书签
+// 默认书签（UI 去 emoji：icon 留空时模板回退显示标题首字符）
 const defaultBookmarks: Bookmark[] = [
-  { id: 'bing', title: 'Bing', url: 'https://cn.bing.com', icon: '🔍' },
-  { id: 'baidu', title: '百度', url: 'https://www.baidu.com', icon: '🔴' },
-  { id: 'github', title: 'GitHub', url: 'https://github.com', icon: '🐙' },
-  { id: 'google', title: 'Google', url: 'https://www.google.com', icon: '🌐' },
-  { id: 'zhihu', title: '知乎', url: 'https://www.zhihu.com', icon: '💡' },
-  { id: 'juejin', title: '掘金', url: 'https://juejin.cn', icon: '⛏️' },
+  { id: 'bing', title: 'Bing', url: 'https://cn.bing.com', icon: '' },
+  { id: 'baidu', title: '百度', url: 'https://www.baidu.com', icon: '' },
+  { id: 'github', title: 'GitHub', url: 'https://github.com', icon: '' },
+  { id: 'google', title: 'Google', url: 'https://www.google.com', icon: '' },
+  { id: 'zhihu', title: '知乎', url: 'https://www.zhihu.com', icon: '' },
+  { id: 'juejin', title: '掘金', url: 'https://juejin.cn', icon: '' },
 ];
 
 /** 从 localStorage 加载书签，若无则使用默认书签 */
@@ -913,7 +913,7 @@ watch(currentUrl, async (newUrl) => {
                 @contextmenu.prevent="openEditBookmark(bookmark)"
                 :title="bookmark.title + '\n' + bookmark.url"
               >
-                <div class="bookmark-card-icon">{{ bookmark.icon || '📌' }}</div>
+                <div class="bookmark-card-icon">{{ bookmark.icon || bookmark.title.charAt(0) }}</div>
                 <div class="bookmark-card-title">{{ bookmark.title }}</div>
               </div>
             </div>
@@ -958,7 +958,7 @@ watch(currentUrl, async (newUrl) => {
           </div>
 
           <!-- 对话消息列表 -->
-          <div class="ai-messages" ref="aiMessagesRef">
+          <div class="ai-messages">
             <div v-if="aiMessages.length === 0 && !pageSummary" class="ai-empty">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2a8 8 0 018 8c0 3.4-2.1 6.3-5 7.5V20a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2.5C6.1 16.3 4 13.4 4 10a8 8 0 018-8z"/><line x1="10" y1="22" x2="14" y2="22"/></svg>
               <span>针对当前页面内容提问</span>
@@ -969,11 +969,12 @@ watch(currentUrl, async (newUrl) => {
               class="ai-message"
               :class="msg.role"
             >
-              <div class="ai-message-avatar">{{ msg.role === 'user' ? '👤' : '🤖' }}</div>
+              <!-- 头像用语义色块字符（user=你 / assistant=K），替代 emoji -->
+              <div class="ai-message-avatar">{{ msg.role === 'user' ? '你' : 'K' }}</div>
               <div class="ai-message-content markdown-body" v-html="msg.role === 'assistant' ? md.render(msg.content) : msg.content"></div>
             </div>
             <div v-if="aiThinking" class="ai-message assistant">
-              <div class="ai-message-avatar">🤖</div>
+              <div class="ai-message-avatar">K</div>
               <div class="ai-message-content ai-thinking-dots">
                 <span></span><span></span><span></span>
               </div>
@@ -998,32 +999,42 @@ watch(currentUrl, async (newUrl) => {
       </Transition>
     </div>
 
-    <!-- V1.5：书签编辑对话框 -->
-    <Transition name="modal">
+    <!-- V1.5：书签编辑对话框（挂全局 modal 全套 + Teleport，入场动画由 kikoFadeIn/kikoModalIn 提供） -->
+    <Teleport to="body">
       <div v-if="showBookmarkEditor" class="modal-overlay" @click.self="showBookmarkEditor = false">
-        <div class="modal-dialog">
-          <h3 class="modal-title">{{ editingBookmark ? '编辑书签' : '添加书签' }}</h3>
-          <div class="modal-body">
-            <label class="form-label">标题</label>
-            <input v-model="bookmarkForm.title" type="text" class="form-input" placeholder="书签标题" />
-            <label class="form-label">网址</label>
-            <input v-model="bookmarkForm.url" type="text" class="form-input" placeholder="https://..." />
-            <label class="form-label">图标 (emoji)</label>
-            <input v-model="bookmarkForm.icon" type="text" class="form-input" placeholder="🔍" maxlength="2" />
+        <div class="modal-card modal-sm bookmark-editor">
+          <div class="modal-header">
+            <h3>{{ editingBookmark ? '编辑书签' : '添加书签' }}</h3>
+            <button class="modal-close" @click="showBookmarkEditor = false">&#10005;</button>
           </div>
-          <div class="modal-footer">
-            <button v-if="editingBookmark" class="modal-btn danger-btn" @click="editingBookmark && deleteBookmark(editingBookmark)">删除</button>
-            <div class="modal-spacer"></div>
-            <button class="modal-btn cancel-btn" @click="showBookmarkEditor = false">取消</button>
-            <button class="modal-btn save-btn" @click="saveBookmarkForm">保存</button>
+          <div class="modal-body bookmark-form">
+            <div class="form-field">
+              <label>标题</label>
+              <input v-model="bookmarkForm.title" type="text" class="form-input" placeholder="书签标题" />
+            </div>
+            <div class="form-field">
+              <label>网址</label>
+              <input v-model="bookmarkForm.url" type="text" class="form-input" placeholder="https://..." />
+            </div>
+            <div class="form-field">
+              <label>图标（可选）</label>
+              <input v-model="bookmarkForm.icon" type="text" class="form-input" placeholder="留空显示首字符" maxlength="2" />
+            </div>
+          </div>
+          <div class="modal-actions">
+            <!-- 编辑模式：删除按钮沉到左侧 -->
+            <button v-if="editingBookmark" class="btn-danger bookmark-delete" @click="editingBookmark && deleteBookmark(editingBookmark)">删除</button>
+            <button class="btn-cancel" @click="showBookmarkEditor = false">取消</button>
+            <button class="btn-save" @click="saveBookmarkForm">保存</button>
           </div>
         </div>
       </div>
-    </Transition>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
+/* TitleBar 让位：padding-top 38px */
 .browser-view {
   flex: 1;
   display: flex;
@@ -1031,7 +1042,7 @@ watch(currentUrl, async (newUrl) => {
   overflow: hidden;
   color: var(--text);
   position: relative;
-  padding-top: 48px; /* 避开标题栏拖拽区域 */
+  padding-top: 38px;
 }
 
 /* ========== OmniBar ========== */
@@ -1056,10 +1067,10 @@ watch(currentUrl, async (newUrl) => {
 .nav-btn {
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -1068,7 +1079,7 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .nav-btn:hover:not(:disabled) {
-  background: var(--border);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -1083,8 +1094,8 @@ watch(currentUrl, async (newUrl) => {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: var(--radius-md);
-  background: var(--glass-bg);
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
   border: 1px solid var(--border);
   transition: border-color 0.2s, box-shadow 0.2s;
   min-width: 0;
@@ -1092,7 +1103,7 @@ watch(currentUrl, async (newUrl) => {
 
 .omnibar-input-wrap.focused {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 99, 102, 241), 0.15);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .omnibar-input-wrap.loading {
@@ -1101,7 +1112,7 @@ watch(currentUrl, async (newUrl) => {
 
 .omnibar-icon {
   flex-shrink: 0;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .omnibar-input {
@@ -1115,9 +1126,10 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .omnibar-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
+/* OmniBar 内嵌小尺寸加载圈（全局 .loading-spinner 为 24px，此处 14px 特殊规格） */
 .loading-indicator {
   width: 14px;
   height: 14px;
@@ -1141,10 +1153,10 @@ watch(currentUrl, async (newUrl) => {
 .tool-btn {
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -1153,7 +1165,7 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .tool-btn:hover:not(:disabled) {
-  background: var(--border);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -1165,8 +1177,8 @@ watch(currentUrl, async (newUrl) => {
 /* ========== 错误提示 ========== */
 .error-message {
   padding: 6px 12px;
-  background: rgba(239, 68, 68, 0.1);
-  color: var(--error);
+  background: var(--danger-soft);
+  color: var(--danger);
   font-size: var(--fs-sm);
   display: flex;
   align-items: center;
@@ -1177,7 +1189,7 @@ watch(currentUrl, async (newUrl) => {
 .error-close {
   background: none;
   border: none;
-  color: var(--error);
+  color: var(--danger);
   cursor: pointer;
   font-size: var(--fs-lg);
   padding: 0 4px;
@@ -1186,8 +1198,8 @@ watch(currentUrl, async (newUrl) => {
 /* ========== HTTPS 回退提示 ========== */
 .fallback-info {
   padding: 6px 12px;
-  background: rgba(250, 204, 21, 0.1);
-  color: #eab308;
+  background: var(--warn-bg);
+  color: var(--warn);
   font-size: var(--fs-sm);
   flex-shrink: 0;
 }
@@ -1195,7 +1207,7 @@ watch(currentUrl, async (newUrl) => {
 /* ========== V1.5：页面加载进度条 ========== */
 .page-load-bar {
   height: 3px;
-  background: var(--glass-bg);
+  background: var(--bg);
   flex-shrink: 0;
   position: relative;
   overflow: hidden;
@@ -1203,7 +1215,7 @@ watch(currentUrl, async (newUrl) => {
 
 .page-load-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--purple));
+  background: var(--accent);
   transition: width 0.2s ease-out;
   border-radius: 0 2px 2px 0;
   position: relative;
@@ -1233,7 +1245,7 @@ watch(currentUrl, async (newUrl) => {
   flex: 1;
   position: relative;
   overflow: hidden;
-  background: #fff;
+  background: var(--panel);
   /* 关键：横向 flex 布局，让 BrowserView 占左侧、AI 侧边栏占右侧 */
   display: flex;
   flex-direction: row;
@@ -1255,14 +1267,14 @@ watch(currentUrl, async (newUrl) => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: var(--glass-bg);
+  background: var(--bg);
   z-index: 1;
   gap: 12px;
   overflow-y: auto;
 }
 
 .welcome-icon {
-  color: var(--muted);
+  color: var(--text-3);
   opacity: 0.5;
 }
 
@@ -1275,7 +1287,7 @@ watch(currentUrl, async (newUrl) => {
 
 .welcome-desc {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-3);
   margin: 0;
 }
 
@@ -1296,17 +1308,17 @@ watch(currentUrl, async (newUrl) => {
 
 .bookmarks-title {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   font-weight: 500;
 }
 
 .bookmark-add-btn {
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: 1px dashed var(--border);
   background: transparent;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -1315,7 +1327,7 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .bookmark-add-btn:hover {
-  background: var(--border);
+  background: var(--hover);
   color: var(--text);
   border-color: var(--accent);
 }
@@ -1332,16 +1344,16 @@ watch(currentUrl, async (newUrl) => {
   align-items: center;
   gap: 4px;
   padding: 12px 8px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-md);
   border: 1px solid var(--border);
-  background: var(--glass-bg);
+  background: var(--panel);
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, transform 0.15s;
   user-select: none;
 }
 
 .bookmark-card:hover {
-  background: rgba(var(--accent-rgb, 99, 102, 241), 0.08);
+  background: var(--accent-soft);
   border-color: var(--accent);
   transform: translateY(-1px);
 }
@@ -1350,14 +1362,25 @@ watch(currentUrl, async (newUrl) => {
   transform: translateY(0);
 }
 
+/* 书签图标：自定义图标字符，或回退首字符（accent 圆角方块语言） */
 .bookmark-card-icon {
-  font-size: var(--fs-2xl);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-lg);
+  font-weight: 600;
   line-height: 1;
+  overflow: hidden;
 }
 
 .bookmark-card-title {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1371,7 +1394,7 @@ watch(currentUrl, async (newUrl) => {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: var(--glass-bg);
+  background: var(--panel);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
   z-index: 10;
@@ -1380,7 +1403,7 @@ watch(currentUrl, async (newUrl) => {
 .selection-bar-text {
   flex: 1;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1393,14 +1416,15 @@ watch(currentUrl, async (newUrl) => {
   flex-shrink: 0;
 }
 
+/* 划词操作（chip 语言 + 语义色 hover） */
 .selection-action-btn {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 5px 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: 1px solid var(--border);
-  background: var(--glass-bg);
+  background: var(--panel);
   color: var(--text);
   font-size: var(--fs-sm);
   cursor: pointer;
@@ -1409,7 +1433,7 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .selection-action-btn:hover {
-  background: var(--border);
+  background: var(--hover);
 }
 
 .selection-action-btn.memo-btn:hover {
@@ -1423,13 +1447,13 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .selection-action-btn.todo-btn:hover {
-  border-color: var(--warning);
-  color: var(--warning);
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 .selection-action-btn.search-btn:hover {
-  border-color: var(--success);
-  color: var(--success);
+  border-color: var(--ok);
+  color: var(--ok);
 }
 
 .selection-action-btn.close-btn {
@@ -1437,8 +1461,8 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .selection-action-btn.close-btn:hover {
-  border-color: var(--error);
-  color: var(--error);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 /* 气泡菜单过渡动画 */
@@ -1458,17 +1482,17 @@ watch(currentUrl, async (newUrl) => {
   display: inline-flex;
   align-items: center;
   padding: 10px 20px;
-  border-radius: var(--radius-lg);
-  background: var(--toast-bg);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--success);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ok);
   color: var(--text);
   font-size: var(--fs-sm);
   font-weight: 500;
   text-align: center;
   margin: 6px auto;
   flex-shrink: 0;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-2);
 }
 
 .feedback-toast-enter-active,
@@ -1486,133 +1510,23 @@ watch(currentUrl, async (newUrl) => {
   transform: translateY(-4px);
 }
 
-/* ========== V1.5：书签编辑对话框 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-sticky);
+/* ========== V1.5：书签编辑对话框（全局 modal 接管结构，本地仅覆盖表单布局） ========== */
+/* modal 全套（overlay/card/header/close/actions/按钮三件套）由 components.css 提供 */
+.bookmark-editor .modal-body {
+  margin-bottom: 0;
 }
 
-.modal-dialog {
-  width: 320px;
-  max-width: 90vw;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+.bookmark-editor .form-field {
+  margin-bottom: 14px;
 }
 
-.modal-title {
-  margin: 0 0 16px;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
+.bookmark-editor .form-field:last-child {
+  margin-bottom: 0;
 }
 
-.modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.form-label {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-top: 4px;
-}
-
-.form-input {
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--glass-bg);
-  color: var(--text);
-  font-size: var(--fs-base);
-  outline: none;
-  transition: border-color 0.2s;
-}
-
-.form-input:focus {
-  border-color: var(--accent);
-}
-
-.modal-footer {
-  display: flex;
-  align-items: center;
-  margin-top: 16px;
-  gap: 8px;
-}
-
-.modal-spacer {
-  flex: 1;
-}
-
-.modal-btn {
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
-  border: none;
-  font-size: var(--fs-base);
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.cancel-btn {
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid var(--border);
-}
-
-.cancel-btn:hover {
-  background: var(--border);
-}
-
-.save-btn {
-  background: var(--accent);
-  color: #fff;
-}
-
-.save-btn:hover {
-  filter: brightness(1.1);
-}
-
-.danger-btn {
-  background: transparent;
-  color: var(--error);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  font-size: var(--fs-sm);
-}
-
-.danger-btn:hover {
-  background: rgba(239, 68, 68, 0.1);
-}
-
-/* 对话框过渡动画 */
-.modal-enter-active,
-.modal-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.modal-enter-from,
-.modal-leave-to {
-  opacity: 0;
-}
-
-.modal-enter-active .modal-dialog,
-.modal-leave-active .modal-dialog {
-  transition: transform 0.2s ease;
-}
-
-.modal-enter-from .modal-dialog {
-  transform: scale(0.95);
-}
-
-.modal-leave-to .modal-dialog {
-  transform: scale(0.95);
+/* 编辑模式：删除按钮沉到左下角 */
+.bookmark-editor .bookmark-delete {
+  margin-right: auto;
 }
 
 /* ========== V2：AI 助手侧边栏（右侧布局，与网页并行对话） ========== */
@@ -1621,7 +1535,7 @@ watch(currentUrl, async (newUrl) => {
   flex-direction: column;
   /* 左侧分隔线，与网页区域视觉区分 */
   border-left: 1px solid var(--border);
-  background: var(--glass-bg);
+  background: var(--panel);
   flex-shrink: 0; /* 防止被 flex 压缩 */
   height: 100%; /* 占满 browser-area 高度 */
   /* 宽度由 inline style 设置（响应式：280-380px） */
@@ -1653,17 +1567,17 @@ watch(currentUrl, async (newUrl) => {
   gap: 3px;
   height: 24px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   font-size: var(--fs-sm);
   transition: background 0.15s, color 0.15s;
 }
 
 .ai-action-btn:hover:not(:disabled) {
-  background: var(--border);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -1672,20 +1586,20 @@ watch(currentUrl, async (newUrl) => {
   cursor: not-allowed;
 }
 
-/* 预摘要卡片 */
+/* 预摘要卡片（中性信息卡语言） */
 .ai-summary-card {
   margin: 6px 10px;
   padding: 8px 10px;
-  background: rgba(99, 102, 241, 0.08);
-  border: 1px solid rgba(99, 102, 241, 0.2);
-  border-radius: var(--radius-md);
+  background: var(--neutral-soft);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
   flex-shrink: 0;
 }
 
 .ai-summary-label {
   font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--purple);
+  color: var(--text-3);
   margin-bottom: 3px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -1705,10 +1619,10 @@ watch(currentUrl, async (newUrl) => {
   align-items: center;
   gap: 6px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
-/* 加载动画点 */
+/* 加载动画点（accent 语义色） */
 .ai-loading-dots,
 .ai-thinking-dots {
   display: inline-flex;
@@ -1721,7 +1635,7 @@ watch(currentUrl, async (newUrl) => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--purple);
+  background: var(--accent);
   animation: ai-dot-bounce 1.2s infinite ease-in-out;
 }
 
@@ -1755,7 +1669,7 @@ watch(currentUrl, async (newUrl) => {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-sm);
   padding: 8px 0;
 }
@@ -1771,37 +1685,40 @@ watch(currentUrl, async (newUrl) => {
   flex-direction: row-reverse;
 }
 
+/* 头像色块：user=chip-bg / assistant=accent-soft */
 .ai-message-avatar {
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: var(--fs-xs);
+  font-size: 10px;
   flex-shrink: 0;
-  background: var(--border);
+  background: var(--chip-bg);
+  color: var(--text-2);
 }
 
 .ai-message.assistant .ai-message-avatar {
-  background: rgba(99, 102, 241, 0.15);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .ai-message-content {
   max-width: 85%;
   padding: 6px 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .ai-message.user .ai-message-content {
-  background: rgba(99, 102, 241, 0.12);
+  background: var(--accent-soft);
   color: var(--text);
 }
 
 .ai-message.assistant .ai-message-content {
-  background: var(--border);
+  background: var(--panel-2);
   color: var(--text);
 }
 
@@ -1820,20 +1737,21 @@ watch(currentUrl, async (newUrl) => {
   margin-bottom: 0;
 }
 
+/* 代码块黑底（github-dark，与 ChatWindow/NoteVault 全局规范一致） */
 :deep(.markdown-body pre) {
-  background: var(--soft);
-  color: var(--muted);
+  background: #0d1117;
+  color: #e6edf3;
   padding: 10px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
 }
 
 :deep(.markdown-body code) {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--chip-bg);
   padding: 2px 5px;
-  border-radius: var(--radius-xs);
-  font-family: monospace;
+  border-radius: 4px;
+  font-family: var(--mono);
   font-size: var(--fs-sm);
 }
 
@@ -1856,7 +1774,7 @@ watch(currentUrl, async (newUrl) => {
   border-left: 3px solid var(--border);
   padding-left: 10px;
   margin: 6px 0;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* 输入区域 */
@@ -1871,9 +1789,9 @@ watch(currentUrl, async (newUrl) => {
 .ai-input {
   flex: 1;
   padding: 6px 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: 1px solid var(--border);
-  background: var(--glass-bg);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-sm);
   outline: none;
@@ -1881,19 +1799,20 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .ai-input:focus {
-  border-color: var(--purple);
+  border-color: var(--accent);
 }
 
 .ai-input:disabled {
   opacity: 0.6;
 }
 
+/* 发送按钮（accent 主行动色，与 btn-primary 同语言） */
 .ai-send-btn {
   width: 30px;
   height: 30px;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   border: none;
-  background: var(--purple);
+  background: var(--accent);
   color: #fff;
   cursor: pointer;
   display: flex;
@@ -1904,7 +1823,7 @@ watch(currentUrl, async (newUrl) => {
 }
 
 .ai-send-btn:hover:not(:disabled) {
-  background: #4f46e5;
+  background: var(--accent-hover);
 }
 
 .ai-send-btn:disabled {
@@ -1925,9 +1844,9 @@ watch(currentUrl, async (newUrl) => {
   opacity: 0;
 }
 
-/* AI 按钮激活状态 */
+/* AI 按钮激活状态（accent 语义） */
 .tool-btn.active {
-  background: rgba(99, 102, 241, 0.15);
-  color: var(--purple);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 </style>

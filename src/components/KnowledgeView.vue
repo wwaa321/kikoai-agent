@@ -451,10 +451,12 @@ onUnmounted(() => {
   <div class="knowledge-view">
     <div v-if="!userStore.isPremium" class="premium-lock-overlay">
       <div class="lock-content">
-        <div class="lock-icon">🔒</div>
+        <div class="lock-icon">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
         <h2>高级功能锁定</h2>
         <p>知识库功能仅限高级用户使用。</p>
-        <button class="unlock-btn" @click="showActivationModal = true">立即解锁</button>
+        <button class="btn-primary" @click="showActivationModal = true">立即解锁</button>
       </div>
     </div>
     <ActivationModal v-model="showActivationModal" />
@@ -463,7 +465,7 @@ onUnmounted(() => {
     <div class="kb-container">
       <!-- 顶部统计 -->
       <div class="kb-header">
-        <h2>📚 知识库管理</h2>
+        <h2>知识库管理</h2>
         <div class="kb-stats-bar">
           <div class="stat-badge">
             <span class="stat-num">{{ stats.folderCount }}</span>
@@ -493,8 +495,8 @@ onUnmounted(() => {
       >
         <div class="progress-header">
           <div class="progress-title">
-            <span class="progress-icon" v-if="indexProgress.phase === 'indexing'">⚡</span>
-            <span class="progress-icon" v-else>✓</span>
+            <span class="progress-icon running" v-if="indexProgress.phase === 'indexing'"></span>
+            <span class="progress-icon done" v-else>✓</span>
             <span v-if="indexProgress.phase === 'indexing'">
               {{ indexProgressMode === 'sync' ? '正在同步更新知识库' : '正在索引知识库' }}
             </span>
@@ -542,25 +544,30 @@ onUnmounted(() => {
       <!-- 搜索和筛选 -->
       <div class="kb-toolbar">
         <div class="search-box">
-          <input 
-            v-model="searchQuery" 
-            placeholder="搜索知识库..." 
+          <input
+            v-model="searchQuery"
+            placeholder="搜索知识库..."
             @keyup.enter="searchNotes"
           >
-          <button class="btn-search" @click="searchNotes">🔍</button>
+          <button class="btn-search" @click="searchNotes" aria-label="搜索">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
         </div>
-        
+
         <div class="filter-tabs">
-          <button 
-            :class="{ active: filterMode === 'all' }" 
+          <button
+            class="chip"
+            :class="{ active: filterMode === 'all' }"
             @click="filterMode = 'all'; currentPage = 1; loadNotes()"
           >全部</button>
-          <button 
-            :class="{ active: filterMode === 'indexed' }" 
+          <button
+            class="chip"
+            :class="{ active: filterMode === 'indexed' }"
             @click="filterMode = 'indexed'; currentPage = 1; loadNotes()"
           >已索引</button>
-          <button 
-            :class="{ active: filterMode === 'unindexed' }" 
+          <button
+            class="chip"
+            :class="{ active: filterMode === 'unindexed' }"
             @click="filterMode = 'unindexed'; currentPage = 1; loadNotes()"
           >未索引</button>
         </div>
@@ -598,23 +605,17 @@ onUnmounted(() => {
         </span>
       </div>
 
-      <!-- 操作栏 -->
-      <div class="kb-actions" v-if="hasSelectedNotes">
-        <span class="selection-info">已选择 {{ selectedNotes.size }} 篇笔记</span>
-        <button class="btn-action primary" @click="indexSelectedNotes" :disabled="isBusy">
-          {{ isIndexing ? '索引中...' : '索引选中' }}
-        </button>
-        <button class="btn-action" @click="clearSelection" :disabled="isBusy">取消选择</button>
-      </div>
-
       <!-- 笔记列表 -->
       <div class="notes-list">
-        <div v-if="isLoading" class="loading-state">
+        <div v-if="isLoading" class="state-block">
+          <div class="loading-spinner"></div>
           <p>加载中...</p>
         </div>
-        
+
         <div v-else-if="notes.length === 0" class="empty-state">
-          <p>暂无笔记，请先在设置中配置知识库目录并扫描笔记</p>
+          <div class="face">·︿·</div>
+          <p class="title">暂无笔记</p>
+          <p class="hint">请先在设置中配置知识库目录并扫描笔记</p>
         </div>
         
         <div v-else>
@@ -648,18 +649,18 @@ onUnmounted(() => {
               <span class="note-path">{{ note.path }}</span>
             </div>
             <div class="status-cell">
-              <span v-if="note.is_indexed === 1" class="status-badge indexed">已索引</span>
-              <span v-else-if="note.is_indexed === 2" class="status-badge indexing">
-                <span class="indexing-dot"></span>索引中
+              <span v-if="note.is_indexed === 1" class="status-pill ok"><i></i>已索引</span>
+              <span v-else-if="note.is_indexed === 2" class="status-pill running">
+                <i class="pulse-dot"></i>索引中
               </span>
-              <span v-else class="status-badge unindexed">未索引</span>
+              <span v-else class="status-pill neutral"><i></i>未索引</span>
             </div>
             <div class="words-cell">{{ (note.word_count ?? 0).toLocaleString() }}</div>
             <div class="date-cell">{{ formatDate(note.indexed_at) }}</div>
             <div class="actions-cell">
               <button
                 v-if="note.is_indexed === 1"
-                class="btn-small detail"
+                class="btn-small"
                 @click="viewNoteDetail(note)"
                 :disabled="isBusy"
               >详情</button>
@@ -686,25 +687,39 @@ onUnmounted(() => {
 
         <!-- 分页 -->
         <div v-if="totalPages > 1" class="pagination">
-          <button 
-            :disabled="currentPage === 1" 
+          <button
+            :disabled="currentPage === 1"
             @click="changePage(currentPage - 1)"
           >上一页</button>
           <span class="page-info">{{ currentPage }} / {{ totalPages }}</span>
-          <button 
-            :disabled="currentPage === totalPages" 
+          <button
+            :disabled="currentPage === totalPages"
             @click="changePage(currentPage + 1)"
           >下一页</button>
         </div>
       </div>
+
+      <!-- 批量操作浮条：选中笔记后从列表底部浮现（knowledge demo） -->
+      <Transition name="bulk">
+        <div v-if="hasSelectedNotes" class="bulk-bar">
+          <span class="n">{{ selectedNotes.size }}</span>
+          <span class="bulk-label">篇已选</span>
+          <span class="sep"></span>
+          <button class="bulk-primary" @click="indexSelectedNotes" :disabled="isBusy">
+            {{ isIndexing ? '索引中...' : '索引选中' }}
+          </button>
+          <button @click="clearSelection" :disabled="isBusy">取消选择</button>
+        </div>
+      </Transition>
     </div>
 
     <!-- 笔记详情弹窗 -->
+    <Teleport to="body">
     <div v-if="showNoteDetail && selectedNote" class="modal-overlay" @click.self="showNoteDetail = false">
-      <div class="modal-content">
+      <div class="modal-card modal-lg modal-content">
         <div class="modal-header">
           <h3>{{ selectedNote.title }}</h3>
-          <button class="modal-close" @click="showNoteDetail = false">×</button>
+          <button class="modal-close" @click="showNoteDetail = false">✕</button>
         </div>
         
         <div class="modal-body">
@@ -760,18 +775,24 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    </Teleport>
 
     <!-- 确认对话框 -->
-    <div v-if="showConfirm" class="confirm-overlay" @click.self="handleConfirm(false)">
-      <div class="confirm-dialog">
-        <h4>{{ confirmTitle }}</h4>
-        <p>{{ confirmMessage }}</p>
-        <div class="confirm-actions">
-          <button class="confirm-btn cancel" @click="handleConfirm(false)">取消</button>
-          <button class="confirm-btn confirm" @click="handleConfirm(true)">确定</button>
+    <Teleport to="body">
+    <div v-if="showConfirm" class="modal-overlay" @click.self="handleConfirm(false)">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h3>{{ confirmTitle }}</h3>
+          <button class="modal-close" @click="handleConfirm(false)">✕</button>
+        </div>
+        <p class="confirm-message">{{ confirmMessage }}</p>
+        <div class="modal-actions">
+          <button class="btn-cancel" @click="handleConfirm(false)">取消</button>
+          <button class="btn-save" @click="handleConfirm(true)">确定</button>
         </div>
       </div>
     </div>
+    </Teleport>
 
     <!-- Toast Notification -->
     <div v-if="showToast" class="toast" :class="toastType">
@@ -785,9 +806,9 @@ onUnmounted(() => {
   display: flex;
   height: 100%;
   color: var(--text);
-  background: var(--glass-bg);
+  background: var(--bg);
   position: relative;
-  padding-top: 48px;
+  padding-top: 38px;
 }
 
 .premium-lock-overlay {
@@ -796,7 +817,7 @@ onUnmounted(() => {
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(0, 0, 0, 0.75);
+  background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(12px);
   z-index: var(--z-modal);
   display: flex;
@@ -809,14 +830,15 @@ onUnmounted(() => {
   background: var(--panel);
   padding: 48px 40px;
   border-radius: var(--radius-2xl);
-  border: 1px solid var(--line);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-modal);
   max-width: 420px;
 }
 
 .lock-icon {
-  font-size: 52px;
-  margin-bottom: 24px;
+  display: inline-flex;
+  margin-bottom: 20px;
+  color: var(--text-3);
 }
 
 .lock-content h2 {
@@ -827,35 +849,23 @@ onUnmounted(() => {
 }
 
 .lock-content p {
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-md);
   line-height: 1.6;
   margin-bottom: 8px;
 }
 
-.unlock-btn {
-  margin-top: 24px;
-  padding: 12px 28px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  font-weight: 500;
-  transition: all 0.25s ease;
-}
-
-.unlock-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.15);
+/* 立即解锁按钮挂全局 .btn-primary */
+.lock-content .btn-primary {
+  margin-top: 20px;
+  height: 34px;
+  padding: 0 20px;
 }
 
 .kb-container {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 24px 28px;
   overflow: hidden;
 }
 
@@ -863,95 +873,97 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .kb-header h2 {
   margin: 0;
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   font-weight: 500;
   color: var(--text);
 }
 
 .kb-stats-bar {
   display: flex;
-  gap: 12px;
+  gap: 28px;
 }
 
+/* 统计数字：19px mono 大数字 + 11px 辅助标签（knowledge demo） */
 .stat-badge {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 10px 18px;
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  align-items: flex-end;
 }
 
-.stat-badge.highlight {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.08);
+.stat-badge.highlight .stat-num {
+  color: var(--ok);
 }
 
 .stat-num {
-  font-size: var(--fs-xl);
+  font-size: 19px;
   font-weight: 600;
+  font-family: var(--mono);
+  letter-spacing: -0.02em;
+  line-height: 1.1;
   color: var(--text);
 }
 
 .stat-text {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  letter-spacing: 0.3px;
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 3px;
 }
 
 .kb-toolbar {
   display: flex;
   gap: 14px;
-  margin-bottom: 18px;
+  padding: 14px 0;
 }
 
 .search-box {
   flex: 1;
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
 .search-box input {
   flex: 1;
-  padding: 12px 18px;
+  padding: 10px 14px;
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-md);
-  transition: all 0.25s ease;
+  transition: border-color 0.12s;
 }
 
 .search-box input:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--text-3);
 }
 
 .search-box input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
+/* 搜索按钮：透明底图标按钮语言 */
 .btn-search {
-  padding: 12px 18px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  width: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  color: var(--text-3);
   cursor: pointer;
-  font-size: var(--fs-lg);
-  transition: all 0.25s ease;
+  transition: color 0.12s, border-color 0.12s;
 }
 
 .btn-search:hover {
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  border-color: var(--text-3);
 }
 
 .filter-tabs {
@@ -959,28 +971,7 @@ onUnmounted(() => {
   gap: 6px;
 }
 
-.filter-tabs button {
-  padding: 10px 18px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: var(--muted);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  transition: all 0.25s ease;
-}
-
-.filter-tabs button:hover {
-  border-color: rgba(255, 255, 255, 0.1);
-  color: var(--text);
-}
-
-.filter-tabs button.active {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: var(--text);
-}
+/* 筛选 chip 挂全局 .chip / .chip.active */
 
 .sync-actions {
   display: flex;
@@ -989,24 +980,31 @@ onUnmounted(() => {
 
 .btn-sync {
   padding: 10px 16px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-lg);
   cursor: pointer;
   font-size: var(--fs-base);
   font-weight: 500;
-  transition: all 0.25s ease;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s;
 }
 
 .btn-sync:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--text-3);
+  background: var(--hover);
 }
 
+/* 有可同步内容时的主动作：强调实底 */
 .btn-sync.primary {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn-sync.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
 }
 
 .btn-sync:disabled {
@@ -1017,123 +1015,148 @@ onUnmounted(() => {
 .update-info {
   display: flex;
   gap: 12px;
-  padding: 14px 18px;
-  background: rgba(232, 196, 104, 0.08);
-  border: 1px solid rgba(232, 196, 104, 0.15);
+  padding: 12px 16px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
   border-radius: var(--radius-lg);
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .update-badge {
-  padding: 5px 12px;
+  padding: 4px 10px;
   border-radius: var(--radius-md);
   font-size: var(--fs-sm);
   font-weight: 500;
 }
 
 .update-badge.new {
-  background: rgba(125, 211, 168, 0.15);
-  color: var(--success);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 
 .update-badge.updated {
-  background: rgba(232, 196, 104, 0.15);
-  color: var(--warning);
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 
 .update-badge.deleted {
-  background: rgba(232, 120, 120, 0.15);
-  color: var(--error);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
-.kb-actions {
+/* ========== 批量操作浮条：深色悬浮胶囊（knowledge demo） ========== */
+.bulk-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  background: rgba(255, 255, 255, 0.03);
+  gap: 10px;
+  background: var(--sidebar);
+  color: #fff;
   border-radius: var(--radius-lg);
-  margin-bottom: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  padding: 8px 10px 8px 16px;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-2);
+  z-index: 10;
 }
 
-.selection-info {
-  font-size: var(--fs-base);
-  color: var(--muted);
+.bulk-bar .n {
+  font-family: var(--mono);
+  color: #F0B79F;
+  font-weight: 600;
 }
 
-.btn-action {
-  padding: 8px 16px;
+.bulk-bar .sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.bulk-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: var(--text);
-  border-radius: var(--radius-lg);
+  color: #fff;
+  font-size: 12px;
+  font-family: inherit;
   cursor: pointer;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  transition: all 0.25s ease;
+  transition: background 0.12s;
 }
 
-.btn-action:hover {
-  border-color: rgba(255, 255, 255, 0.15);
-  background: rgba(255, 255, 255, 0.04);
+.bulk-bar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
 }
 
-.btn-action.primary {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-.btn-action:disabled {
-  opacity: 0.4;
+.bulk-bar button:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* 主操作：强调色实底 */
+.bulk-bar .bulk-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.bulk-bar .bulk-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+/* 浮条进出场：上浮/下沉 */
+.bulk-enter-active,
+.bulk-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.bulk-enter-from,
+.bulk-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(16px);
 }
 
 .notes-list {
   flex: 1;
   overflow-y: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.015);
+  background: var(--panel);
 }
 
-.loading-state,
-.empty-state {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 200px;
-  color: var(--muted);
-  font-size: var(--fs-md);
-}
+/* 加载/空状态挂全局 .state-block / .empty-state */
 
 .list-header {
   display: flex;
   align-items: center;
-  padding: 14px 18px;
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--line);
+  padding: 12px 18px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
 }
 
 .note-row {
   display: flex;
   align-items: center;
-  padding: 14px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-  transition: all 0.25s ease;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-soft);
+  transition: background 0.12s;
 }
 
 .note-row:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--hover);
 }
 
 .note-row.selected {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--accent-soft);
 }
 
 .checkbox-cell {
@@ -1158,7 +1181,8 @@ onUnmounted(() => {
 .note-path {
   display: block;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
+  font-family: var(--mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1170,34 +1194,9 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.status-badge {
-  display: inline-block;
-  padding: 4px 10px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
-.status-badge.indexed {
-  background: rgba(125, 211, 168, 0.15);
-  color: var(--success);
-}
-
-.status-badge.indexing {
-  background: rgba(232, 196, 104, 0.15);
-  color: var(--warning);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-/* 索引中徽章的呼吸点动画，强化「正在处理」的视觉反馈 */
-.indexing-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warning);
+/* 状态徽章挂全局 .status-pill（ok/running/neutral）；
+   running 的呼吸点在全局 i 基础上追加脉冲动画 */
+.status-pill .pulse-dot {
   animation: indexingPulse 1.2s ease-in-out infinite;
 }
 
@@ -1206,23 +1205,20 @@ onUnmounted(() => {
   50% { opacity: 1; transform: scale(1.15); }
 }
 
-.status-badge.unindexed {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--muted);
-}
-
 .words-cell {
   width: 90px;
   text-align: right;
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
+  font-family: var(--mono);
 }
 
 .date-cell {
   width: 110px;
   text-align: center;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
+  font-family: var(--mono);
 }
 
 .actions-cell {
@@ -1231,27 +1227,29 @@ onUnmounted(() => {
 }
 
 .btn-small {
-  padding: 6px 12px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: var(--muted);
+  padding: 5px 10px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  color: var(--text-2);
   border-radius: var(--radius-md);
   cursor: pointer;
   font-size: var(--fs-sm);
   font-weight: 500;
-  transition: all 0.25s ease;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
 
 .btn-small:hover {
-  border-color: rgba(255, 255, 255, 0.15);
+  border-color: var(--text-3);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--hover);
 }
 
+/* 未索引行的「索引」引导动作：强调浅底 */
 .btn-small.primary {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .pagination {
@@ -1259,25 +1257,26 @@ onUnmounted(() => {
   justify-content: center;
   align-items: center;
   gap: 16px;
-  padding: 18px;
-  border-top: 1px solid var(--line);
+  padding: 16px;
+  border-top: 1px solid var(--border);
 }
 
 .pagination button {
   padding: 8px 18px;
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
   color: var(--text);
   border-radius: var(--radius-lg);
   cursor: pointer;
   font-size: var(--fs-base);
   font-weight: 500;
-  transition: all 0.25s ease;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s;
 }
 
 .pagination button:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--text-3);
+  background: var(--hover);
 }
 
 .pagination button:disabled {
@@ -1287,70 +1286,21 @@ onUnmounted(() => {
 
 .page-info {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-3);
+  font-family: var(--mono);
 }
 
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(12px);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: var(--z-overlay);
-}
-
+/* ========== 模态框 ========== */
+/* 遮罩/面板/头部/关闭钮挂全局 .modal-overlay / .modal-card / .modal-header；
+   详情卡为内部滚动结构，本地覆盖 overflow 并保留 flex 纵向布局 */
 .modal-content {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  width: 90%;
-  max-width: 620px;
-  max-height: 85vh;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--line);
-}
-
-.modal-header h3 {
-  margin: 0;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.modal-close {
-  background: none;
-  border: none;
-  color: var(--muted);
-  font-size: var(--fs-2xl);
-  cursor: pointer;
-  padding: 4px;
-  line-height: 1;
-  border-radius: var(--radius-md);
-  transition: all 0.2s ease;
-}
-
-.modal-close:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
 }
 
 .modal-body {
-  padding: 24px;
+  padding: 0;
   overflow-y: auto;
 }
 
@@ -1370,10 +1320,9 @@ onUnmounted(() => {
 .detail-section label {
   display: block;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin-bottom: 8px;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
   font-weight: 500;
 }
 
@@ -1387,13 +1336,13 @@ onUnmounted(() => {
 .detail-value.summary {
   line-height: 1.7;
   padding: 14px 16px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--panel-2);
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
 }
 
 .detail-value.empty {
-  color: var(--muted);
+  color: var(--text-3);
   font-style: italic;
 }
 
@@ -1409,20 +1358,21 @@ onUnmounted(() => {
 }
 
 .btn-regenerate {
-  padding: 6px 14px;
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: var(--text);
+  padding: 5px 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  color: var(--text-2);
   border-radius: var(--radius-lg);
   cursor: pointer;
   font-size: var(--fs-sm);
   font-weight: 500;
-  transition: all 0.25s ease;
+  font-family: inherit;
+  transition: border-color 0.12s, background 0.12s;
 }
 
 .btn-regenerate:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.15);
+  background: var(--hover);
+  border-color: var(--text-3);
 }
 
 .btn-regenerate:disabled {
@@ -1437,9 +1387,9 @@ onUnmounted(() => {
 }
 
 .keyword-tag {
-  padding: 6px 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 5px 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   font-size: var(--fs-sm);
   color: var(--text);
@@ -1449,26 +1399,15 @@ onUnmounted(() => {
 .content-preview {
   font-size: var(--fs-base);
   line-height: 1.7;
-  color: var(--muted);
+  color: var(--text-2);
   padding: 16px;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--panel-2);
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
   max-height: 180px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.btn-small.detail {
-  background: transparent;
-  border-color: rgba(255, 255, 255, 0.1);
-  color: var(--text);
-}
-
-.btn-small.detail:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.15);
 }
 
 /* 单篇索引按钮 loading 态：迷你 spinner + 文字 */
@@ -1482,8 +1421,8 @@ onUnmounted(() => {
   display: inline-block;
   width: 11px;
   height: 11px;
-  border: 1.5px solid rgba(255, 255, 255, 0.25);
-  border-top-color: var(--text);
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
@@ -1492,20 +1431,20 @@ onUnmounted(() => {
   to { transform: rotate(360deg); }
 }
 
-/* 索引进度浮层：顶部非阻塞面板 */
+/* ========== 索引进度浮层：顶部非阻塞面板 ========== */
 .index-progress-panel {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(232, 196, 104, 0.25);
+  background: var(--panel-2);
+  border: 1px solid var(--warn-border);
   border-radius: var(--radius-lg);
   padding: 16px 20px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
   animation: progressFadeIn 0.25s ease;
 }
 
-/* 完成态：边框变绿色，表示索引已结束 */
+/* 完成态：边框变绿，表示索引已结束 */
 .index-progress-panel.completed {
-  border-color: rgba(125, 211, 168, 0.35);
-  background: rgba(125, 211, 168, 0.05);
+  border-color: var(--ok);
+  background: var(--ok-soft);
 }
 
 .progress-header {
@@ -1524,7 +1463,17 @@ onUnmounted(() => {
   color: var(--text);
 }
 
-.progress-icon {
+/* 进行中：琥珀呼吸圆点；完成：绿色对勾 */
+.progress-icon.running {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  animation: indexingPulse 1.2s ease-in-out infinite;
+}
+
+.progress-icon.done {
+  color: var(--ok);
   font-size: var(--fs-md);
   line-height: 1;
 }
@@ -1532,67 +1481,67 @@ onUnmounted(() => {
 .progress-close {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-xl);
   cursor: pointer;
   padding: 0 4px;
   line-height: 1;
   border-radius: var(--radius-md);
-  transition: all 0.2s ease;
+  transition: color 0.12s, background 0.12s;
 }
 
 .progress-close:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hover);
 }
 
 /* 进度条轨道 */
 .progress-bar-track {
   width: 100%;
   height: 6px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--track-off);
   border-radius: var(--radius-xs);
   overflow: hidden;
   margin-bottom: 10px;
 }
 
-/* 进度条填充：进行中为琥珀色渐变，完成态为绿色 */
+/* 进度条填充：进行中琥珀，完成绿 */
 .progress-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, rgba(232, 196, 104, 0.7), rgba(232, 196, 104, 0.95));
+  background: var(--warn);
   border-radius: var(--radius-xs);
   transition: width 0.35s ease;
 }
 
 .progress-bar-fill.done {
-  background: linear-gradient(90deg, rgba(125, 211, 168, 0.7), rgba(125, 211, 168, 0.95));
+  background: var(--ok);
 }
 
 .progress-stats {
   display: flex;
   gap: 16px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin-bottom: 6px;
 }
 
 .progress-stat-item.success {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .progress-stat-item.fail {
-  color: var(--error);
+  color: var(--danger);
 }
 
 /* 当前正在索引的笔记标题：截断过长标题 */
 .progress-current {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   padding-top: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  border-top: 1px solid var(--border-soft);
   margin-top: 4px;
 }
 
@@ -1607,126 +1556,44 @@ onUnmounted(() => {
   }
 }
 
-.confirm-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-overlay);
-  animation: fadeIn 0.2s ease;
-}
-
-.confirm-dialog {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  padding: 24px;
-  min-width: 320px;
-  max-width: 400px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
-  animation: scaleIn 0.2s ease;
-}
-
-.confirm-dialog h4 {
-  margin: 0 0 12px;
+/* 确认对话框挂全局 .modal-overlay / .modal-card.modal-sm / .modal-actions */
+.confirm-message {
   font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.confirm-dialog p {
-  margin: 0 0 24px;
-  font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.6;
+  margin: 0 0 20px;
 }
 
-.confirm-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-}
-
-.confirm-btn {
-  padding: 10px 20px;
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  border: none;
-}
-
-.confirm-btn.cancel {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--muted);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.confirm-btn.cancel:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
-}
-
-.confirm-btn.confirm {
-  background: var(--accent);
-  color: #fff;
-}
-
-.confirm-btn.confirm:hover {
-  filter: brightness(1.1);
-}
-
+/* ========== Toast ========== */
 .toast {
   position: fixed;
   bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--panel);
-  border: 1px solid var(--line);
-  padding: 14px 24px;
+  border: 1px solid var(--border);
+  padding: 13px 22px;
   border-radius: var(--radius-lg);
   font-size: var(--fs-md);
   color: var(--text);
   z-index: var(--z-toast);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
-  animation: slideUp 0.3s ease;
+  box-shadow: var(--shadow-2);
+  animation: toastUp 0.3s ease;
 }
 
 .toast.success {
-  border-left: 3px solid var(--success);
+  border-left: 3px solid var(--ok);
 }
 
 .toast.error {
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--danger);
 }
 
 .toast.info {
   border-left: 3px solid var(--info);
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes slideUp {
+@keyframes toastUp {
   from {
     opacity: 0;
     transform: translateX(-50%) translateY(20px);

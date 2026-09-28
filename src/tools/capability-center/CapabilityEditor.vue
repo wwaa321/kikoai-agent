@@ -734,8 +734,8 @@ async function handleSave() {
   width: 640px;
   max-width: 92vw;
   max-height: 85vh;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
   padding: 24px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
@@ -771,9 +771,9 @@ async function handleSave() {
   width: 34px;
   height: 34px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-md);
   cursor: pointer;
   display: flex;
@@ -783,7 +783,7 @@ async function handleSave() {
 }
 
 .modal-close:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -798,7 +798,7 @@ async function handleSave() {
 .form-section {
   margin-bottom: 20px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .form-section:last-child {
@@ -808,7 +808,7 @@ async function handleSave() {
 .section-title {
   font-size: var(--fs-base);
   font-weight: 500;
-  color: var(--muted);
+  color: var(--text-2);
   margin-bottom: 14px;
   letter-spacing: 0.3px;
 }
@@ -822,7 +822,7 @@ async function handleSave() {
   display: block;
   margin-bottom: 6px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   letter-spacing: 0.3px;
 }
 
@@ -830,8 +830,8 @@ async function handleSave() {
   width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-base);
   font-family: inherit;
@@ -844,7 +844,7 @@ async function handleSave() {
 }
 
 .form-input::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .form-input:disabled {
@@ -856,8 +856,8 @@ async function handleSave() {
   width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-base);
   font-family: inherit;
@@ -872,7 +872,7 @@ async function handleSave() {
 }
 
 .form-textarea::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .form-textarea.code {
@@ -885,7 +885,7 @@ async function handleSave() {
   display: block;
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.4;
   font-weight: normal;
 }
@@ -895,14 +895,14 @@ async function handleSave() {
   margin-bottom: 12px;
   padding: 10px 12px;
   background: var(--chip-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--fs-sm);
 }
 
 .schema-guide details summary {
   cursor: pointer;
-  color: var(--muted);
+  color: var(--text-2);
   user-select: none;
   font-weight: 500;
 }
@@ -970,7 +970,7 @@ async function handleSave() {
   border-radius: var(--radius-lg);
   border: 1px solid rgba(245, 158, 11, 0.4);
   background: rgba(245, 158, 11, 0.1);
-  color: var(--warning);
+  color: var(--warn);
   font-size: var(--fs-base);
   font-family: inherit;
   cursor: pointer;
@@ -1002,13 +1002,13 @@ async function handleSave() {
 .quick-test-result.test-success {
   background: rgba(34, 197, 94, 0.1);
   border: 1px solid rgba(34, 197, 94, 0.3);
-  color: var(--success);
+  color: var(--ok);
 }
 
 .quick-test-result.test-fail {
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.3);
-  color: var(--error);
+  color: var(--danger);
 }
 
 .quick-test-result strong {
@@ -1019,9 +1019,9 @@ async function handleSave() {
   height: 38px;
   padding: 0 18px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   font-family: inherit;
   cursor: pointer;
@@ -1029,7 +1029,7 @@ async function handleSave() {
 }
 
 .btn-cancel:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 

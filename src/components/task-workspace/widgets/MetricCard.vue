@@ -99,16 +99,16 @@ function formatValue(value: string | number): string {
 }
 
 .mc-item {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 14px 16px;
   transition: background 0.15s, border-color 0.15s;
 }
 
 .mc-item:hover {
-  background: var(--hover-bg);
-  border-color: var(--input-border);
+  background: var(--hover);
+  border-color: var(--border);
 }
 
 .mc-header {
@@ -125,7 +125,7 @@ function formatValue(value: string | number): string {
 
 .mc-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -148,7 +148,7 @@ function formatValue(value: string | number): string {
 
 .mc-unit {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .mc-trend {
@@ -172,7 +172,7 @@ function formatValue(value: string | number): string {
 }
 
 .trend-flat {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .trend-value {
@@ -181,7 +181,7 @@ function formatValue(value: string | number): string {
 
 .mc-empty {
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   padding: 32px;
 }

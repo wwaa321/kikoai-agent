@@ -218,8 +218,8 @@ async function onImport() {
 
 .import-btn {
   padding: 8px 16px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
   font-size: var(--fs-base);
@@ -242,7 +242,7 @@ async function onImport() {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .gallery-header h2 {
@@ -258,7 +258,7 @@ async function onImport() {
   justify-content: center;
   padding: 64px 24px;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .empty-icon {
@@ -285,8 +285,8 @@ async function onImport() {
 }
 
 .app-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 16px;
   cursor: pointer;
@@ -296,7 +296,7 @@ async function onImport() {
 }
 
 .app-card:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   border-color: var(--accent);
   transform: translateY(-2px);
 }
@@ -317,7 +317,7 @@ async function onImport() {
 .export-btn {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
@@ -347,7 +347,7 @@ async function onImport() {
 .delete-btn {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   padding: 2px 6px;
   border-radius: var(--radius-sm);
@@ -361,7 +361,7 @@ async function onImport() {
 }
 
 .delete-btn:hover {
-  color: var(--error);
+  color: var(--danger);
   background: rgba(232, 120, 120, 0.1);
 }
 
@@ -378,7 +378,7 @@ async function onImport() {
 
 .app-meta {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   display: flex;
   gap: 4px;
   align-items: center;
@@ -390,7 +390,7 @@ async function onImport() {
 
 .app-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin-top: 4px;
   opacity: 0.7;
 }
@@ -398,7 +398,7 @@ async function onImport() {
 .card-footer {
   margin-top: 12px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .enter-hint {
@@ -421,7 +421,7 @@ async function onImport() {
 }
 
 .modal-card {
-  background: var(--modal-bg);
+  background: var(--panel);
   border-radius: var(--radius-lg);
   width: 90%;
   max-width: 600px;
@@ -440,7 +440,7 @@ async function onImport() {
   justify-content: space-between;
   align-items: center;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .modal-header h3 {
@@ -451,14 +451,14 @@ async function onImport() {
 .modal-close {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   font-size: var(--fs-lg);
 }
 
 .modal-body {
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.7;
   padding: 20px;
 }
@@ -468,7 +468,7 @@ async function onImport() {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .btn-save {

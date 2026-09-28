@@ -132,15 +132,24 @@ const logDetail = ref<LogItem | null>(null);
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
 // ========== 计算属性 ==========
-const directionLabels: Record<string, { label: string; icon: string }> = {
-  inbound: { label: '接收', icon: '📥' },
-  outbound: { label: '发送', icon: '📤' },
+// 方向标签（图标改用模板内联 svg，去 emoji）
+const directionLabels: Record<string, { label: string }> = {
+  inbound: { label: '接收' },
+  outbound: { label: '发送' },
 };
 
+// 状态标签色（令牌语义化：处理中=warn / 已处理=ok / 失败=danger）
 const statusLabels: Record<string, { label: string; color: string }> = {
-  pending: { label: '处理中', color: 'var(--warning)' },
-  processed: { label: '已处理', color: 'var(--success)' },
-  failed: { label: '失败', color: 'var(--error)' },
+  pending: { label: '处理中', color: 'var(--warn)' },
+  processed: { label: '已处理', color: 'var(--ok)' },
+  failed: { label: '失败', color: 'var(--danger)' },
+};
+
+// 状态 → status-pill 语义类映射（ok/danger/running→warn）
+const statusPillClass: Record<string, string> = {
+  pending: 'running',
+  processed: 'ok',
+  failed: 'danger',
 };
 
 const totalProcessed = computed(() => monitorStatus.value.successCount + monitorStatus.value.failCount);
@@ -476,13 +485,14 @@ onUnmounted(() => {
         <h2>通信模块</h2>
       </div>
       <div class="topbar-actions">
+        <!-- 监控开关（chip 语言：运行=ok 实心圆点 / 停止=danger 圆点，去 emoji） -->
         <button
           v-if="activeTab === 'overview'"
           class="btn-monitor"
           :class="{ running: monitorStatus.isRunning }"
           @click="toggleMonitor"
         >
-          {{ monitorStatus.isRunning ? '⏹ 停止监控' : '▶ 启动监控' }}
+          <i></i>{{ monitorStatus.isRunning ? '停止监控' : '启动监控' }}
         </button>
       </div>
     </header>
@@ -498,7 +508,9 @@ onUnmounted(() => {
     <main v-if="activeTab === 'overview'" class="comm-content">
       <!-- 未配置提示 -->
       <div v-if="!hasConfig" class="state-block">
-        <div class="empty-icon">📧</div>
+        <div class="empty-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 7l10 6 10-6"/></svg>
+        </div>
         <p class="empty-title">尚未配置 Email 服务</p>
         <p class="empty-hint">请先完成 Email 配置才能使用通信功能</p>
         <button class="btn-primary" @click="switchTab('config')">前往配置</button>
@@ -507,10 +519,12 @@ onUnmounted(() => {
       <template v-else>
         <!-- 统计卡片区 -->
         <div class="stats-grid">
-          <!-- 监控状态卡片 -->
-          <div class="stat-card">
+          <!-- 监控状态卡片（挂全局 .card 底座，svg 替代 emoji 图标） -->
+          <div class="stat-card card">
             <div class="stat-header">
-              <span class="stat-icon">📡</span>
+              <span class="stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+              </span>
               <span class="stat-title">监控状态</span>
             </div>
             <div class="stat-value" :class="{ running: monitorStatus.isRunning }">
@@ -524,9 +538,11 @@ onUnmounted(() => {
           </div>
 
           <!-- 成功处理卡片 -->
-          <div class="stat-card">
+          <div class="stat-card card">
             <div class="stat-header">
-              <span class="stat-icon">✅</span>
+              <span class="stat-icon ok">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
               <span class="stat-title">成功处理</span>
             </div>
             <div class="stat-value success">{{ monitorStatus.successCount }}</div>
@@ -536,9 +552,11 @@ onUnmounted(() => {
           </div>
 
           <!-- 处理失败卡片 -->
-          <div class="stat-card">
+          <div class="stat-card card">
             <div class="stat-header">
-              <span class="stat-icon">❌</span>
+              <span class="stat-icon danger">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </span>
               <span class="stat-title">处理失败</span>
             </div>
             <div class="stat-value error">{{ monitorStatus.failCount }}</div>
@@ -550,12 +568,16 @@ onUnmounted(() => {
 
         <!-- 快速操作区 -->
         <div class="quick-actions">
-          <button class="action-card" @click="switchTab('config')">
-            <span class="action-icon">⚙️</span>
+          <button class="action-card card card-hover" @click="switchTab('config')">
+            <span class="action-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+            </span>
             <span class="action-label">配置管理</span>
           </button>
-          <button class="action-card" @click="switchTab('logs')">
-            <span class="action-icon">📋</span>
+          <button class="action-card card card-hover" @click="switchTab('logs')">
+            <span class="action-icon">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            </span>
             <span class="action-label">查看日志</span>
           </button>
         </div>
@@ -571,12 +593,16 @@ onUnmounted(() => {
           </div>
           <div v-else class="recent-list">
             <div v-for="log in logs.slice(0, 5)" :key="log.id" class="recent-item" @click="viewLogDetail(log)">
-              <span class="direction-icon">{{ directionLabels[log.direction]?.icon || '📧' }}</span>
+              <!-- 方向图标（inbound=接收下箭头 / outbound=发送上箭头，svg 替代 emoji） -->
+              <span class="direction-icon" :class="log.direction">
+                <svg v-if="log.direction === 'outbound'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+              </span>
               <div class="recent-info">
                 <span class="recent-subject">{{ log.subject }}</span>
                 <div class="recent-meta">
-                  <span class="status-tag" :style="{ color: statusLabels[log.status]?.color }">
-                    {{ statusLabels[log.status]?.label || log.status }}
+                  <span class="status-pill" :class="statusPillClass[log.status] || 'neutral'">
+                    <i></i>{{ statusLabels[log.status]?.label || log.status }}
                   </span>
                   <span class="recent-sender">{{ log.sender }}</span>
                   <span class="recent-time">{{ formatTime(log.created_at) }}</span>
@@ -591,9 +617,9 @@ onUnmounted(() => {
     <!-- ===== Email 配置页 ===== -->
     <main v-else-if="activeTab === 'config'" class="comm-content">
       <div class="config-form">
-        <!-- IMAP 配置区 -->
-        <div class="config-section">
-          <h3 class="section-title">📥 IMAP 配置（接收邮件）</h3>
+        <!-- IMAP 配置区（挂全局 .card 底座） -->
+        <div class="config-section card">
+          <h3 class="section-title">IMAP 配置（接收邮件）</h3>
           <div class="form-row">
             <div class="form-field flex-1">
               <label>服务器地址</label>
@@ -617,24 +643,26 @@ onUnmounted(() => {
                 placeholder="邮箱密码或授权码"
                 class="form-input"
               />
-              <button class="btn-toggle-pw" @click="showImapPassword = !showImapPassword">
-                {{ showImapPassword ? '🙈' : '👁️' }}
+              <!-- 密码可见性切换（眼睛 svg 替代 emoji） -->
+              <button class="btn-toggle-pw" @click="showImapPassword = !showImapPassword" :title="showImapPassword ? '隐藏密码' : '显示密码'">
+                <svg v-if="showImapPassword" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
           <div class="test-section">
-            <button class="btn-test" :disabled="testingImap || !formImapServer" @click="testConnection('imap')">
+            <button class="chip chip-sm" :disabled="testingImap || !formImapServer" @click="testConnection('imap')">
               {{ testingImap ? '测试中...' : '测试 IMAP 连接' }}
             </button>
             <div v-if="imapTestResult" class="test-result" :class="{ success: imapTestResult.success, fail: !imapTestResult.success }">
-              {{ imapTestResult.success ? '✅ 连接成功' : `❌ ${imapTestResult.error}` }}
+              <i class="result-dot"></i>{{ imapTestResult.success ? '连接成功' : imapTestResult.error }}
             </div>
           </div>
         </div>
 
         <!-- SMTP 配置区 -->
-        <div class="config-section">
-          <h3 class="section-title">📤 SMTP 配置（发送邮件）</h3>
+        <div class="config-section card">
+          <h3 class="section-title">SMTP 配置（发送邮件）</h3>
           <div class="form-row">
             <div class="form-field flex-1">
               <label>服务器地址</label>
@@ -658,24 +686,25 @@ onUnmounted(() => {
                 placeholder="邮箱密码或授权码"
                 class="form-input"
               />
-              <button class="btn-toggle-pw" @click="showSmtpPassword = !showSmtpPassword">
-                {{ showSmtpPassword ? '🙈' : '👁️' }}
+              <button class="btn-toggle-pw" @click="showSmtpPassword = !showSmtpPassword" :title="showSmtpPassword ? '隐藏密码' : '显示密码'">
+                <svg v-if="showSmtpPassword" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
           </div>
           <div class="test-section">
-            <button class="btn-test" :disabled="testingSmtp || !formSmtpServer" @click="testConnection('smtp')">
+            <button class="chip chip-sm" :disabled="testingSmtp || !formSmtpServer" @click="testConnection('smtp')">
               {{ testingSmtp ? '测试中...' : '测试 SMTP 连接' }}
             </button>
             <div v-if="smtpTestResult" class="test-result" :class="{ success: smtpTestResult.success, fail: !smtpTestResult.success }">
-              {{ smtpTestResult.success ? '✅ 连接成功' : `❌ ${smtpTestResult.error}` }}
+              <i class="result-dot"></i>{{ smtpTestResult.success ? '连接成功' : smtpTestResult.error }}
             </div>
           </div>
         </div>
 
         <!-- 监控配置区 -->
-        <div class="config-section">
-          <h3 class="section-title">⏱ 监控配置</h3>
+        <div class="config-section card">
+          <h3 class="section-title">监控配置</h3>
           <div class="form-row">
             <div class="form-field flex-1">
               <label>监控频率（秒）</label>
@@ -696,8 +725,8 @@ onUnmounted(() => {
         </div>
 
         <!-- 发件人白名单区 -->
-        <div class="config-section">
-          <h3 class="section-title">🛡 发件人白名单</h3>
+        <div class="config-section card">
+          <h3 class="section-title">发件人白名单</h3>
           <div class="form-field">
             <textarea
               v-model="formAllowedSenders"
@@ -705,13 +734,13 @@ onUnmounted(() => {
               class="form-textarea"
               rows="3"
             ></textarea>
-            <p class="field-hint">⚠️ 建议设置白名单，避免处理恶意邮件</p>
+            <p class="field-hint">建议设置白名单，避免处理恶意邮件</p>
           </div>
         </div>
 
-        <!-- 操作按钮 -->
+        <!-- 操作按钮（挂全局 .btn-save / .chip） -->
         <div class="config-actions">
-          <button class="btn-test-all" :disabled="testingAll" @click="testConnection('all')">
+          <button class="chip" :disabled="testingAll" @click="testConnection('all')">
             {{ testingAll ? '测试中...' : '测试所有连接' }}
           </button>
           <button
@@ -727,33 +756,37 @@ onUnmounted(() => {
 
     <!-- ===== 通信日志页 ===== -->
     <main v-else class="comm-content">
-      <!-- 筛选栏 -->
+      <!-- 筛选栏（select 挂全局 .form-select） -->
       <div class="log-filter-bar">
-        <select v-model="logDirectionFilter" class="filter-select" @change="onLogFilterChange()">
+        <select v-model="logDirectionFilter" class="form-select" @change="onLogFilterChange()">
           <option value="">全部方向</option>
           <option value="inbound">接收</option>
           <option value="outbound">发送</option>
         </select>
-        <select v-model="logStatusFilter" class="filter-select" @change="onLogFilterChange()">
+        <select v-model="logStatusFilter" class="form-select" @change="onLogFilterChange()">
           <option value="">全部状态</option>
           <option value="processed">已处理</option>
           <option value="pending">处理中</option>
           <option value="failed">失败</option>
         </select>
-        <button class="btn-refresh" @click="loadLogs()" title="刷新">↻</button>
+        <button class="icon-btn" @click="loadLogs()" title="刷新">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+        </button>
         <div class="filter-spacer"></div>
         <span class="log-count-label">共 {{ logTotalCount }} 条</span>
         <button
-          class="btn-clear-logs"
+          class="chip chip-sm btn-danger-ghost"
           :disabled="logClearing || logTotalCount === 0"
           @click="clearAllLogs"
         >
-          {{ logClearing ? '清空中...' : '🗑 清空日志' }}
+          {{ logClearing ? '清空中...' : '清空日志' }}
         </button>
       </div>
 
       <div v-if="filteredLogs.length === 0" class="state-block">
-        <div class="empty-icon">📋</div>
+        <div class="empty-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        </div>
         <p class="empty-title">暂无通信日志</p>
         <p class="empty-hint">邮件处理后将在此显示日志记录</p>
       </div>
@@ -762,12 +795,15 @@ onUnmounted(() => {
         <div class="log-list">
           <div v-for="log in filteredLogs" :key="log.id" class="log-card">
             <div class="log-left">
-              <span class="direction-icon">{{ directionLabels[log.direction]?.icon || '📧' }}</span>
+              <span class="direction-icon" :class="log.direction">
+                <svg v-if="log.direction === 'outbound'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+              </span>
               <div class="log-info">
                 <span class="log-subject">{{ log.subject }}</span>
                 <div class="log-meta">
-                  <span class="status-tag" :style="{ color: statusLabels[log.status]?.color }">
-                    {{ statusLabels[log.status]?.label || log.status }}
+                  <span class="status-pill" :class="statusPillClass[log.status] || 'neutral'">
+                    <i></i>{{ statusLabels[log.status]?.label || log.status }}
                   </span>
                   <span class="meta-item">{{ log.direction === 'inbound' ? '来自' : '发至' }}: {{ log.direction === 'inbound' ? log.sender : log.recipient }}</span>
                   <span class="meta-item">{{ formatTime(log.created_at) }}</span>
@@ -775,7 +811,7 @@ onUnmounted(() => {
                 <p v-if="log.error_message" class="log-error">{{ log.error_message }}</p>
               </div>
             </div>
-            <button class="btn-view" @click="viewLogDetail(log)">查看</button>
+            <button class="chip chip-sm" @click="viewLogDetail(log)">查看</button>
           </div>
         </div>
 
@@ -804,11 +840,11 @@ onUnmounted(() => {
       </template>
     </main>
 
-    <!-- ===== Toast 通知 ===== -->
+    <!-- ===== Toast 通知（语义色圆点替代 emoji 图标） ===== -->
     <Teleport to="body">
       <Transition name="toast">
         <div v-if="showToast" class="toast-container" :class="toastType">
-          <span class="toast-icon">{{ toastType === 'success' ? '✅' : toastType === 'error' ? '❌' : 'ℹ️' }}</span>
+          <i class="toast-dot"></i>
           <span class="toast-message">{{ toastMessage }}</span>
         </div>
       </Transition>
@@ -827,7 +863,7 @@ onUnmounted(() => {
             <div class="detail-meta">
               <div class="detail-row">
                 <span class="detail-label">方向</span>
-                <span class="detail-value">{{ directionLabels[logDetail.direction]?.icon }} {{ directionLabels[logDetail.direction]?.label || logDetail.direction }}</span>
+                <span class="detail-value">{{ directionLabels[logDetail.direction]?.label || logDetail.direction }}</span>
               </div>
               <div class="detail-row">
                 <span class="detail-label">状态</span>
@@ -869,7 +905,7 @@ onUnmounted(() => {
             </div>
 
             <div v-if="logDetail.error_message" class="detail-section">
-              <span class="detail-label" style="color: var(--error)">错误信息</span>
+              <span class="detail-label error-label">错误信息</span>
               <p class="detail-text error-text">{{ logDetail.error_message }}</p>
             </div>
           </div>
@@ -884,23 +920,22 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* ========== 布局 ========== */
+/* ========== 布局（TitleBar 让位：padding-top 38px，左右由 App 外壳提供） ========== */
 .communication-view {
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px;
 }
 
-/* ========== 顶部栏 ========== */
+/* ========== 顶部栏（page-title 语言） ========== */
 .comm-topbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 14px 28px 0;
 }
 
 .comm-brand {
@@ -913,12 +948,13 @@ onUnmounted(() => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .comm-brand h2 {
-  font-size: var(--fs-xl);
-  font-weight: 500;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
@@ -928,114 +964,120 @@ onUnmounted(() => {
   gap: 10px;
 }
 
+/* 监控开关（chip 语义语言：圆点指示状态） */
 .btn-monitor {
-  height: 38px;
-  padding: 0 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.25s ease;
+  transition: border-color 0.12s, color 0.12s;
   white-space: nowrap;
 }
 
+.btn-monitor i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+}
+
+/* 运行中：ok 色呼吸点 */
+.btn-monitor.running i {
+  background: var(--ok);
+  animation: kikoPulse 1.6s ease-in-out infinite;
+}
+
 .btn-monitor.running {
-  background: var(--error);
-  border-color: var(--error);
-  color: #fff;
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+/* 呼吸点动画（运行中指示） */
+@keyframes kikoPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .btn-monitor:hover {
-  opacity: 0.88;
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
-/* ========== 标签页 ========== */
+/* ========== 标签页（下划线式，同 heartbeat/设置页语言） ========== */
 .tab-bar {
   flex-shrink: 0;
   display: flex;
   gap: 4px;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 6px 28px 0;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .tab-btn {
-  height: 36px;
-  padding: 0 18px;
-  border-radius: var(--radius-lg);
-  border: 1px solid transparent;
+  padding: 10px 13px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: color 0.12s;
+  white-space: nowrap;
 }
 
 .tab-btn.active {
-  background: var(--hover-bg);
-  border-color: var(--line);
   color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
 }
 
 .tab-btn:hover:not(.active) {
-  color: var(--muted);
+  color: var(--text);
 }
 
 /* ========== 内容区 ========== */
 .comm-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 100px;
+  padding: 16px 0 24px;
 }
 
-/* ========== 状态提示 ========== */
+/* ========== 状态提示（svg 图标 + 令牌化） ========== */
 .state-block {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 60px 0;
-  color: var(--muted);
+  color: var(--text-3);
   gap: 12px;
 }
 
 .empty-icon {
-  font-size: var(--fs-3xl);
-  opacity: 0.6;
+  color: var(--text-3);
+  opacity: 0.7;
 }
 
 .empty-title {
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .empty-hint {
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
 }
 
-.btn-primary {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  margin-top: 8px;
-}
-
-.btn-primary:hover {
-  opacity: 0.88;
-}
-
-/* ========== 统计卡片 ========== */
+/* ========== 统计卡片（挂全局 .card 底座，本地仅布局与语义色） ========== */
 .stats-grid {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
@@ -1044,45 +1086,56 @@ onUnmounted(() => {
 }
 
 .stat-card {
-  background: var(--hover-bg);
-  border-radius: var(--radius-lg);
   padding: 16px;
-  border: 1px solid var(--line);
 }
 
 .stat-header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   margin-bottom: 8px;
 }
 
+/* svg 图标语义色（中性/ok/danger） */
 .stat-icon {
-  font-size: var(--fs-lg);
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+  flex: none;
+}
+
+.stat-icon.ok {
+  color: var(--ok);
+}
+
+.stat-icon.danger {
+  color: var(--danger);
 }
 
 .stat-title {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .stat-value {
+  font-family: var(--mono);
   font-size: var(--fs-2xl);
   font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text);
   margin-bottom: 6px;
 }
 
 .stat-value.running {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .stat-value.success {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .stat-value.error {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .stat-details {
@@ -1090,10 +1143,10 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 2px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
-/* ========== 快速操作 ========== */
+/* ========== 快速操作（挂全局 .card.card-hover） ========== */
 .quick-actions {
   display: flex;
   gap: 12px;
@@ -1106,21 +1159,16 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--hover-bg);
   cursor: pointer;
-  transition: all 0.2s ease;
   font-family: inherit;
   color: var(--text);
 }
 
-.action-card:hover {
-  border-color: var(--accent);
-}
-
 .action-icon {
-  font-size: var(--fs-xl);
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+  flex: none;
 }
 
 .action-label {
@@ -1161,7 +1209,7 @@ onUnmounted(() => {
 .empty-logs {
   text-align: center;
   padding: 24px;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-base);
 }
 
@@ -1176,20 +1224,34 @@ onUnmounted(() => {
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .recent-item:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
+  border-color: var(--text-3);
 }
 
+/* 方向图标（inbound=接收 ok / outbound=发送 accent） */
 .direction-icon {
-  font-size: var(--fs-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
-  margin-top: 2px;
+  margin-top: 1px;
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.direction-icon.outbound {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .recent-info {
@@ -1212,11 +1274,7 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-.status-tag {
-  font-weight: 500;
+  color: var(--text-3);
 }
 
 .recent-sender {
@@ -1229,90 +1287,36 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* ========== 配置表单 ========== */
+/* ========== 配置表单（挂全局 .card/.form-* 底座） ========== */
 .config-form {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .config-section {
-  background: var(--hover-bg);
-  border-radius: var(--radius-lg);
   padding: 18px;
-  border: 1px solid var(--line);
 }
 
+/* 分节标题（card-label 语言） */
 .section-title {
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 500;
-  color: var(--text);
+  color: var(--text-2);
   margin-bottom: 14px;
 }
 
-.form-row {
-  display: flex;
-  gap: 12px;
-}
-
-.form-field {
-  margin-bottom: 12px;
-}
-
+/* 布局修饰（结构样式由全局 .form-row/.form-field 提供） */
 .form-field.flex-1 {
   flex: 1;
 }
 
 .form-field.port-field {
-  width: 100px;
+  width: 110px;
   flex-shrink: 0;
 }
 
-.form-field label {
-  display: block;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-bottom: 4px;
-}
-
-.form-input {
-  width: 100%;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--text);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s;
-  box-sizing: border-box;
-}
-
-.form-input:focus {
-  border-color: var(--accent);
-}
-
-.form-textarea {
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--text);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  outline: none;
-  resize: vertical;
-  transition: border-color 0.2s;
-  box-sizing: border-box;
-}
-
-.form-textarea:focus {
-  border-color: var(--accent);
-}
-
+/* 密码框 + 可见性切换 */
 .password-field {
   position: relative;
 }
@@ -1326,20 +1330,26 @@ onUnmounted(() => {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  align-items: center;
   background: none;
   border: none;
+  color: var(--text-3);
   cursor: pointer;
-  font-size: var(--fs-md);
   padding: 4px;
+}
+
+.btn-toggle-pw:hover {
+  color: var(--text);
 }
 
 .field-hint {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin-top: 4px;
 }
 
-/* 开关 */
+/* 开关（令牌化：track-off/border-soft） */
 .toggle-label {
   display: flex;
   align-items: center;
@@ -1362,14 +1372,14 @@ onUnmounted(() => {
   display: inline-block;
   width: 44px;
   height: 24px;
-  border-radius: var(--radius-lg);
-  background: #3a3a3a;
+  border-radius: 99px;
+  background: var(--track-off);
   position: relative;
   transition: background 0.25s ease;
   flex-shrink: 0;
   vertical-align: middle;
   cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-soft);
 }
 
 .toggle-switch::after {
@@ -1378,7 +1388,7 @@ onUnmounted(() => {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #888;
+  background: var(--panel);
   top: 2px;
   left: 3px;
   transition: all 0.25s ease;
@@ -1396,7 +1406,7 @@ onUnmounted(() => {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
 }
 
-/* 测试区 */
+/* 测试区（按钮挂全局 .chip，结果用语义圆点） */
 .test-section {
   display: flex;
   align-items: center;
@@ -1404,42 +1414,40 @@ onUnmounted(() => {
   margin-top: 4px;
 }
 
-.btn-test {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-test:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.btn-test:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .test-result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.test-result .result-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  display: block;
+  flex: none;
 }
 
 .test-result.success {
-  color: var(--success);
+  color: var(--ok);
+}
+
+.test-result.success .result-dot {
+  background: var(--ok);
 }
 
 .test-result.fail {
-  color: var(--error);
+  color: var(--danger);
 }
 
-/* 操作按钮 */
+.test-result.fail .result-dot {
+  background: var(--danger);
+}
+
+/* 操作按钮区（.btn-save/.chip 全局接管样式） */
 .config-actions {
   display: flex;
   gap: 12px;
@@ -1447,52 +1455,7 @@ onUnmounted(() => {
   padding-top: 8px;
 }
 
-.btn-test-all {
-  height: 40px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-test-all:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.btn-test-all:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-save {
-  height: 40px;
-  padding: 0 24px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.25s;
-}
-
-.btn-save:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.btn-save:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* ========== 日志筛选 ========== */
+/* ========== 日志筛选（select 挂全局 .form-select，按钮挂 .icon-btn/.chip） ========== */
 .log-filter-bar {
   display: flex;
   gap: 10px;
@@ -1500,37 +1463,9 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.filter-select {
-  height: 34px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  outline: none;
-  cursor: pointer;
-}
-
-.btn-refresh {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s;
-}
-
-.btn-refresh:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+/* 覆盖全局 .form-select 的 width:100%，筛选场景按内容自适应 */
+.log-filter-bar .form-select {
+  width: auto;
 }
 
 .filter-spacer {
@@ -1539,30 +1474,23 @@ onUnmounted(() => {
 
 .log-count-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   white-space: nowrap;
 }
 
-.btn-clear-logs {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s;
-  white-space: nowrap;
+/* 清空日志：danger 色幽灵按钮（挂 .chip 基础形态） */
+.btn-danger-ghost {
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
-.btn-clear-logs:hover:not(:disabled) {
-  border-color: var(--error);
-  color: var(--error);
+.btn-danger-ghost:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
-.btn-clear-logs:disabled {
+.btn-danger-ghost:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -1581,28 +1509,28 @@ onUnmounted(() => {
   min-width: 32px;
   height: 32px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
   background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 0.12s, color 0.12s;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .page-btn:hover:not(:disabled):not(.active) {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .page-btn.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--bg);
+  color: #fff;
   font-weight: 500;
 }
 
@@ -1614,7 +1542,7 @@ onUnmounted(() => {
 .page-ellipsis {
   width: 32px;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-md);
   user-select: none;
 }
@@ -1631,13 +1559,14 @@ onUnmounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  transition: background 0.2s;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  transition: background 0.15s, border-color 0.15s;
 }
 
 .log-card:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
+  border-color: var(--text-3);
 }
 
 .log-left {
@@ -1668,7 +1597,7 @@ onUnmounted(() => {
   gap: 8px;
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .meta-item {
@@ -1679,86 +1608,28 @@ onUnmounted(() => {
 
 .log-error {
   font-size: var(--fs-sm);
-  color: var(--error);
+  color: var(--danger);
   margin-top: 4px;
 }
 
-.btn-view {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  flex-shrink: 0;
-  margin-left: 10px;
-  transition: all 0.2s;
-}
-
-.btn-view:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* ========== 弹窗 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-}
-
-.modal-card {
-  background: var(--bg);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--line);
-  width: 90%;
-  max-width: 500px;
-  max-height: 80vh;
+/* ========== 弹窗（挂全局 modal 全套，本地仅覆盖三段式布局） ========== */
+.modal-card.modal-lg {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  padding: 0;
 }
 
-.modal-lg {
-  max-width: 600px;
+.modal-card.modal-lg .modal-header {
+  margin-bottom: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--line);
-}
-
-.modal-header h3 {
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.modal-close {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.modal-close:hover {
-  background: var(--hover-bg);
+.modal-card.modal-lg .modal-actions {
+  margin-top: 0;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border-soft);
 }
 
 .log-detail {
@@ -1782,7 +1653,11 @@ onUnmounted(() => {
 
 .detail-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
+}
+
+.detail-label.error-label {
+  color: var(--danger);
 }
 
 .detail-value {
@@ -1803,9 +1678,9 @@ onUnmounted(() => {
 .detail-content-box {
   margin-top: 4px;
   padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--hover-bg);
-  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
   font-size: var(--fs-base);
   color: var(--text);
   white-space: pre-wrap;
@@ -1820,33 +1695,10 @@ onUnmounted(() => {
 }
 
 .error-text {
-  color: var(--error);
+  color: var(--danger);
 }
 
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 14px 20px;
-  border-top: 1px solid var(--line);
-}
-
-.btn-cancel {
-  height: 36px;
-  padding: 0 18px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-}
-
-/* ========== Toast 通知 ========== */
+/* ========== Toast 通知（语义色圆点） ========== */
 .toast-container {
   position: fixed;
   top: 24px;
@@ -1855,32 +1707,48 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 20px;
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  padding: 10px 18px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
   z-index: var(--z-overlay);
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
   color: var(--text);
   pointer-events: auto;
 }
 
+.toast-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex-shrink: 0;
+  display: block;
+}
+
 .toast-container.success {
-  border-color: var(--success);
+  border-color: var(--ok);
+}
+
+.toast-container.success .toast-dot {
+  background: var(--ok);
 }
 
 .toast-container.error {
-  border-color: var(--error);
+  border-color: var(--danger);
+}
+
+.toast-container.error .toast-dot {
+  background: var(--danger);
 }
 
 .toast-container.info {
   border-color: var(--accent);
 }
 
-.toast-icon {
-  font-size: var(--fs-lg);
-  flex-shrink: 0;
+.toast-container.info .toast-dot {
+  background: var(--accent);
 }
 
 .toast-message {

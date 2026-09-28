@@ -804,7 +804,7 @@ onBeforeUnmount(() => {
 /* 任务标题栏 */
 .wb-header {
   padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -827,7 +827,7 @@ onBeforeUnmount(() => {
   padding: 2px 8px;
   border-radius: var(--radius-lg);
   background: rgba(34, 197, 94, 0.15);
-  color: var(--success);
+  color: var(--ok);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -839,7 +839,7 @@ onBeforeUnmount(() => {
 
 .wb-desc {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0;
   line-height: 1.5;
   /* 保留用户在 TaskCreator 中输入的换行符 */
@@ -882,7 +882,7 @@ onBeforeUnmount(() => {
 
 /* State 面板 */
 .wb-state-panel {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
   flex-shrink: 0;
 }
@@ -908,7 +908,7 @@ onBeforeUnmount(() => {
 
 .wb-toggle-icon {
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .wb-current-phase {
@@ -939,7 +939,7 @@ onBeforeUnmount(() => {
 }
 
 .wb-state-label.completed {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .wb-state-label.current {
@@ -947,7 +947,7 @@ onBeforeUnmount(() => {
 }
 
 .wb-state-label.pending {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .wb-state-items {
@@ -964,7 +964,7 @@ onBeforeUnmount(() => {
 
 .wb-state-tag.completed {
   background: rgba(34, 197, 94, 0.1);
-  color: var(--success);
+  color: var(--ok);
 }
 
 .wb-state-tag.current {
@@ -975,12 +975,12 @@ onBeforeUnmount(() => {
 
 .wb-state-tag.pending {
   background: rgba(107, 114, 128, 0.1);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .wb-state-summary {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   padding: 6px 10px;
   background: rgba(0, 0, 0, 0.03);
   border-radius: var(--radius-md);
@@ -1042,14 +1042,14 @@ onBeforeUnmount(() => {
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: var(--radius-md);
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-base);
 }
 
 .wb-error button {
   border: none;
   background: transparent;
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-lg);
   cursor: pointer;
   padding: 0 4px;
@@ -1062,7 +1062,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-md);
   gap: 4px;
 }
@@ -1104,7 +1104,7 @@ onBeforeUnmount(() => {
 
 .wb-gen-subtext {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0;
 }
 
@@ -1121,16 +1121,16 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 8px 20px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   flex-shrink: 0;
 }
 
 .wb-pager-btn {
   padding: 4px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
   font-size: var(--fs-sm);
@@ -1175,7 +1175,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 2px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
   font-size: var(--fs-sm);
@@ -1215,8 +1215,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   /* 使用 --modal-bg 保证两主题下均不透明，避免底层帧文字透出 */
-  background: var(--modal-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
   z-index: var(--z-popover);
@@ -1227,8 +1227,8 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   font-size: var(--fs-sm);
   font-weight: 600;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
   background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
   flex-shrink: 0;
 }
@@ -1279,7 +1279,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.06);
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   font-weight: 600;
 }
@@ -1333,8 +1333,8 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   padding: 12px 20px;
-  border-top: 1px solid var(--line);
-  background: var(--card-bg);
+  border-top: 1px solid var(--border);
+  background: var(--panel);
   flex-shrink: 0;
 }
 
@@ -1342,7 +1342,7 @@ onBeforeUnmount(() => {
   flex: 1;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
   color: var(--text);
   font-size: var(--fs-base);
@@ -1392,10 +1392,10 @@ onBeforeUnmount(() => {
   width: 360px;
   max-height: 70vh;
   /* 确保完全不透明，避免与帧内容重叠时透出底层内容 */
-  background: var(--card-bg);
+  background: var(--panel);
   /* 双重保障：即使 --card-bg 未定义或半透明，也用 solid 覆盖 */
   background-color: #ffffff;
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
   z-index: var(--z-popover);
@@ -1410,7 +1410,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
   flex-shrink: 0;
 }
@@ -1454,14 +1454,14 @@ onBeforeUnmount(() => {
 }
 
 .wb-progress-done {
-  color: var(--success);
+  color: var(--ok);
   font-weight: 500;
 }
 
 .wb-progress-close {
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-xl);
   cursor: pointer;
   padding: 0 4px;
@@ -1502,10 +1502,10 @@ onBeforeUnmount(() => {
 
 /* 轮次开始 */
 .wb-entry-round {
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   padding: 6px 0 2px;
-  border-top: 1px dashed var(--line);
+  border-top: 1px dashed var(--border);
   margin-top: 4px;
 }
 
@@ -1535,7 +1535,7 @@ onBeforeUnmount(() => {
 }
 
 .wb-entry-tool-args {
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1550,15 +1550,15 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 2px 0 2px 20px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .wb-entry-result.success .wb-entry-bullet {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .wb-entry-result.error .wb-entry-bullet {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .wb-entry-result-text {
@@ -1577,7 +1577,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 6px 0;
   font-weight: 600;
-  color: var(--success);
+  color: var(--ok);
 }
 
 .wb-entry-bullet.frame {
@@ -1591,16 +1591,16 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 8px 0;
   font-weight: 600;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   margin-top: 4px;
 }
 
 .wb-entry-finished.success {
-  color: var(--success);
+  color: var(--ok);
 }
 
 .wb-entry-finished.error {
-  color: var(--error);
+  color: var(--danger);
 }
 
 /* 滑出动画 */
@@ -1627,14 +1627,14 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: var(--z-max);
+  z-index: var(--z-modal);
 }
 
 .wb-confirm-dialog {
   /* 使用 --modal-bg（两主题下均不透明：暗色 #17191c / 亮色 #ffffff），
      避免 --card-bg（半透明 rgba 0.02/0.03）导致底层帧文字透出 */
-  background: var(--modal-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 24px;
   min-width: 320px;
@@ -1664,7 +1664,7 @@ onBeforeUnmount(() => {
 }
 
 .wb-confirm-btn.cancel {
-  border: 1px solid var(--card-border);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
 }
@@ -1675,7 +1675,7 @@ onBeforeUnmount(() => {
 
 .wb-confirm-btn.confirm {
   border: none;
-  background: var(--success);
+  background: var(--ok);
   color: #fff;
 }
 

@@ -83,8 +83,8 @@ function onImgError(e: Event) {
 
 <style scoped>
 .tw-info-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 16px;
   overflow: hidden;
@@ -129,11 +129,11 @@ function onImgError(e: Event) {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fs-base);
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
 }
 
 .ic-attrs tr {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .ic-attrs tr:last-child {
@@ -142,7 +142,7 @@ function onImgError(e: Event) {
 
 .ic-attr-label {
   padding: 8px 12px 8px 0;
-  color: var(--muted);
+  color: var(--text-2);
   width: 40%;
   white-space: nowrap;
   vertical-align: top;

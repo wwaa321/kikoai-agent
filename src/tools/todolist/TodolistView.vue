@@ -249,7 +249,8 @@ onMounted(() => {
       </div>
       <div class="topbar-actions">
         <div class="search-box">
-          <span class="search-icon">⌘</span>
+          <!-- 搜索图标：与 HistoryView 同款 svg 放大镜（替换旧 ⌘ 字符） -->
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
           <input
             v-model="searchQuery"
             type="text"
@@ -282,7 +283,7 @@ onMounted(() => {
           <small>进行中</small>
           <h2>{{ inProgressCount }}</h2>
         </div>
-        <span class="stat-icon">⌛</span>
+        <span class="stat-icon">⧗</span>
       </div>
     </section>
 
@@ -337,7 +338,7 @@ onMounted(() => {
         <div
           v-for="todo in filteredTodos"
           :key="todo.id"
-          class="todo-item"
+          class="todo-item card card-hover"
           :class="{ completed: todo.is_completed }"
         >
           <button
@@ -360,15 +361,15 @@ onMounted(() => {
               </span>
               <span v-if="todo.category" class="tag tag-category">{{ todo.category }}</span>
               <span v-if="todo.due_date" class="time">
-                📅 {{ formatDueDate(todo.due_date) }}
+                {{ formatDueDate(todo.due_date) }}
               </span>
               <span v-else class="time">{{ formatTime(todo.created_at) }}</span>
             </div>
           </div>
 
           <div class="todo-actions">
-            <button class="action-btn" @click="editTodo(todo)" title="编辑">✎</button>
-            <button class="action-btn" @click="deleteTodo(todo.id)" title="删除">✕</button>
+            <button class="icon-btn" @click="editTodo(todo)" title="编辑">✎</button>
+            <button class="icon-btn danger" @click="deleteTodo(todo.id)" title="删除">✕</button>
           </div>
         </div>
       </div>
@@ -448,17 +449,18 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px; /* TitleBar 38px 浮层让位（阶段2 定律） */
 }
 
 /* ========== 顶部栏 ========== */
+/* 页头范式（阶段3 定型）：padding 20px 0 14px，左右 28px 由 App main-content 提供 */
 .topbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .brand {
@@ -471,7 +473,7 @@ onMounted(() => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .brand h2 {
@@ -493,15 +495,14 @@ onMounted(() => {
   height: 38px;
   padding: 0 14px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   gap: 8px;
   width: 200px;
 }
 
-.search-icon {
-  color: var(--muted);
-  font-size: var(--fs-base);
+.search-box svg {
+  color: var(--text-3);
   flex-shrink: 0;
 }
 
@@ -517,7 +518,7 @@ onMounted(() => {
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 新建按钮：T1-5 起接入全局 .btn-primary（components.css） ========== */
@@ -527,8 +528,8 @@ onMounted(() => {
   flex-shrink: 0;
   display: flex;
   gap: 14px;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
 }
 
 /* ========== 统计卡：视觉底座由全局 .card 提供，此处仅布局 ========== */
@@ -541,7 +542,7 @@ onMounted(() => {
 }
 
 .stat-card small {
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-sm);
 }
 
@@ -554,7 +555,7 @@ onMounted(() => {
 
 .stat-icon {
   font-size: var(--fs-xl);
-  color: var(--muted);
+  color: var(--text-3);
   opacity: 0.5;
 }
 
@@ -563,8 +564,8 @@ onMounted(() => {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  padding: 14px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--border);
   gap: 8px;
   overflow-x: auto;
 }
@@ -575,32 +576,12 @@ onMounted(() => {
 .content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 100px;
+  padding: 20px 0 100px;
 }
 
-/* ========== 状态提示（加载态；空状态已接入全局 .empty-state） ========== */
-.state-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 0;
-  color: var(--muted);
-  gap: 12px;
-}
-
-.loading-spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
+/* ========== 状态提示 ========== */
+/* 加载态与空状态：T4-2 起接入全局 .state-block / .loading-spinner /
+   .empty-state（components.css） */
 
 /* ========== 待办列表 ========== */
 .todo-list {
@@ -610,21 +591,19 @@ onMounted(() => {
 }
 
 /* ========== 待办项 ========== */
+/* 视觉底座由全局 .card + .card-hover 提供，此处仅布局与上浮动效 */
 .todo-item {
   min-height: 80px;
   border-radius: var(--radius-2xl);
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
   padding: 20px;
   display: flex;
   align-items: flex-start;
   gap: 16px;
-  transition: all 0.25s ease;
+  transition: transform 0.25s ease;
 }
 
 .todo-item:hover {
   transform: translateY(-2px);
-  background: var(--hover-bg);
 }
 
 /* ========== 复选框 ========== */
@@ -632,7 +611,7 @@ onMounted(() => {
   width: 24px;
   height: 24px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--text-3);
   background: transparent;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -644,17 +623,14 @@ onMounted(() => {
   padding: 0;
 }
 
-:root[data-theme="light"] .checkbox {
-  border-color: rgba(0, 0, 0, 0.16);
-}
-
 .checkbox.checked {
   background: var(--accent);
   border-color: transparent;
 }
 
+/* 选中勾：accent 实心底配白字（与实心按钮同语言） */
 .check-mark {
-  color: var(--bg);
+  color: #fff;
   font-size: var(--fs-base);
   font-weight: 600;
 }
@@ -687,19 +663,16 @@ onMounted(() => {
 }
 
 /* ========== 标签 ========== */
+/* 优先级/分类标签：语义色令牌化（低=成功/中=警告/高=危险/分类=强调） */
 .tag {
   height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-full);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--chip-bg);
   display: inline-flex;
   align-items: center;
   font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-:root[data-theme="light"] .tag {
-  background: rgba(0, 0, 0, 0.05);
+  color: var(--text-2);
 }
 
 .tag-normal {
@@ -707,43 +680,27 @@ onMounted(() => {
 }
 
 .tag-low {
-  color: #34c759;
-  background: rgba(52, 199, 89, 0.1);
-}
-
-:root[data-theme="light"] .tag-low {
-  background: rgba(52, 199, 89, 0.08);
+  color: var(--ok);
+  background: var(--ok-soft);
 }
 
 .tag-mid {
-  color: #ff9500;
-  background: rgba(255, 149, 0, 0.1);
-}
-
-:root[data-theme="light"] .tag-mid {
-  background: rgba(255, 149, 0, 0.08);
+  color: var(--warn);
+  background: var(--warn-bg);
 }
 
 .tag-high {
-  color: var(--error);
-  background: rgba(255, 59, 48, 0.1);
-}
-
-:root[data-theme="light"] .tag-high {
-  background: rgba(255, 59, 48, 0.08);
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .tag-category {
   color: var(--accent);
-  background: rgba(214, 208, 196, 0.08);
-}
-
-:root[data-theme="light"] .tag-category {
-  background: rgba(140, 123, 103, 0.08);
+  background: var(--accent-soft);
 }
 
 .time {
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-sm);
 }
 
@@ -754,25 +711,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-.action-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.action-btn:hover {
-  background: var(--hover-bg);
-  color: var(--error);
-}
+/* 操作钮：T4-2 起接入全局 .icon-btn / .icon-btn.danger（components.css） */
 
 /* ========== FAB ========== */
 .fab {
@@ -784,19 +723,16 @@ onMounted(() => {
   border-radius: var(--radius-xl);
   border: none;
   background: var(--accent);
-  color: var(--bg);
+  color: #fff;
   font-size: var(--fs-2xl);
   cursor: pointer;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+  /* 强调色光晕投影（rgba 组合令牌，两主题自适应，无需 light 特判） */
+  box-shadow: 0 8px 24px rgba(var(--accent-rgb), 0.4);
   transition: all 0.25s ease;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: var(--z-dropdown);
-}
-
-:root[data-theme="light"] .fab {
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
 }
 
 .fab:hover {

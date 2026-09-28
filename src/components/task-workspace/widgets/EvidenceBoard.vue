@@ -137,7 +137,7 @@ const LEVEL_LABELS: Record<string, string> = {
   display: flex;
   gap: 8px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 .eb-stat {
@@ -160,15 +160,15 @@ const LEVEL_LABELS: Record<string, string> = {
 }
 
 .eb-stat-neutral {
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
   border-color: var(--chip-border);
 }
 
 /* 证据卡 */
 .eb-item {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 12px 16px 12px 20px;
   position: relative;
@@ -194,7 +194,7 @@ const LEVEL_LABELS: Record<string, string> = {
 }
 
 .eb-item-neutral::before {
-  background: var(--muted);
+  background: var(--text-2);
 }
 
 .eb-claim {
@@ -211,7 +211,7 @@ const LEVEL_LABELS: Record<string, string> = {
   font-size: var(--fs-base);
   color: var(--secondary);
   line-height: 1.6;
-  border-left: 2px solid var(--line);
+  border-left: 2px solid var(--border);
   word-break: break-word;
 }
 
@@ -245,13 +245,13 @@ const LEVEL_LABELS: Record<string, string> = {
 }
 
 .eb-badge-neutral {
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
   border-color: var(--chip-border);
 }
 
 .eb-badge-plain {
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
   border-color: var(--chip-border);
 }
@@ -259,11 +259,11 @@ const LEVEL_LABELS: Record<string, string> = {
 .eb-source {
   margin-top: 8px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   word-break: break-word;
 }
 
 .eb-page {
-  color: var(--muted);
+  color: var(--text-2);
 }
 </style>

@@ -75,12 +75,13 @@ const frequencyLabels: Record<string, string> = {
   monthly: '每月',
 };
 
-const statusLabels: Record<string, { label: string; icon: string; color: string }> = {
-  pending: { label: '待执行', icon: '⏳', color: 'var(--muted)' },
-  running: { label: '执行中', icon: '🔄', color: 'var(--accent)' },
-  success: { label: '成功', icon: '✅', color: 'var(--success)' },
-  failed: { label: '失败', icon: '❌', color: 'var(--error)' },
-  timeout: { label: '超时', icon: '⏱️', color: 'var(--warning)' },
+// 日志状态标签：pill 类映射全局 .status-pill 语义色（ok/neutral/running/danger）
+const statusLabels: Record<string, { label: string; pill: string }> = {
+  pending: { label: '待执行', pill: 'neutral' },
+  running: { label: '执行中', pill: 'running' },
+  success: { label: '成功', pill: 'ok' },
+  failed: { label: '失败', pill: 'danger' },
+  timeout: { label: '超时', pill: 'danger' },
 };
 
 const filteredLogs = computed(() => {
@@ -307,7 +308,7 @@ onUnmounted(() => {
         <h2>定时任务</h2>
       </div>
       <div class="topbar-actions">
-        <button v-if="activeTab === 'tasks'" class="btn-create" @click="openForm">+ 新建</button>
+        <button v-if="activeTab === 'tasks'" class="btn-primary" @click="openForm">+ 新建</button>
       </div>
     </header>
 
@@ -332,14 +333,14 @@ onUnmounted(() => {
         <p>加载中...</p>
       </div>
 
-      <div v-else-if="tasks.length === 0" class="state-block">
-        <div class="empty-icon">⏰</div>
-        <p class="empty-title">暂无定时任务</p>
-        <p class="empty-hint">点击右上角按钮创建第一个定时任务</p>
+      <div v-else-if="tasks.length === 0" class="empty-state">
+        <div class="face">·︿·</div>
+        <p class="title">暂无定时任务</p>
+        <p class="hint">点击右上角按钮创建第一个定时任务</p>
       </div>
 
       <div v-else class="task-list">
-        <div v-for="task in tasks" :key="task.id" class="task-card">
+        <div v-for="task in tasks" :key="task.id" class="task-card card card-hover">
           <div class="card-top">
             <div class="card-meta">
               <span class="freq-badge">{{ frequencyLabels[task.frequency] || task.frequency }}</span>
@@ -350,8 +351,8 @@ onUnmounted(() => {
                 <input type="checkbox" :checked="!!task.is_enabled" @change="toggleTaskEnabled(task)" />
                 <span class="toggle-slider"></span>
               </label>
-              <button class="action-btn" @click="editTask(task)" title="编辑">✎</button>
-              <button class="action-btn delete" @click="deleteTask(task.id)" title="删除">✕</button>
+              <button class="icon-btn" @click="editTask(task)" title="编辑">✎</button>
+              <button class="icon-btn danger" @click="deleteTask(task.id)" title="删除">✕</button>
             </div>
           </div>
 
@@ -360,7 +361,7 @@ onUnmounted(() => {
 
           <div class="card-footer">
             <span class="card-time">
-              ⏱ 下次: {{ formatNextRun(task.next_run_at) }}
+              下次: {{ formatNextRun(task.next_run_at) }}
             </span>
             <span v-if="task.last_run_at" class="card-time">
               上次: {{ formatTime(task.last_run_at) }}
@@ -383,7 +384,8 @@ onUnmounted(() => {
           <option value="timeout">超时</option>
         </select>
         <div class="search-box">
-          <span class="search-icon">🔍</span>
+          <!-- 搜索图标：与 HistoryView 同款 svg 放大镜（替换旧 🔍 emoji） -->
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
           <input
             v-model="logKeyword"
             type="text"
@@ -395,16 +397,18 @@ onUnmounted(() => {
         <button class="btn-refresh" @click="loadLogs()" title="刷新">↻</button>
       </div>
 
-      <div v-if="filteredLogs.length === 0" class="state-block">
-        <div class="empty-icon">📋</div>
-        <p class="empty-title">暂无执行日志</p>
-        <p class="empty-hint">任务执行后将在此显示日志记录</p>
+      <div v-if="filteredLogs.length === 0" class="empty-state">
+        <div class="face">·︿·</div>
+        <p class="title">暂无执行日志</p>
+        <p class="hint">任务执行后将在此显示日志记录</p>
       </div>
 
       <div v-else class="log-list">
-        <div v-for="log in filteredLogs" :key="log.id" class="log-card">
+        <div v-for="log in filteredLogs" :key="log.id" class="log-card card card-hover">
           <div class="log-left">
-            <span class="status-icon">{{ statusLabels[log.status]?.icon || '❓' }}</span>
+            <span class="status-pill" :class="statusLabels[log.status]?.pill || 'neutral'">
+              <i></i>{{ statusLabels[log.status]?.label || log.status }}
+            </span>
             <div class="log-info">
               <span class="log-title">{{ log.task_title }}</span>
               <div class="log-meta">
@@ -415,7 +419,7 @@ onUnmounted(() => {
               <p v-if="log.error" class="log-error">{{ log.error }}</p>
             </div>
           </div>
-          <button class="btn-view" @click="viewLogDetail(log)">查看</button>
+          <button class="chip btn-view" @click="viewLogDetail(log)">查看</button>
         </div>
       </div>
     </main>
@@ -496,8 +500,8 @@ onUnmounted(() => {
               </div>
               <div class="detail-row">
                 <span class="detail-label">状态</span>
-                <span class="detail-value" :style="{ color: statusLabels[logDetail.status]?.color || 'var(--text)' }">
-                  {{ statusLabels[logDetail.status]?.icon }} {{ statusLabels[logDetail.status]?.label || logDetail.status }}
+                <span class="status-pill" :class="statusLabels[logDetail.status]?.pill || 'neutral'">
+                  <i></i>{{ statusLabels[logDetail.status]?.label || logDetail.status }}
                 </span>
               </div>
               <div class="detail-row">
@@ -545,17 +549,18 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px; /* TitleBar 38px 浮层让位（阶段2 定律） */
 }
 
 /* ========== 顶部栏 ========== */
+/* 页头范式（阶段3 定型）：padding 20px 0 14px，左右 28px 由 App main-content 提供 */
 .scheduler-topbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .scheduler-brand {
@@ -568,7 +573,7 @@ onUnmounted(() => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .scheduler-brand h2 {
@@ -583,33 +588,15 @@ onUnmounted(() => {
   gap: 10px;
 }
 
-.btn-create {
-  height: 38px;
-  padding: 0 16px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  white-space: nowrap;
-}
-
-.btn-create:hover {
-  opacity: 0.88;
-  transform: translateY(-1px);
-}
+/* 新建按钮：T4-3 起接入全局 .btn-primary（components.css） */
 
 /* ========== 标签页 ========== */
 .tab-bar {
   flex-shrink: 0;
   display: flex;
   gap: 4px;
-  padding: 12px 24px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .tab-btn {
@@ -618,7 +605,7 @@ onUnmounted(() => {
   border-radius: var(--radius-lg);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   font-family: inherit;
   cursor: pointer;
@@ -626,59 +613,21 @@ onUnmounted(() => {
 }
 
 .tab-btn.active {
-  background: var(--hover-bg);
-  border-color: var(--line);
+  background: var(--hover);
+  border-color: var(--border);
   color: var(--text);
-}
-
-.tab-btn:hover:not(.active) {
-  color: var(--muted);
 }
 
 /* ========== 内容区 ========== */
 .scheduler-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px 100px;
+  padding: 20px 0 100px;
 }
 
 /* ========== 状态提示 ========== */
-.state-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 0;
-  color: var(--muted);
-  gap: 12px;
-}
-
-.empty-icon {
-  font-size: var(--fs-3xl);
-  opacity: 0.6;
-}
-
-.empty-title {
-  font-size: var(--fs-md);
-  color: var(--muted);
-}
-
-.empty-hint {
-  font-size: var(--fs-base);
-}
-
-.loading-spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--line);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
+/* 加载态与空状态：T4-3 起接入全局 .state-block / .loading-spinner /
+   .empty-state（components.css） */
 
 /* ========== 任务列表 ========== */
 .task-list {
@@ -687,18 +636,15 @@ onUnmounted(() => {
   gap: 12px;
 }
 
+/* 视觉底座由全局 .card + .card-hover 提供，此处仅布局与上浮动效 */
 .task-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
   border-radius: var(--radius-xl);
   padding: 18px;
-  transition: all 0.25s ease;
+  transition: transform 0.25s ease;
 }
 
 .task-card:hover {
   transform: translateY(-1px);
-  background: var(--hover-bg);
-  border-color: var(--line);
 }
 
 .card-top {
@@ -734,7 +680,7 @@ onUnmounted(() => {
   font-size: var(--fs-sm);
   display: flex;
   align-items: center;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .card-actions {
@@ -743,29 +689,7 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.action-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.action-btn:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.action-btn.delete:hover {
-  color: var(--error);
-}
+/* 卡片操作钮：T4-3 起接入全局 .icon-btn / .icon-btn.danger（components.css） */
 
 .card-title {
   font-size: var(--fs-lg);
@@ -782,7 +706,7 @@ onUnmounted(() => {
 
 .card-instruction {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.6;
   word-break: break-word;
   display: -webkit-box;
@@ -800,10 +724,12 @@ onUnmounted(() => {
 
 .card-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ========== 开关组件 ========== */
+/* label.toggle-switch 为 input checkbox 结构（与全局 span.switch 元素隔离，
+   阶段1 决策保留 input 结构），此处仅令牌化颜色（规范 5.1 语言） */
 .toggle-switch {
   position: relative;
   display: inline-block;
@@ -818,12 +744,13 @@ onUnmounted(() => {
   height: 0;
 }
 
+/* 滑块轨道：关闭 --track-off / 开启 --accent，白圆滑块 */
 .toggle-slider {
   position: absolute;
   inset: 0;
-  background-color: var(--input-border);
-  transition: 0.3s;
-  border-radius: var(--radius-2xl);
+  background-color: var(--track-off);
+  transition: 0.15s;
+  border-radius: var(--radius-full);
 }
 
 .toggle-slider::before {
@@ -833,9 +760,10 @@ onUnmounted(() => {
   width: 16px;
   left: 3px;
   bottom: 3px;
-  background-color: var(--muted);
-  transition: 0.3s;
+  background-color: #fff;
+  transition: 0.15s;
   border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
 .toggle-switch input:checked + .toggle-slider {
@@ -844,7 +772,6 @@ onUnmounted(() => {
 
 .toggle-switch input:checked + .toggle-slider::before {
   transform: translateX(16px);
-  background-color: var(--bg);
 }
 
 /* ========== 日志筛选栏 ========== */
@@ -859,8 +786,8 @@ onUnmounted(() => {
   height: 36px;
   padding: 0 12px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
   color: var(--text);
   font-size: var(--fs-base);
   font-family: inherit;
@@ -870,7 +797,7 @@ onUnmounted(() => {
 }
 
 .filter-select:focus {
-  border-color: var(--accent);
+  border-color: var(--text-3);
 }
 
 .search-box {
@@ -880,13 +807,13 @@ onUnmounted(() => {
   height: 36px;
   padding: 0 12px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   gap: 8px;
 }
 
-.search-icon {
-  font-size: var(--fs-sm);
+.search-box svg {
+  color: var(--text-3);
   flex-shrink: 0;
 }
 
@@ -902,16 +829,17 @@ onUnmounted(() => {
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
+/* 工具条刷新钮：36px 描边方块（与筛选下拉同高，区别于纯 hover 操作钮） */
 .btn-refresh {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--muted);
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--text-2);
   font-size: var(--fs-lg);
   cursor: pointer;
   display: flex;
@@ -921,7 +849,7 @@ onUnmounted(() => {
 }
 
 .btn-refresh:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -932,20 +860,13 @@ onUnmounted(() => {
   gap: 8px;
 }
 
+/* 视觉底座由全局 .card + .card-hover 提供，此处仅布局 */
 .log-card {
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 14px 16px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
-  transition: all 0.2s ease;
-}
-
-.log-card:hover {
-  background: var(--hover-bg);
-  border-color: var(--line);
 }
 
 .log-left {
@@ -956,11 +877,8 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-.status-icon {
-  font-size: var(--fs-lg);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
+/* 状态徽章：T4-3 起接入全局 .status-pill（components.css），
+   状态色由 statusLabels.pill 映射（ok/neutral/running/danger） */
 
 .log-info {
   flex: 1;
@@ -983,12 +901,12 @@ onUnmounted(() => {
 
 .meta-item {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .log-error {
   font-size: var(--fs-sm);
-  color: var(--error);
+  color: var(--danger);
   margin-top: 6px;
   word-break: break-word;
   display: -webkit-box;
@@ -997,232 +915,30 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+/* 查看按钮：视觉走全局 .chip，此处仅布局属性 */
 .btn-view {
   flex-shrink: 0;
-  height: 30px;
-  padding: 0 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
   margin-left: 12px;
 }
 
-.btn-view:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
+/* ========== 模态框 / 表单 / 模态按钮 ==========
+   T4-3 起接入全局公共类（src/styles/components.css）：
+   .modal-overlay / .modal-card(.modal-lg) / .modal-header / .modal-close /
+   .modal-body / .modal-actions / .form-* / .btn-cancel / .btn-save */
 
-/* ========== 模态框 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-sticky);
-  animation: fadeIn 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
+/* 本地表单卡为多字段长表单：覆盖全局默认宽度并限高滚动 */
 .modal-card {
   width: 520px;
-  max-width: 92vw;
   max-height: 85vh;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
-  padding: 24px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  animation: slideUp 0.25s ease;
   overflow-y: auto;
 }
 
-:root[data-theme="light"] .modal-card {
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
-}
-
-.modal-lg {
-  width: 640px;
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.modal-header h3 {
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.modal-close {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.modal-close:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-/* ========== 表单 ========== */
-.form-field {
-  margin-bottom: 16px;
-}
-
-.form-field label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  letter-spacing: 0.3px;
-}
-
-.form-row {
-  display: flex;
-  gap: 12px;
-}
-
-.form-field-half {
-  flex: 1;
-}
-
-.form-input {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s ease;
-}
-
-.form-input:focus {
-  border-color: var(--accent);
-}
-
-.form-input::placeholder {
-  color: var(--muted);
-}
-
+/* select 下拉箭头：appearance:none 后的原生箭头补偿（本地增强，不上提全局） */
 .form-select {
-  cursor: pointer;
-  appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
   padding-right: 32px;
-}
-
-.form-textarea {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  resize: vertical;
-  min-height: 100px;
-  line-height: 1.7;
-  transition: border-color 0.2s ease;
-}
-
-.form-textarea:focus {
-  border-color: var(--accent);
-}
-
-.form-textarea::placeholder {
-  color: var(--muted);
-}
-
-/* ========== 模态框按钮 ========== */
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.btn-cancel {
-  height: 38px;
-  padding: 0 18px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.btn-save {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-save:hover {
-  opacity: 0.88;
-}
-
-.btn-save:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 /* ========== 日志详情 ========== */
@@ -1243,7 +959,7 @@ onUnmounted(() => {
 
 .detail-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   white-space: nowrap;
   line-height: 1.8;
 }
@@ -1261,9 +977,9 @@ onUnmounted(() => {
   margin-top: 6px;
   padding: 12px;
   border-radius: var(--radius-lg);
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.15);
-  color: var(--error);
+  background: var(--danger-soft);
+  border: 1px solid var(--error-border);
+  color: var(--danger);
   font-size: var(--fs-base);
   line-height: 1.6;
   word-break: break-word;
@@ -1277,8 +993,8 @@ onUnmounted(() => {
   margin-top: 6px;
   padding: 14px;
   border-radius: var(--radius-lg);
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   color: var(--text);
   font-size: var(--fs-base);
   line-height: 1.8;
