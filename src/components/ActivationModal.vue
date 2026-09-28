@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, computed, onBeforeUnmount } from 'vue';
 import { useUserStore } from '../store/user';
 
@@ -39,15 +39,15 @@ onBeforeUnmount(() => {
 
 const handleActivate = async () => {
   if (!activationCode.value.trim()) return;
-  
+
   isActivating.value = true;
   message.value = '';
-  
+
   try {
     const result = await userStore.activate(activationCode.value.trim());
     message.value = result.message;
     messageType.value = result.success ? 'success' : 'error';
-    
+
     if (result.success) {
       closeTimer = setTimeout(() => {
         close();
@@ -69,10 +69,11 @@ const statusText = computed(() => {
 </script>
 
 <template>
+  <!-- 阶段3（T3-2）：接入阶段1通用模态样式包（modal-overlay + modal-card modal-sm） -->
   <div v-if="modelValue" class="modal-overlay" @click.self="close">
-    <div class="modal-content">
-      <button class="close-btn" @click="close">×</button>
-      
+    <div class="modal-card modal-sm activation-card">
+      <button class="close-btn icon-btn" @click="close" title="关闭">×</button>
+
       <div class="header">
         <h2>激活 KikoAI Agent</h2>
         <p class="status-badge" :class="userStore.licenseStatus">{{ statusText }}</p>
@@ -83,17 +84,18 @@ const statusText = computed(() => {
           <p class="description">
             获取激活码以解锁所有高级功能，包括 Agent 智能体、插件系统和记忆库。
           </p>
-          
+
           <div class="input-group">
-            <input 
-              v-model="activationCode" 
-              type="text" 
+            <input
+              v-model="activationCode"
+              type="text"
+              class="form-input"
               placeholder="请输入您的激活码"
               :disabled="isActivating"
               @keyup.enter="handleActivate"
             />
-            <button 
-              class="activate-btn" 
+            <button
+              class="activate-btn btn-save"
               :disabled="isActivating || !activationCode"
               @click="handleActivate"
             >
@@ -108,7 +110,7 @@ const statusText = computed(() => {
             <a href="http://www.moaono.com/ai-assistant" target="_blank">点击此处获取</a>
           </div>
         </div>
-        
+
         <div v-else class="success-state">
           <div class="icon">👑</div>
           <p>您已经是高级用户，感谢您的支持！</p>
@@ -119,40 +121,25 @@ const statusText = computed(() => {
 </template>
 
 <style scoped>
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: var(--z-modal);
-}
+/* ============================================================
+   阶段3（T3-2）· 接入公共组件类：
+   - 容器：全局 .modal-overlay / .modal-card.modal-sm
+   - 关闭键：全局 .icon-btn（本地仅定位）
+   - 输入：全局 .form-input · 主行动：全局 .btn-save
+   - 状态徽章 / 提示文案颜色全部令牌化
+     （旧紫/金硬编码 → --purple/--warn 语义族）
+   ============================================================ */
 
-.modal-content {
-  background: var(--bg);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  width: 450px;
-  max-width: 90%;
-  padding: 24px;
-  position: relative;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+/* 激活卡内容窄列 */
+.activation-card {
+  padding-bottom: 28px;
 }
 
 .close-btn {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  background: none;
-  border: none;
-  color: var(--muted);
-  font-size: var(--fs-2xl);
-  cursor: pointer;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
 }
 
 .header {
@@ -165,35 +152,35 @@ const statusText = computed(() => {
   color: var(--text);
 }
 
+/* 状态徽章：暖纸语义色（active 金 warn / trial 紫 / expired 红 danger） */
 .status-badge {
   display: inline-block;
   padding: 4px 12px;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-full);
   font-size: var(--fs-md);
   font-weight: 500;
-  background: var(--panel);
-  color: var(--muted);
+  background: var(--panel-2);
+  color: var(--text-2);
 }
 
 .status-badge.active {
-  background: rgba(255, 215, 0, 0.15);
-  color: var(--warning);
-  border: 1px solid rgba(255, 215, 0, 0.3);
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
 }
 
 .status-badge.trial {
-  background: rgba(143, 0, 255, 0.15);
-  color: var(--neon-purple);
-  border: 1px solid rgba(143, 0, 255, 0.3);
+  background: var(--neutral-soft);
+  color: var(--purple);
 }
 
 .status-badge.expired {
-  background: rgba(255, 59, 48, 0.15);
-  color: var(--error);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .description {
-  color: var(--muted);
+  color: var(--text-2);
   text-align: center;
   margin-bottom: 20px;
   font-size: var(--fs-md);
@@ -205,34 +192,9 @@ const statusText = computed(() => {
   margin-bottom: 16px;
 }
 
-input {
+/* 输入框在行内拉伸（基础描边/聚焦语言走全局 .form-input） */
+.input-group .form-input {
   flex: 1;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  background: var(--panel);
-  color: var(--text);
-  outline: none;
-}
-
-input:focus {
-  border-color: var(--neon-purple);
-}
-
-.activate-btn {
-  padding: 0 20px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: var(--neon-purple);
-  color: white;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.2s;
-}
-
-.activate-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .message {
@@ -242,22 +204,22 @@ input:focus {
 }
 
 .message.success {
-  color: #4cd964;
+  color: var(--ok);
 }
 
 .message.error {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .purchase-link {
   text-align: center;
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   margin-top: 16px;
 }
 
 .purchase-link a {
-  color: var(--neon-purple);
+  color: var(--accent);
   text-decoration: none;
 }
 

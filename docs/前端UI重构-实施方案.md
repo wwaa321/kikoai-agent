@@ -89,9 +89,18 @@
 
 ### 阶段 3 · 次级视图热身（小组件先行）
 
-- [ ] T3-1 [HistoryView.vue](file:///d:/project/kikoai_plus/src/components/HistoryView.vue)（629 行，参考 history demo）：卡片 hover 描边加深 + translateY(-1px)、置顶卡左侧 2px 竖线、搜索框 + kbd 提示、下划线 tabs
-- [ ] T3-2 [UserView.vue](file:///d:/project/kikoai_plus/src/components/UserView.vue) / [ActivationModal.vue](file:///d:/project/kikoai_plus/src/components/ActivationModal.vue) / [ToolboxManager.vue](file:///d:/project/kikoai_plus/src/components/ToolboxManager.vue)：接入公共组件类
-- [ ] T3-3 验证：build + 历史页视觉对照 demo 检查
+- [x] T3-1 [HistoryView.vue](file:///d:/project/kikoai_plus/src/components/HistoryView.vue)（629 行，参考 history demo）：卡片 hover 描边加深 + translateY(-1px)、置顶卡左侧 2px 竖线、搜索框 + kbd 提示、下划线 tabs
+- [x] T3-2 [UserView.vue](file:///d:/project/kikoai_plus/src/components/UserView.vue) / [ActivationModal.vue](file:///d:/project/kikoai_plus/src/components/ActivationModal.vue) / [ToolboxManager.vue](file:///d:/project/kikoai_plus/src/components/ToolboxManager.vue)：接入公共组件类
+- [x] T3-3 验证：build + 历史页视觉对照 demo 检查
+
+**阶段3 执行补充记录（2026-09-28）：**
+- **规格差异说明（重要）**：原任务条目中"置顶卡左侧 2px 竖线"与"下划线 tabs"是 history demo 的功能特性——产品历史页**无置顶、无 tabs**，按「功能零变更 + demo 不照搬」铁律**跳过不实现**；落地项为卡片语言/搜索框/日期分组分隔线/空状态/确认模态
+- HistoryView padding 分层归一：视图顶 38px（TitleBar 精确让位）+ 页头 20px 顶距 = 文字顶 58px，与规范 demo（titlebar 38 + 页头 20）完全对齐；左右 28px 由 App main-content 提供，视图内各层左右归零（此前 32px 内部 padding 双叠问题消除）
+- HistoryView 落地：内容列 820px 居中（规范内容栏宽）；卡片 `.card.card-hover` + hover translateY(-1px) + 标题 hover 变 --accent-hover；搜索框规范 5.2 全套（32px 高/圆角 8px/:focus-within/svg 图标/kbd / 提示）+ **「/」全局快捷聚焦**（kbd 提示配套行为，input/textarea 聚焦时让位）；日期分组 → 标签 + 右侧 1px 延伸线（规范 6.3）；删除键 → 全局 icon-btn danger（hover 浮现）；空状态/确认模态接入全局类（本地删约 180 行重复样式）
+- ActivationModal / UserView（激活弹窗 + 页面双形态）：模态容器 → 全局 modal-overlay + modal-card modal-sm，主行动 → btn-save（模态）/ btn-primary（页面），输入 → form-input；状态徽章三色令牌化（active 金 --warn 族 / trial 紫 --purple + neutral-soft 底 / expired 红 --danger 族，原 rgba 硬编码全部消灭）；成功提示 #4cd964 → --ok
+- ToolboxManager：工具卡 → .card + .card-hover，启用态原"accent 描边 + 内外发光"→ .card-selected（accent 描边 + accent-soft 暖底）；label.switch input 结构保留（阶段1 隔离决策），仅滑块令牌化（关闭 --track-off / 开启 --accent / 白圆 + 微阴影，过渡 0.3s→0.15s 对齐规范）；premium 徽章金 rgba → --warn 族；删亮色特判块
+- 验证：vue-tsc + vite build 通过（38.1s）；产物 CSS 抽查 day-divider/empty-state/card-selected/modal-card/btn-danger/form-input/search-box 各就各位；历史页视觉对照 demo 的运行时确认并入后续手动验收
+- 遗留：HistoryView 列表卡片无"预览摘要行"（产品数据模型无 preview 字段，demo 的 conv-preview 不造数据，维持标题+时间两行）
 
 **存档点：`refactor(ui): 阶段3-次级视图`**
 

@@ -54,7 +54,7 @@ async function handleToggle(toolId: string) {
       <div v-for="(tools, category) in groupedTools" :key="category" class="tool-group">
         <h3 class="group-title">{{ toolCategories[category] || category }}</h3>
         <div class="tool-list">
-          <div v-for="tool in tools" :key="tool.id" class="tool-card" :class="{ active: toolboxStore.enabledMap.get(tool.id) ?? false }">
+          <div v-for="tool in tools" :key="tool.id" class="tool-card card card-hover" :class="{ 'card-selected': toolboxStore.enabledMap.get(tool.id) ?? false }">
             <div class="tool-card-header">
               <div class="tool-info">
                 <div class="tool-name-row">
@@ -81,7 +81,9 @@ async function handleToggle(toolId: string) {
       </div>
 
       <div v-if="toolboxStore.allTools.length === 0" class="empty-state">
-        <p>暂无可用工具</p>
+        <span class="face">·︿·</span>
+        <span class="title">暂无可用工具</span>
+        <span class="hint">启用扩展工具后，它们会出现在侧边栏</span>
       </div>
     </div>
 
@@ -120,7 +122,7 @@ async function handleToggle(toolId: string) {
 .group-title {
   font-size: var(--fs-base);
   font-weight: 500;
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0 0 14px 0;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -132,22 +134,10 @@ async function handleToggle(toolId: string) {
   gap: 16px;
 }
 
+/* 卡片底座走全局 .card（--panel/--border/--r-md/--shadow-1），
+   hover 描边加深走 .card-hover，启用态走 .card-selected */
 .tool-card {
-  background: var(--card-bg, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--card-border, rgba(255, 255, 255, 0.04));
-  border-radius: var(--radius-lg);
   padding: 20px;
-  transition: all 0.25s ease;
-}
-
-.tool-card:hover {
-  background: var(--hover-bg, rgba(255, 255, 255, 0.045));
-}
-
-.tool-card.active {
-  border-color: var(--accent);
-  background: var(--accent-glow);
-  box-shadow: 0 0 0 1px var(--accent), inset 0 0 12px var(--accent-glow);
 }
 
 .tool-card-header {
@@ -172,18 +162,19 @@ async function handleToggle(toolId: string) {
   color: var(--text);
 }
 
+/* 高级徽章：暖金语义（与激活状态徽章同语言） */
 .premium-badge {
   font-size: var(--fs-sm);
   padding: 2px 8px;
-  border-radius: var(--radius-lg);
-  background: rgba(255, 215, 0, 0.12);
-  color: var(--warning);
-  border: 1px solid rgba(255, 215, 0, 0.25);
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
 }
 
 .tool-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin: 0;
   line-height: 1.5;
 }
@@ -191,9 +182,11 @@ async function handleToggle(toolId: string) {
 .tool-card-footer {
   margin-top: 14px;
   padding-top: 14px;
-  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.06));
+  border-top: 1px solid var(--border-soft);
 }
 
+/* label.switch 为 input checkbox 结构（与全局 span.switch 元素隔离，
+   阶段1 决策保留），此处仅令牌化颜色 */
 .switch {
   display: flex;
   align-items: center;
@@ -209,13 +202,14 @@ async function handleToggle(toolId: string) {
   display: none;
 }
 
+/* 滑块轨道：关闭 --track-off / 开启 --accent，白圆滑块（规范 5.1 语言） */
 .slider {
   width: 38px;
   height: 22px;
-  background-color: var(--input-border);
+  background-color: var(--track-off);
   border-radius: var(--radius-full);
   position: relative;
-  transition: 0.3s ease;
+  transition: 0.15s ease;
   margin-right: 12px;
   flex-shrink: 0;
 }
@@ -227,43 +221,22 @@ async function handleToggle(toolId: string) {
   width: 16px;
   left: 3px;
   bottom: 3px;
-  background-color: var(--muted);
-  transition: 0.3s;
+  background-color: #fff;
+  transition: 0.15s;
   border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
 input:checked + .slider {
-  background-color: var(--neon-purple);
+  background-color: var(--accent);
 }
 
 input:checked + .slider:before {
   transform: translateX(16px);
-  background-color: var(--bg);
 }
 
 .label-text {
   font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-.empty-state {
-  text-align: center;
-  padding: 40px 0;
-  color: var(--muted);
-  font-size: var(--fs-md);
-}
-
-/* Light theme */
-:root[data-theme="light"] .tool-card {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .tool-card:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .slider {
-  background-color: rgba(0, 0, 0, 0.1);
+  color: var(--text-2);
 }
 </style>

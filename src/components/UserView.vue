@@ -10,15 +10,15 @@ const messageType = ref<'success' | 'error'>('success');
 
 const handleActivate = async () => {
   if (!activationCode.value.trim()) return;
-  
+
   isActivating.value = true;
   message.value = '';
-  
+
   try {
     const result = await userStore.activate(activationCode.value.trim());
     message.value = result.message;
     messageType.value = result.success ? 'success' : 'error';
-    
+
     if (result.success) {
       activationCode.value = '';
     }
@@ -39,7 +39,8 @@ const statusText = computed(() => {
 
 <template>
   <div class="user-view">
-    <div class="content-container">
+    <!-- 阶段3（T3-2）：卡片底座走全局 .card（--panel/--border/--r-md/--shadow-1） -->
+    <div class="content-container card">
       <div class="header">
         <h2>激活 KikoAI Agent</h2>
         <p class="status-badge" :class="userStore.licenseStatus">{{ statusText }}</p>
@@ -50,17 +51,18 @@ const statusText = computed(() => {
           <p class="description">
             获取激活码以解锁所有高级功能，包括 Agent 智能体、插件系统和记忆库。
           </p>
-          
+
           <div class="input-group">
-            <input 
-              v-model="activationCode" 
-              type="text" 
+            <input
+              v-model="activationCode"
+              type="text"
+              class="form-input"
               placeholder="请输入您的激活码"
               :disabled="isActivating"
               @keyup.enter="handleActivate"
             />
-            <button 
-              class="activate-btn" 
+            <button
+              class="activate-btn btn-primary"
               :disabled="isActivating || !activationCode"
               @click="handleActivate"
             >
@@ -75,7 +77,7 @@ const statusText = computed(() => {
             <a href="http://www.moaono.com/ai-assistant" target="_blank">点击此处获取</a>
           </div>
         </div>
-        
+
         <div v-else class="success-state">
           <div class="icon">👑</div>
           <p>您已经是高级用户，感谢您的支持！</p>
@@ -87,6 +89,12 @@ const statusText = computed(() => {
 </template>
 
 <style scoped>
+/* ============================================================
+   阶段3（T3-2）· 接入公共组件类：
+   - 卡片底座：全局 .card · 主按钮：全局 .btn-primary
+   - 输入：全局 .form-input
+   - 旧紫/金硬编码 → --purple/--warn 语义令牌
+   ============================================================ */
 .user-view {
   display: flex;
   justify-content: center;
@@ -101,10 +109,6 @@ const statusText = computed(() => {
   width: 100%;
   max-width: 500px;
   padding: 40px;
-  background: var(--panel);
-  border-radius: var(--radius-xl);
-  border: 1px solid var(--border-color);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
 }
 
 .header {
@@ -118,35 +122,35 @@ const statusText = computed(() => {
   font-size: var(--fs-2xl);
 }
 
+/* 状态徽章：暖纸语义色（与 ActivationModal 同语言） */
 .status-badge {
   display: inline-block;
   padding: 6px 16px;
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-full);
   font-size: var(--fs-md);
   font-weight: 500;
-  background: var(--bg);
-  color: var(--muted);
+  background: var(--panel-2);
+  color: var(--text-2);
 }
 
 .status-badge.active {
-  background: rgba(255, 215, 0, 0.15);
-  color: var(--warning);
-  border: 1px solid rgba(255, 215, 0, 0.3);
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
 }
 
 .status-badge.trial {
-  background: rgba(143, 0, 255, 0.15);
-  color: var(--neon-purple);
-  border: 1px solid rgba(143, 0, 255, 0.3);
+  background: var(--neutral-soft);
+  color: var(--purple);
 }
 
 .status-badge.expired {
-  background: rgba(255, 59, 48, 0.15);
-  color: var(--error);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .description {
-  color: var(--muted);
+  color: var(--text-2);
   text-align: center;
   margin-bottom: 24px;
   font-size: var(--fs-md);
@@ -159,37 +163,9 @@ const statusText = computed(() => {
   margin-bottom: 20px;
 }
 
-input {
+/* 输入框在行内拉伸（基础语言走全局 .form-input） */
+.input-group .form-input {
   flex: 1;
-  padding: 12px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  background: var(--bg);
-  color: var(--text);
-  outline: none;
-  font-size: var(--fs-lg);
-  transition: border-color 0.2s;
-}
-
-input:focus {
-  border-color: var(--neon-purple);
-}
-
-.activate-btn {
-  padding: 0 24px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: var(--neon-purple);
-  color: white;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.2s;
-  font-size: var(--fs-md);
-}
-
-.activate-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .message {
@@ -197,31 +173,30 @@ input:focus {
   font-size: var(--fs-md);
   margin: 16px 0;
   padding: 8px;
-  border-radius: var(--radius-md);
-  background: rgba(0,0,0,0.1);
+  border-radius: var(--r-sm);
 }
 
 .message.success {
-  color: #4cd964;
-  background: rgba(76, 217, 100, 0.1);
+  color: var(--ok);
+  background: var(--ok-soft);
 }
 
 .message.error {
-  color: var(--error);
-  background: rgba(255, 59, 48, 0.1);
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .purchase-link {
   text-align: center;
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
   margin-top: 24px;
   padding-top: 20px;
-  border-top: 1px solid var(--border-color);
+  border-top: 1px solid var(--border);
 }
 
 .purchase-link a {
-  color: var(--neon-purple);
+  color: var(--accent);
   text-decoration: none;
   font-weight: 500;
   margin-left: 5px;
@@ -249,6 +224,6 @@ input:focus {
 
 .success-state .sub-text {
   font-size: var(--fs-md);
-  color: var(--muted);
+  color: var(--text-2);
 }
 </style>

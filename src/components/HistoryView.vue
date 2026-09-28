@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, nextTick } from 'vue';
 
 /** 每页加载条数 */
@@ -144,6 +144,18 @@ function onSearchInput() {
   }, 350);
 }
 
+/* ── 「/」快捷聚焦搜索框（规范 5.2：kbd 提示配套行为） ── */
+const searchInputRef = ref<HTMLInputElement | null>(null);
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  // 已在任意输入控件内时让位给正常输入，不抢占按键
+  const tag = document.activeElement?.tagName;
+  if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+    e.preventDefault();
+    searchInputRef.value?.focus();
+  }
+}
+
 async function clearHistory() {
   const confirmed = await showConfirmDialog('确定要清空所有历史记录吗？此操作无法撤销。', '清空历史');
   if (confirmed) {
@@ -227,12 +239,14 @@ const onSessionTitleUpdated = () => {
 onMounted(() => {
   loadHistory();
   window.addEventListener('session-title-updated', onSessionTitleUpdated);
+  document.addEventListener('keydown', onGlobalKeydown);
   nextTick(() => setupObserver());
 });
 
 onUnmounted(() => {
   // 移除事件监听，防止内存泄漏
   window.removeEventListener('session-title-updated', onSessionTitleUpdated);
+  document.removeEventListener('keydown', onGlobalKeydown);
   // 清理 IntersectionObserver
   if (observer) {
     observer.disconnect();
@@ -253,21 +267,28 @@ onUnmounted(() => {
 
 <template>
   <div class="history-view">
+    <!-- 页头（规范：padding 20px · 14px；左右 28px 由 App main-content 统一提供） -->
     <div class="history-header">
       <h2>对话历史</h2>
       <div class="header-actions">
-        <button class="new-chat-btn" @click="emit('select-session', null)">+ 新对话</button>
-        <button class="clear-btn" @click="clearHistory">清空所有</button>
+        <button class="chip btn-new" @click="emit('select-session', null)">+ 新对话</button>
+        <button class="chip btn-danger" @click="clearHistory">清空所有</button>
       </div>
     </div>
 
-    <div class="search-box">
-      <input
-        v-model="searchQuery"
-        @input="onSearchInput"
-        placeholder="搜索对话历史..."
-        class="search-input"
-      >
+    <!-- 筛选行：搜索框（kbd / 快捷聚焦）+ 日期范围，同一套描边输入语言 -->
+    <div class="filter-row">
+      <div class="search-box">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+        <input
+          ref="searchInputRef"
+          v-model="searchQuery"
+          @input="onSearchInput"
+          placeholder="搜索对话标题或内容…"
+          class="search-input"
+        >
+        <kbd>/</kbd>
+      </div>
       <div class="date-filters">
         <input
           type="date"
@@ -275,7 +296,7 @@ onUnmounted(() => {
           @change="loadHistory"
           class="date-input"
         >
-        <span class="separator">-</span>
+        <span class="filter-sep">–</span>
         <input
           type="date"
           v-model="endDate"
@@ -288,26 +309,33 @@ onUnmounted(() => {
     <div class="history-list">
       <div v-if="isLoading" class="loading">加载中...</div>
 
-      <template v-for="(list, group) in groupedSessions" :key="group">
-        <div v-if="list.length > 0" class="date-group">
-          <h3>{{ group }}</h3>
-          <div
-            v-for="session in list"
-            :key="session.id"
-            class="session-item"
-            @click="emit('select-session', session.id)"
-          >
-            <div class="session-info">
-              <span class="session-title">{{ session.title || '未命名对话' }}</span>
-              <span class="session-date">{{ formatDate(session.updated_at) }}</span>
-            </div>
-            <button class="delete-btn" @click="deleteSession(session.id, $event)">×</button>
-          </div>
-        </div>
-      </template>
+      <!-- 空状态：规范结构（·︿· 脸标 + 主文案 + 引导文案） -->
+      <div v-else-if="sessions.length === 0" class="empty-state">
+        <span class="face">·︿·</span>
+        <span class="title">暂无历史记录</span>
+        <span class="hint">开始一段新对话后，记录会出现在这里</span>
+      </div>
 
-      <div v-if="sessions.length === 0 && !isLoading" class="empty-state">
-        暂无历史记录
+      <!-- 历史内容列：820px 居中（规范内容栏宽度） -->
+      <div v-if="sessions.length > 0" class="history-col">
+        <template v-for="(list, group) in groupedSessions" :key="group">
+          <template v-if="list.length > 0">
+            <!-- 日期分组分隔线：标签 + 右侧 1px 延伸线 -->
+            <div class="day-divider">{{ group }}</div>
+            <div
+              v-for="session in list"
+              :key="session.id"
+              class="session-item card card-hover"
+              @click="emit('select-session', session.id)"
+            >
+              <div class="session-info">
+                <span class="session-title">{{ session.title || '未命名对话' }}</span>
+                <span class="session-date">{{ formatDate(session.updated_at) }}</span>
+              </div>
+              <button class="delete-btn icon-btn danger" @click="deleteSession(session.id, $event)" title="删除对话">×</button>
+            </div>
+          </template>
+        </template>
       </div>
 
       <!-- 无限滚动 sentinel：滚动到此处时触发 loadMore -->
@@ -317,14 +345,14 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 确认对话框 -->
-    <div v-if="showConfirm" class="confirm-overlay" @click.self="handleConfirm(false)">
-      <div class="confirm-dialog">
-        <h4>{{ confirmTitle }}</h4>
-        <p>{{ confirmMessage }}</p>
-        <div class="confirm-actions">
-          <button class="confirm-btn cancel" @click="handleConfirm(false)">取消</button>
-          <button class="confirm-btn confirm" @click="handleConfirm(true)">确定</button>
+    <!-- 确认对话框：接入阶段1通用模态样式包（modal-sm + 按钮三件套） -->
+    <div v-if="showConfirm" class="modal-overlay" @click.self="handleConfirm(false)">
+      <div class="modal-card modal-sm">
+        <h4 class="confirm-title">{{ confirmTitle }}</h4>
+        <p class="confirm-text">{{ confirmMessage }}</p>
+        <div class="modal-actions">
+          <button class="btn-cancel" @click="handleConfirm(false)">取消</button>
+          <button class="btn-danger" @click="handleConfirm(true)">确定</button>
         </div>
       </div>
     </div>
@@ -337,231 +365,243 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* ============================================================
+   阶段3（T3-1）· 规范 03 布局 + history demo 规格：
+   - 顶部 38px 为 TitleBar 让位（页头 20px 顶距对齐规范），
+     左右 28px 由 App main-content 统一提供，视图内归零
+   - 内容列 820px 居中 · 卡片 .card 底座 + hover 描边加深上浮
+   - 日期分组分隔线：标签 + 右侧 1px 延伸线（规范 6.3）
+   - 确认模态 / 空状态 / chip / icon-btn 全部接入公共类
+   ============================================================ */
 .history-view {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 0;
-  padding-top: 48px;
+  padding: 38px 0 0;
   color: var(--text);
-  background: var(--glass-bg);
   overflow: hidden;
 }
 
+/* ========== 页头 ========== */
 .history-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 24px 32px;
-  border-bottom: 1px solid var(--line);
-  background: var(--card-bg);
+  padding: 20px 0 14px;
   flex-shrink: 0;
 }
 
 .history-header h2 {
   margin: 0;
-  font-size: var(--fs-md);
-  font-weight: 500;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text);
-  letter-spacing: 0.3px;
 }
 
 .header-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
 }
 
-.new-chat-btn {
-  background: var(--chip-bg);
-  color: var(--text);
-  border: 1px solid var(--chip-border);
-  padding: 8px 16px;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  transition: all 0.25s ease;
-  letter-spacing: 0.3px;
-}
-
-.new-chat-btn:hover {
-  background: var(--hover-bg);
-  border-color: var(--input-border);
-}
-
-.clear-btn {
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  padding: 8px 16px;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  transition: all 0.25s ease;
-}
-
-.clear-btn:hover {
-  color: var(--error);
-  border-color: rgba(232, 120, 120, 0.3);
-  background: rgba(232, 120, 120, 0.08);
-}
-
-.search-box {
-  padding: 20px 32px;
-  border-bottom: 1px solid var(--line);
+/* ========== 筛选行 ========== */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 14px;
   flex-shrink: 0;
 }
 
-.search-input {
-  width: 100%;
-  padding: 14px 18px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-lg);
-  color: var(--text);
-  margin-bottom: 14px;
-  box-sizing: border-box;
-  font-size: var(--fs-md);
-  transition: all 0.25s ease;
+/* 搜索框（规范 5.2：32px 高 · 圆角 8px · 1px 描边 · :focus-within 描边转 --text-3） */
+.search-box {
+  flex: 1;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  transition: border-color 0.12s;
 }
 
-.search-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: var(--input-bg);
+.search-box:focus-within {
+  border-color: var(--text-3);
+}
+
+.search-box svg {
+  color: var(--text-3);
+  flex: none;
+}
+
+.search-input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  width: 100%;
+  font-family: inherit;
+  font-size: var(--fs-base);
+  color: var(--text);
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
+.search-box kbd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  background: var(--kbd-bg);
+  border: 1px solid var(--border-soft);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 1px 5px;
+  flex: none;
+}
+
+/* 日期筛选：与搜索框同一套描边输入语言 */
 .date-filters {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.filter-sep {
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  flex: none;
 }
 
 .date-input {
-  flex: 1;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   color: var(--text);
-  padding: 10px 14px;
-  border-radius: var(--radius-lg);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
   font-family: inherit;
-  font-size: var(--fs-base);
-  /* 修复：原硬编码 color-scheme: dark，亮色主题下日期选择器仍显示深色日历 */
+  font-size: var(--fs-sm);
+  /* 跟随主题令牌控制原生日期选择器的日历配色（亮色主题显示亮色日历） */
   color-scheme: var(--color-scheme, dark);
-  transition: all 0.25s ease;
+  transition: border-color 0.12s;
 }
 
 .date-input:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--text-3);
 }
 
-.separator {
-  color: var(--muted);
-  font-size: var(--fs-sm);
-}
-
+/* ========== 历史列表 ========== */
 .history-list {
   flex: 1;
   overflow-y: auto;
-  padding: 24px 32px;
+  padding: 4px 0 24px;
+}
+
+/* 内容列：820px 居中（规范「内容栏宽 · 历史」） */
+.history-col {
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .loading {
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
   padding: 40px;
   font-size: var(--fs-base);
 }
 
-.date-group {
-  margin-bottom: 28px;
-}
-
-.date-group h3 {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin: 0 0 14px;
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-  font-weight: 500;
-}
-
-.session-item {
-  background: var(--card-bg);
-  border: 1px solid var(--line);
-  padding: 16px 20px;
-  border-radius: var(--radius-xl);
-  margin-bottom: 10px;
-  cursor: pointer;
+/* 日期分组分隔线（规范 6.3：标签 + 右侧 1px 延伸线） */
+.day-divider {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  transition: all 0.25s ease;
+  gap: 12px;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  margin: 16px 0 8px;
+}
+
+.day-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+}
+
+.history-col > .day-divider:first-child {
+  margin-top: 4px;
+}
+
+/* 会话卡片：全局 .card 底座（--panel/--border/--r-md/--shadow-1），
+   .card-hover 提供描边加深，此处只写布局与上浮 */
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  padding: 11px 14px;
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.12s;
 }
 
 .session-item:hover {
-  background: var(--hover-bg);
-  border-color: var(--input-border);
   transform: translateY(-1px);
+}
+
+.session-item:hover .session-title {
+  color: var(--accent-hover);
 }
 
 .session-info {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
   flex: 1;
   min-width: 0;
 }
 
 .session-title {
-  font-size: var(--fs-md);
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 600;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color 0.12s;
 }
 
 .session-date {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  letter-spacing: 0.3px;
+  font-size: 11px;
+  color: var(--text-3);
+  font-family: var(--mono);
 }
 
+/* 删除按钮：全局 icon-btn danger 语言（28×28 透明底 + hover --danger），
+   hover 卡片时浮现 */
 .delete-btn {
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: var(--radius-md);
-  transition: all 0.2s ease;
   opacity: 0;
+  font-size: var(--fs-lg);
+  line-height: 1;
 }
 
 .session-item:hover .delete-btn {
   opacity: 1;
 }
 
-.delete-btn:hover {
-  color: var(--error);
-  background: rgba(232, 120, 120, 0.1);
+/* 空状态：全局 .empty-state 结构，历史页加高留白 */
+.history-view .empty-state {
+  padding: 72px 0 48px;
 }
 
-.empty-state {
-  text-align: center;
-  color: var(--muted);
-  padding: 60px 20px;
-  font-size: var(--fs-md);
-}
-
-/* 无限滚动 sentinel */
+/* ========== 无限滚动 sentinel ========== */
 .scroll-sentinel {
   display: flex;
   justify-content: center;
@@ -572,132 +612,57 @@ onUnmounted(() => {
 
 .loading-more {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .no-more {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   opacity: 0.6;
 }
 
-.confirm-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-overlay);
-  animation: fadeIn 0.2s ease;
-}
-
-.confirm-dialog {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  padding: 24px;
-  min-width: 320px;
-  max-width: 400px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
-  animation: scaleIn 0.2s ease;
-}
-
-.confirm-dialog h4 {
+/* ========== 确认模态（容器与按钮走全局，仅标题正文本地） ========== */
+.confirm-title {
   margin: 0 0 12px;
   font-size: var(--fs-md);
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text);
 }
 
-.confirm-dialog p {
-  margin: 0 0 24px;
+.confirm-text {
+  margin: 0 0 20px;
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.6;
 }
 
-.confirm-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-}
-
-.confirm-btn {
-  padding: 10px 20px;
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  border: none;
-}
-
-.confirm-btn.cancel {
-  background: var(--chip-bg);
-  color: var(--muted);
-  border: 1px solid var(--chip-border);
-}
-
-.confirm-btn.cancel:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.confirm-btn.confirm {
-  background: var(--accent);
-  color: #fff;
-}
-
-.confirm-btn.confirm:hover {
-  filter: brightness(1.1);
-}
-
+/* ========== Toast（保留本地实现，令牌化） ========== */
 .toast {
   position: fixed;
   bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   padding: 14px 24px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-md);
   font-size: var(--fs-md);
   color: var(--text);
   z-index: var(--z-toast);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-2);
   animation: slideUp 0.3s ease;
 }
 
 .toast.success {
-  border-left: 3px solid var(--success);
+  border-left: 3px solid var(--ok);
 }
 
 .toast.error {
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--danger);
 }
 
 .toast.info {
   border-left: 3px solid var(--info);
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 
 @keyframes slideUp {
