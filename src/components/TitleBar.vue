@@ -131,16 +131,16 @@ function close() {
   color: var(--error);
 }
 
-:root.light-theme .control-btn:hover {
+:root[data-theme="light"] .control-btn:hover {
   background: rgba(0, 0, 0, 0.05);
   color: var(--text);
 }
 
-:root.light-theme .control-btn.active {
+:root[data-theme="light"] .control-btn.active {
   background: var(--accent-glow);
 }
 
-:root.light-theme .control-btn.close:hover {
+:root[data-theme="light"] .control-btn.close:hover {
   background: rgba(196, 90, 90, 0.1);
 }
 </style>

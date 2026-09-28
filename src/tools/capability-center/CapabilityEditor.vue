@@ -744,7 +744,7 @@ async function handleSave() {
   flex-direction: column;
 }
 
-:root.light-theme .editor-card {
+:root[data-theme="light"] .editor-card {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
 }
 

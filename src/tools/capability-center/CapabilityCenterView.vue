@@ -699,7 +699,7 @@ onMounted(() => {
   color: var(--accent);
 }
 
-:root.light-theme .tag-executor {
+:root[data-theme="light"] .tag-executor {
   background: rgba(140, 123, 103, 0.1);
 }
 
@@ -864,7 +864,7 @@ onMounted(() => {
   }
 }
 
-:root.light-theme .toggle-btn.on {
+:root[data-theme="light"] .toggle-btn.on {
   background: rgba(140, 123, 103, 0.1);
 }
 
@@ -889,7 +889,7 @@ onMounted(() => {
   z-index: var(--z-dropdown);
 }
 
-:root.light-theme .fab {
+:root[data-theme="light"] .fab {
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
 }
 
@@ -928,7 +928,7 @@ onMounted(() => {
   overflow-y: auto;
 }
 
-:root.light-theme .modal-card {
+:root[data-theme="light"] .modal-card {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
 }
 

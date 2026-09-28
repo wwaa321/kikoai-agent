@@ -583,7 +583,7 @@ onUnmounted(() => {
   color: var(--accent);
 }
 
-:root.light-theme .card-tag.tag-remind {
+:root[data-theme="light"] .card-tag.tag-remind {
   background: rgba(140, 123, 103, 0.1);
 }
 
@@ -671,7 +671,7 @@ onUnmounted(() => {
   z-index: var(--z-dropdown);
 }
 
-:root.light-theme .fab {
+:root[data-theme="light"] .fab {
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.1);
 }
 
@@ -708,7 +708,7 @@ onUnmounted(() => {
   animation: slideUp 0.25s ease;
 }
 
-:root.light-theme .modal-card {
+:root[data-theme="light"] .modal-card {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
 }
 

@@ -855,7 +855,7 @@ input:checked + .slider:before {
   flex-direction: column;
 }
 
-:root.light-theme .editor-modal {
+:root[data-theme="light"] .editor-modal {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
 }
 

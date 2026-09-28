@@ -1543,7 +1543,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   color: var(--accent);
 }
 
-:root.light-theme .folder-card .card-tag {
+:root[data-theme="light"] .folder-card .card-tag {
   background: rgba(140, 123, 103, 0.1);
 }
 

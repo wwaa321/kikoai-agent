@@ -5,6 +5,26 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>KikoAI</title>
+    <script>
+      /* 阶段0（T0-5）主题防闪烁脚本：在样式表生效前确定主题，避免暗色用户启动时闪白屏。
+         读取顺序：kiko-theme 新键 → 旧 theme 键迁移（dark→dark，其余→light）
+         → 首次安装无记忆时跟随系统 prefers-color-scheme。
+         始终显式设置 data-theme（light/dark 二值之一），
+         因为组件样式选择器 :root[data-theme="light"] 依赖显式属性值命中。 */
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem('kiko-theme'); } catch (e) { /* localStorage 不可用时仅设属性 */ }
+        if (t !== 'light' && t !== 'dark') {
+          var old = null;
+          try { old = localStorage.getItem('theme'); } catch (e) { /* 同上 */ }
+          if (old === 'dark') t = 'dark';
+          else if (old === 'light') t = 'light';
+          else t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          try { localStorage.setItem('kiko-theme', t); } catch (e) { /* 迁移结果持久化失败不阻塞渲染 */ }
+        }
+        document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
 import { useUserStore } from '../store/user';
@@ -254,16 +254,16 @@ input:checked + .slider:before {
 }
 
 /* Light theme */
-:root.light-theme .tool-card {
+:root[data-theme="light"] .tool-card {
   background: rgba(0, 0, 0, 0.02);
   border: 1px solid rgba(0, 0, 0, 0.03);
 }
 
-:root.light-theme .tool-card:hover {
+:root[data-theme="light"] .tool-card:hover {
   background: rgba(0, 0, 0, 0.03);
 }
 
-:root.light-theme .slider {
+:root[data-theme="light"] .slider {
   background-color: rgba(0, 0, 0, 0.1);
 }
 </style>

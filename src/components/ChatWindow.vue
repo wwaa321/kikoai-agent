@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, nextTick, onMounted, onUnmounted, watch, computed } from 'vue';
 import MarkdownIt from 'markdown-it';
-// 代码块语法高亮：highlight.js + 深色主题（与项目默认深色主题匹配）
-// 浅色主题下通过 :root.light-theme .hljs 覆盖背景与文字色
+// 代码块语法高亮：highlight.js + github-dark 主题
+// 两主题统一黑底代码块（与 NoteVault 策略一致，无需主题覆盖规则）
 // 使用 lib/common 子集（约 40 种常用语言）：全量引入会打包全部 ~190 种语言（900KB+），
 // 未注册语言在 highlight 回调中自动回退为转义纯文本输出，不影响渲染
 import hljs from 'highlight.js/lib/common';
@@ -358,7 +358,7 @@ async function renderMermaidBlocks() {
       startOnLoad: false,
       // strict 模式对 SVG 消毒，防注入
       securityLevel: 'strict',
-      theme: document.documentElement.classList.contains('light-theme') ? 'default' : 'dark',
+      theme: document.documentElement.getAttribute('data-theme') !== 'dark' ? 'default' : 'dark',
     });
   } catch (err) {
     console.error('[ChatWindow] mermaid 库加载失败:', err);
@@ -1196,12 +1196,13 @@ onMounted(() => {
   document.addEventListener('click', handleGlobalClick);
 
   // 主题切换时重渲染已完成的 mermaid 图表（SVG 不消费 CSS 变量，需换主题重绘）
+  // 阶段0（T0-6）：监听 data-theme 属性变化（原 light-theme class 机制已废弃）
   mermaidThemeObserver = new MutationObserver(() => {
     resetRenderedMermaid();
   });
   mermaidThemeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['class'],
+    attributeFilter: ['data-theme'],
   });
 
   // Listen for chunks from main process
@@ -3940,7 +3941,7 @@ function toggleAgentSteps(msg: Message) {
 /* ===== 代码块配色策略：两主题统一黑底（github-dark） ===== */
 /* 设计取向（2026-09 确认）：浅色界面 + 深色代码块形成层次对比（类似 Notion），
    不做浅色主题下的浅色代码块覆盖，直接回落到基础样式 pre.hljs { background: #0d1117 }。 */
-/* 写法要点（旧写法 :global(:root.light-theme) :deep(...) 会被编译器静默丢弃，
+/* 写法要点（旧写法 :global(:root[data-theme="light"]) :deep(...) 会被编译器静默丢弃，
    正确写法是直接写选择器、:deep() 只包 v-html 渲染的部分）：
    1. 黑底代码块在浅色主题下有两个全局样式的连锁问题，需在此覆盖：
       a) 全局滚动条 thumb 浅色主题为黑色透明，黑底上不可见 → 代码块内固定浅色 thumb；
@@ -3956,89 +3957,89 @@ function toggleAgentSteps(msg: Message) {
 }
 
 /* 代码块选区：反相配色（加亮暖灰底 + 浅色文字），黑底上清晰可读；
-   亮色主题下特异性高于全局 :root.light-theme ::selection，深色主题下选中态也更醒目 */
+   亮色主题下特异性高于全局 :root[data-theme="light"] ::selection，深色主题下选中态也更醒目 */
 :deep(.markdown-body pre.hljs ::selection) {
   background: rgba(214, 208, 196, 0.45);
   color: #f3f4f6;
 }
 
 
-:root.light-theme .ai-card {
+:root[data-theme="light"] .ai-card {
   background: rgba(0, 0, 0, 0.02);
   border: 1px solid rgba(0, 0, 0, 0.03);
 }
 
-:root.light-theme .ai-card:hover {
+:root[data-theme="light"] .ai-card:hover {
   background: rgba(0, 0, 0, 0.03);
 }
 
-:root.light-theme .user-card {
+:root[data-theme="light"] .user-card {
   background: var(--accent-glow);
   border: 1px solid rgba(140, 123, 103, 0.15);
 }
 
-:root.light-theme .input-field {
+:root[data-theme="light"] .input-field {
   background: rgba(0, 0, 0, 0.03);
   border: 1px solid rgba(0, 0, 0, 0.05);
 }
 
-:root.light-theme .input-field:hover {
+:root[data-theme="light"] .input-field:hover {
   background: rgba(0, 0, 0, 0.04);
 }
 
-:root.light-theme .input-field:focus {
+:root[data-theme="light"] .input-field:focus {
   background: rgba(0, 0, 0, 0.05);
 }
 
 /* 亮色模式下输入行容器样式 */
-:root.light-theme .input-row {
+:root[data-theme="light"] .input-row {
   background: rgba(0, 0, 0, 0.03);
   border: 1px solid rgba(0, 0, 0, 0.05);
 }
 
-:root.light-theme .input-row:hover {
+:root[data-theme="light"] .input-row:hover {
   background: rgba(0, 0, 0, 0.04);
 }
 
-:root.light-theme .input-row:focus-within {
+:root[data-theme="light"] .input-row:focus-within {
   background: rgba(0, 0, 0, 0.05);
 }
 
 /* 亮色模式下输入行内 textarea 保持透明，由容器统一控制背景 */
-:root.light-theme .input-row .input-field {
+:root[data-theme="light"] .input-row .input-field {
   background: transparent;
   border-color: transparent;
 }
 
-:root.light-theme .input-row .input-field:hover,
-:root.light-theme .input-row .input-field:focus {
+:root[data-theme="light"] .input-row .input-field:hover,
+:root[data-theme="light"] .input-row .input-field:focus {
   background: transparent;
   border-color: transparent;
 }
 
-:root.light-theme .key-tag {
+:root[data-theme="light"] .key-tag {
   background: rgba(0, 0, 0, 0.03);
   border: 1px solid rgba(0, 0, 0, 0.04);
 }
 
-::root.light-theme .progress-indicator {
+::root[data-theme="light"] .progress-indicator {
   background: rgba(0, 0, 0, 0.04);
   border: 1px solid rgba(0, 0, 0, 0.06);
 }
 
-:root.light-theme .progress-indicator .stop-btn {
+:root[data-theme="light"] .progress-indicator .stop-btn {
   border-color: rgba(0, 0, 0, 0.1);
   background: rgba(0, 0, 0, 0.04);
   color: rgba(0, 0, 0, 0.5);
 }
 
-:root.light-theme .progress-indicator .stop-btn:hover {
+:root[data-theme="light"] .progress-indicator .stop-btn:hover {
   background: rgba(239, 68, 68, 0.1);
   border-color: rgba(239, 68, 68, 0.25);
   color: #dc2626;
 }
 
-:root.light-theme .progress-spinner {
+:root[data-theme="light"] .progress-spinner {
   border-color: rgba(0, 0, 0, 0.08);
   border-top-color: var(--accent);
 }

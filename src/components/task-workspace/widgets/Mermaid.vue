@@ -11,7 +11,7 @@
  * - mermaid ~2MB，采用动态 import 懒加载：仅首次渲染该 widget 时才加载，不进主 bundle
  * - securityLevel: 'strict'（默认）：SVG 消毒防注入，符合纯展示 widget 哲学
  * - 主题跟随：mermaid SVG 不消费 CSS 变量，通过 MutationObserver 监听 html 根元素
- *   class 变化（light-theme），主题切换时用新主题重新渲染
+ *   data-theme 属性变化，主题切换时用新主题重新渲染
  * - 错误降级：Agent 生成的源码可能有语法错误，渲染失败时显示错误提示 + 原始源码，
  *   方便用户复制修正（不阻塞整帧渲染）
  */
@@ -36,9 +36,9 @@ const rendering = ref(true);
 /** 渲染序号，用于生成唯一图表 id（mermaid 要求） */
 let renderSeq = 0;
 
-/** 当前是否浅色主题（light-theme class 挂在 <html> 上） */
+/** 当前是否浅色主题（阶段0：改为读取 html[data-theme] 属性，原 light-theme class 机制已废弃） */
 function isLightTheme(): boolean {
-  return document.documentElement.classList.contains('light-theme');
+  return document.documentElement.getAttribute('data-theme') !== 'dark';
 }
 
 /** 懒加载 mermaid 并渲染（语法错误时降级显示源码） */
@@ -81,13 +81,13 @@ let themeObserver: MutationObserver | null = null;
 
 onMounted(() => {
   renderChart();
-  // 监听 <html> class 变化（主题切换），变化时用新主题重渲染
+  // 监听 <html> data-theme 属性变化（主题切换），变化时用新主题重渲染
   themeObserver = new MutationObserver(() => {
     renderChart();
   });
   themeObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['class'],
+    attributeFilter: ['data-theme'],
   });
 });
 

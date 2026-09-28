@@ -1048,7 +1048,7 @@ onUnmounted(() => {
   overflow-y: auto;
 }
 
-:root.light-theme .modal-card {
+:root[data-theme="light"] .modal-card {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
 }
 

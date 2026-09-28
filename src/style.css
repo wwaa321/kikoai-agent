@@ -1,58 +1,72 @@
+/* ============================================================
+   KikoAI 全局样式 · 设计令牌体系（UI重构 阶段0）
+   ------------------------------------------------------------
+   - 令牌唯一权威定义处，组件不应书写颜色字面量
+   - 亮色暖纸底为默认主题（:root），深色经 [data-theme="dark"] 覆盖
+   - 主题值来源：《kiko-ui-design-spec.html》:root 块 + 2.2 节深色对照表
+   - 标注「推导」的深色值：规范未显式定义，按"暖调深底/提亮保对比"
+     规律派生，阶段8 全局走查时复核
+   - 别名兼容层：旧变量名 → 新令牌（阶段0-7 期间保留，T8-1 清理）
+   ============================================================ */
+
 :root {
-  --bg: #111315;
-  --panel: #17191c;
-  --soft: #1f2226;
-  --line: rgba(255, 255, 255, 0.06);
-  --text: #f3f4f6;
-  --muted: #8b9097;
-  --secondary: #c8ccd2;
-  --accent: #d6d0c4;
-  --accent-glow: rgba(214, 208, 196, 0.15);
-  
-  --neon-purple: #b8b1a3;
-  --glass-bg: rgba(20, 22, 25, 0.92);
-  --border-glow: rgba(255, 255, 255, 0.05);
-  /* D-1 修复：已移除冗余变量 --text-primary/--text-secondary/--bg-dark/--bg-primary/--bg-secondary，
-     统一使用 --text/--muted/--bg/--panel（旧变量使用频率更高，详见审查报告统计） */
-  --card-bg: rgba(255, 255, 255, 0.03);
-  --card-border: rgba(255, 255, 255, 0.05);
-  --input-bg: rgba(255, 255, 255, 0.035);
-  --input-border: rgba(255, 255, 255, 0.06);
-  --modal-bg: #17191c;
-  --toast-bg: #1f2226;
-  --hover-bg: rgba(255, 255, 255, 0.05);
-  --chip-bg: rgba(255, 255, 255, 0.04);
-  --chip-border: rgba(255, 255, 255, 0.06);
-  
-  --success: #7dd3a8;
-  --warning: #e8c468;
-  --error: #e87878;
-  --info: #78a8e8;
+  /* ========== 基础底色 · 亮色暖纸（默认主题） ========== */
+  --bg: #FBFAF8;            /* 页面背景 */
+  --sidebar: #F4F3F0;       /* 侧栏 / 标题栏 */
+  --panel: #FFFFFF;         /* 卡片 / 面板 */
+  --panel-2: #FBFAF7;       /* 面板次级底（表头/嵌套区） */
+  --border: #E8E6E1;        /* 主描边 */
+  --border-soft: #EFEDE8;   /* 弱分隔线 */
 
-  /* ========== 语义色透明叠加（D-9：success/error 背景与边框，配合提示组件使用） ========== */
-  --success-bg: rgba(125, 211, 168, 0.12);
-  --success-border: rgba(125, 211, 168, 0.3);
-  --success-text: var(--success);
-  --error-bg: rgba(232, 120, 120, 0.12);
-  --error-border: rgba(232, 120, 120, 0.3);
-  --error-text: var(--error);
+  /* ========== 文字三级 ========== */
+  --text: #1C1B18;          /* 主文字 */
+  --text-2: #6F6C64;       /* 次级文字 */
+  --text-3: #A3A099;       /* 辅助文字 */
 
-  /* ========== 强调色衍生（D-9：accent 悬浮态与背景，配合按钮/Chip 使用） ========== */
-  --accent-bg: var(--accent-glow);
-  --accent-hover: #c4bdb1;
+  /* ========== 强调色 · 赭橙（每屏至多一处实心） ========== */
+  --accent: #D9734F;
+  --accent-soft: #FAEEE8;   /* 强调浅底（选中态/浅底标签） */
+  --accent-hover: #C4623F;
 
-  /* ========== z-index 层级令牌（D-3：统一层叠顺序，防止冲突） ========== */
-  --z-base: 0;
-  --z-dropdown: 100;
-  --z-sticky: 200;
-  --z-modal: 1000;
-  --z-modal-high: 1500;
-  --z-overlay: 2000;
-  --z-toast: 3000;
-  --z-popover: 9000;
-  --z-max: 9999;
+  /* ========== 语义色（深色主题统一提亮保对比） ========== */
+  --ok: #3E9B6E;
+  --ok-soft: #EAF4EE;      /* 成功浅底 */
+  --warn: #B07A1F;
+  --warn-bg: #FDF3E3;      /* 警告浅底 */
+  --danger: #C94F3D;
+  --danger-soft: #F9ECEA;  /* 危险浅底（推导：按 ok-soft/warn-bg 家族补全） */
+  --neutral-soft: #F1EFE9;  /* 中性浅底（信息条/占位区） */
 
-  /* ========== 间距系统（D-5：统一 padding/margin 尺度） ========== */
+  /* ========== 交互底色 ========== */
+  --hover: rgba(28, 27, 24, .06);   /* 通用悬停底 */
+  --chip-bg: #F6F5F2;      /* chip / 输入框浅底 */
+  --kbd-bg: #F3F2EE;       /* 键位提示底 */
+  --track-off: #DDD9D2;    /* 开关轨道关闭色（含滚动条 thumb 基准） */
+
+  /* ========== 品牌脸标（随主题反转） ========== */
+  --face-bg: #1C1B18;
+
+  /* ========== 字体双轨（T0-2） ========== */
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+
+  /* ========== 阴影（T0-3：层级主要靠 1px 描边，阴影只做极轻抬升） ========== */
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);   /* 卡片/导航选中态 */
+  --shadow-2: 0 2px 8px rgba(28, 27, 24, .06), 0 8px 24px rgba(28, 27, 24, .06);  /* 输入区/浮条 */
+
+  /* ========== 圆角体系（D-6：现有 8 档保留，新代码用 --r-* 三档） ========== */
+  --r-sm: 6px;    /* 导航项/图标按钮 */
+  --r-md: 10px;   /* 卡片/工具卡/面板 */
+  --r-lg: 12px;   /* 消息气泡/输入区 composer */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 22px;
+  --radius-full: 999px;
+
+  /* ========== 间距系统（保留现有尺度） ========== */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -63,82 +77,138 @@
   --space-10: 40px;
   --space-12: 48px;
 
-  /* ========== 圆角系统（D-4：统一 border-radius 尺度，归并相近值） ========== */
-  --radius-xs: 3px;      /* 3px/2px → 3px */
-  --radius-sm: 4px;      /* 4px/5px → 4px */
-  --radius-md: 6px;      /* 6px/8px → 6px */
-  --radius-lg: 12px;     /* 10px/11px/12px/14px → 12px */
-  --radius-xl: 16px;     /* 16px/18px/20px → 16px */
-  --radius-2xl: 22px;    /* 22px/24px → 22px */
-  --radius-full: 999px;  /* 胶囊形 */
+  /* ========== 字号系统（保留现有归并值） ========== */
+  --fs-xs: 10px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 18px;
+  --fs-2xl: 24px;
+  --fs-3xl: 36px;
 
-  /* ========== 字号系统（D-7：统一 font-size 尺度，归并相近值） ========== */
-  --fs-xs: 10px;         /* 10px/8px → 10px */
-  --fs-sm: 12px;         /* 11px/12px → 12px */
-  --fs-base: 13px;       /* 13px（基准字号） */
-  --fs-md: 14px;         /* 14px/15px → 14px */
-  --fs-lg: 16px;         /* 16px/17px → 16px */
-  --fs-xl: 18px;         /* 18px/20px → 18px */
-  --fs-2xl: 24px;        /* 22px/24px/26px → 24px */
-  --fs-3xl: 36px;        /* 28px/32px/36px → 36px */
+  /* ========== z-index 层级（保留现有） ========== */
+  --z-base: 0;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-modal: 1000;
+  --z-modal-high: 1500;
+  --z-overlay: 2000;
+  --z-toast: 3000;
+  --z-popover: 9000;
+  --z-max: 9999;
 
-  /* ========== 语义色扩展（D-2：补充紫色变量） ========== */
-  --purple: #8b5cf6;
+  /* ========== 功能扩展色（D-5：图谱/链接等功能语义，不收编进三大语义色） ========== */
+  --info: #5B8AC4;          /* 蓝系（图谱节点等） */
+  --purple: #7C3AED;        /* 紫系 */
 
-  /* ========== 缺失变量别名（D-2：统一到现有变量，消除 fallback 污染） ========== */
-  --warn-text: var(--warning);
-  --border-color: var(--card-border);
-  --bg-tertiary: var(--soft);
+  /* ========== 毛玻璃底（浮层/遮罩需半透明，无法用实底别名表达） ========== */
+  --glass-bg: rgba(255, 255, 255, .88);
+
+  /* ========== 语义色半透明描边（旧提示组件在用，rgba 无法由 var 派生） ========== */
+  --success-border: rgba(62, 155, 110, .35);
+  --error-border: rgba(201, 79, 61, .35);
+  --warn-border: rgba(176, 122, 31, .35);
+
+  /* ========== 语义色 RGB 三元组（供 rgba(var(--x-rgb), alpha) 透明度组合用） ========== */
+  --accent-rgb: 217, 115, 79;
+  --success-rgb: 62, 155, 110;
+  --info-rgb: 91, 138, 196;
+  --warning-rgb: 176, 122, 31;
+
+  /* ========== 滚动条（T0-7 令牌化：6px 细条需比 --track-off 更强的对比度） ========== */
+  --scroll-thumb: rgba(28, 27, 24, .28);
+  --scroll-thumb-hover: rgba(28, 27, 24, .45);
+
+  /* ============================================================
+     别名兼容层（T0-4）：旧变量名 → 新令牌
+     纪律：阶段0-7 期间不删；仅 T8-1 在 grep 零引用验证后清理。
+     var() 为引用而非快照，主题块覆盖上游值后此处自动跟随，
+     故别名只在 :root 声明一次即可。
+     ============================================================ */
+  --soft: var(--panel-2);            /* 旧面板次级底 */
+  --line: var(--border);             /* 旧描边 */
+  --muted: var(--text-2);            /* 旧次级文字 */
+  --secondary: var(--text-3);        /* 旧辅助文字 */
+  --accent-glow: var(--accent-soft); /* 旧强调光晕 → 强调浅底 */
+  --neon-purple: var(--accent);      /* 旧激活类品牌强调（米棕系）→ 赭橙，阶段3 重审 */
+  --border-glow: var(--border-soft);
+  --card-bg: var(--panel);
+  --card-border: var(--border);
+  --input-bg: var(--chip-bg);
+  --input-border: var(--border);
+  --modal-bg: var(--panel);
+  --toast-bg: var(--panel);
+  --hover-bg: var(--hover);
+  --chip-border: var(--border-soft);
+  --success: var(--ok);
+  --warning: var(--warn);
+  --error: var(--danger);
+  --success-bg: var(--ok-soft);
+  --success-text: var(--ok);
+  --error-bg: var(--danger-soft);
+  --error-text: var(--danger);
+  --accent-bg: var(--accent-soft);
+  --warn-text: var(--warn);
+  --border-color: var(--border);
+  --bg-tertiary: var(--panel-2);
   --primary-color: var(--accent);
-  --border: var(--line);
-
-  --color-scheme: dark;
-}
-
-:root.light-theme {
-  --bg: #f3efe7;
-  --panel: #ffffff;
-  --soft: #ece7df;
-  --line: rgba(0, 0, 0, 0.06);
-  --text: #151515;
-  --muted: #7a7a7a;
-  --secondary: #444;
-  --accent: #8c7b67;
-  --accent-glow: rgba(140, 123, 103, 0.1);
-  
-  --neon-purple: #8c7b67;
-  --glass-bg: rgba(255, 255, 255, 0.85);
-  --border-glow: rgba(0, 0, 0, 0.05);
-  /* D-1 修复：已移除冗余变量定义，统一使用旧变量命名体系 */
-  --card-bg: rgba(0, 0, 0, 0.02);
-  --card-border: rgba(0, 0, 0, 0.05);
-  --input-bg: rgba(0, 0, 0, 0.03);
-  --input-border: rgba(0, 0, 0, 0.08);
-  --modal-bg: #ffffff;
-  --toast-bg: #ffffff;
-  --hover-bg: rgba(0, 0, 0, 0.04);
-  --chip-bg: rgba(0, 0, 0, 0.03);
-  --chip-border: rgba(0, 0, 0, 0.06);
-  
-  --success: #4a9d6b;
-  --warning: #b8963a;
-  --error: #c45a5a;
-  --info: #5a8ac4;
-  --purple: #7c3aed;
-
-  /* 语义色透明叠加（亮色：基于亮色语义色派生） */
-  --success-bg: rgba(74, 157, 107, 0.12);
-  --success-border: rgba(74, 157, 107, 0.3);
-  --success-text: var(--success);
-  --error-bg: rgba(196, 90, 90, 0.12);
-  --error-border: rgba(196, 90, 90, 0.3);
-  --error-text: var(--error);
-
-  /* 强调色衍生（亮色：accent #8c7b67 略深） */
-  --accent-bg: var(--accent-glow);
-  --accent-hover: #7a6a57;
+  /* 以下为 var() 全量扫描（T0-4 验证）发现的散落引用，补全映射： */
+  --bg-hover: var(--hover);           /* ChatWindow 引用 */
+  --bg-secondary: var(--panel-2);     /* task-workspace 系列引用（原 fallback 黑白不一致） */
+  --text-primary: var(--text);        /* HeartbeatView 引用 */
+  --text-secondary: var(--text-2);    /* Settings 引用（原 fallback 为暗色白字，亮色下不可读） */
+  --text-tertiary: var(--text-3);     /* ChatWindow 引用 */
 
   --color-scheme: light;
+}
+
+/* ============================================================
+   深色主题（规范 2.2 对照表）：暖调深底，强调/语义色提亮保对比，
+   阴影改黑色系。挂在 <html data-theme="dark"> 上，由
+   index.html 防闪烁脚本 + Sidebar toggleTheme 显式设置。
+   ============================================================ */
+[data-theme="dark"] {
+  --bg: #191817;
+  --sidebar: #1F1E1B;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;        /* 深色提亮 */
+  --accent-soft: #3B2A20;
+  --accent-hover: #E78A66;
+  --ok: #5FAE86;
+  --ok-soft: #1F2E27;       /* 推导 */
+  --warn: #D9A648;
+  --warn-bg: #332E1F;       /* 推导 */
+  --danger: #E0685A;        /* 推导：提亮保对比 */
+  --danger-soft: #3A2723;   /* 推导 */
+  --neutral-soft: #262520;  /* 推导 */
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;       /* 推导：比 panel-2 略亮一档使 chip 浮出 */
+  --kbd-bg: #26251F;        /* 推导 */
+  --track-off: #4A4842;     /* 推导 */
+  --face-bg: #EAE7E0;       /* 品牌脸标反转 */
+  --info: #78A8E8;          /* 深色提亮 */
+  --purple: #8B5CF6;        /* 深色提亮 */
+  --glass-bg: rgba(25, 24, 23, .92);
+  --success-border: rgba(95, 174, 134, .4);
+  --error-border: rgba(224, 104, 90, .4);
+  --warn-border: rgba(217, 166, 72, .4);
+  --accent-rgb: 224, 120, 82;
+  --success-rgb: 95, 174, 134;
+  --info-rgb: 120, 168, 232;
+  --warning-rgb: 217, 166, 72;
+  --scroll-thumb: rgba(255, 255, 255, .18);
+  --scroll-thumb-hover: rgba(255, 255, 255, .32);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);   /* 深色阴影改黑（规范 2.5） */
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, .28), 0 8px 24px rgba(0, 0, 0, .32);
+
+  --color-scheme: dark;
 }
 
 * {
@@ -147,9 +217,10 @@
   box-sizing: border-box;
 }
 
+/* T0-2：body 切换字体双轨令牌；T0-7：移除 radial-gradient 改纯色暖纸底 */
 body {
-  background: radial-gradient(circle at top, #1a1d21 0%, var(--bg) 50%);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: var(--bg);
+  font-family: var(--sans);
   color: var(--text);
   height: 100vh;
   overflow: hidden;
@@ -157,10 +228,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-:root.light-theme body {
-  background: radial-gradient(circle at top, #ffffff 0%, #f3efe7 55%);
-}
-
+/* T0-7：全局滚动条令牌化（随主题块自动切换，无需 light-theme 覆盖规则） */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -171,34 +239,17 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--scroll-thumb);
   border-radius: var(--radius-xs);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
-}
-
-/* 亮色主题滚动条：对比度需明显高于浅色背景（如代码块 #f6f8fa），
-   否则 6px 细滚动条几乎隐形（15% 黑在浅底上不可见，实测至少 30% 起可辨识） */
-:root.light-theme ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.3);
-}
-
-:root.light-theme ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--scroll-thumb-hover);
 }
 
 ::selection {
-  background: var(--accent-glow);
+  background: var(--accent-soft);
   color: var(--text);
-}
-
-/* 亮色主题选区：全局 --accent-glow 仅 10% 透明度，叠加浅色背景后近乎不可见，
-   导致选中文字难以辨认。此处提高到 30% 保证底色可辨识；不覆盖 color，
-   文字保持元素本色（黑字/代码 token 彩色字均可读） */
-:root.light-theme ::selection {
-  background: rgba(140, 123, 103, 0.3);
 }
 
 button {

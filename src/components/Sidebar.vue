@@ -62,7 +62,8 @@ const menuItems = computed<MenuItem[]>(() => [
 ]);
 
 const activeItem = ref('chat');
-const isDark = ref(true);
+// 阶段0（D-1）：亮色暖纸底为默认主题；真实值由 onMounted 从 kiko-theme 键同步
+const isDark = ref(false);
 
 // ========== 扩展工具溢出检测 ==========
 const extensionScrollRef = ref<HTMLElement | null>(null);
@@ -113,14 +114,18 @@ function selectItem(id: string) {
   emit('change', id);
 }
 
+/** 阶段0（T0-5）：主题切换——html 上显式设置 data-theme（light/dark 二值），
+ *  持久化到 kiko-theme 新键。旧 light-theme class 机制已全面替换为
+ *  :root[data-theme="light"] 选择器（T0-6 批量迁移）。 */
 function toggleTheme() {
   isDark.value = !isDark.value;
-  if (isDark.value) {
-    document.documentElement.classList.remove('light-theme');
-    localStorage.setItem('theme', 'dark');
-  } else {
-    document.documentElement.classList.add('light-theme');
-    localStorage.setItem('theme', 'light');
+  const theme = isDark.value ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', theme);
+  try {
+    localStorage.setItem('kiko-theme', theme);
+  } catch (err) {
+    // 持久化失败（如存储被禁用）不影响本次会话的主题切换
+    console.warn('[Sidebar] 主题偏好持久化失败:', err);
   }
 }
 
@@ -179,10 +184,12 @@ function handleUserInteraction() {
 }
 
 onMounted(async () => {
-  const saved = localStorage.getItem('theme');
-  if (saved === 'light') {
-    isDark.value = false;
-    document.documentElement.classList.add('light-theme');
+  // 阶段0（T0-5）：index.html 防闪烁脚本已完成主题初始化与旧键迁移，
+  // 此处仅需同步开关状态（kiko-theme 恒为 light/dark 之一，异常缺失时按默认亮色处理）
+  try {
+    isDark.value = localStorage.getItem('kiko-theme') === 'dark';
+  } catch (err) {
+    console.warn('[Sidebar] 读取主题偏好失败，按默认亮色处理:', err);
   }
   
   await userStore.checkStatus();
@@ -635,52 +642,52 @@ onUnmounted(() => {
 }
 
 /* ========== 亮色主题适配 ========== */
-:root.light-theme .left-rail {
+:root[data-theme="light"] .left-rail {
   background: rgba(0, 0, 0, 0.01);
 }
 
-:root.light-theme .expression-area {
+:root[data-theme="light"] .expression-area {
   background: rgba(0, 0, 0, 0.03);
 }
 
-:root.light-theme .expression-text {
+:root[data-theme="light"] .expression-text {
   color: var(--accent);
 }
 
-:root.light-theme .rail-icon {
+:root[data-theme="light"] .rail-icon {
   color: #7a7a7a;
 }
 
-:root.light-theme .rail-icon:hover,
-:root.light-theme .rail-icon.active {
+:root[data-theme="light"] .rail-icon:hover,
+:root[data-theme="light"] .rail-icon.active {
   background: rgba(0, 0, 0, 0.05);
   color: #111;
 }
 
-:root.light-theme .rail-icon.is-premium .icon-svg {
+:root[data-theme="light"] .rail-icon.is-premium .icon-svg {
   color: var(--accent);
 }
 
-:root.light-theme .fade-top {
+:root[data-theme="light"] .fade-top {
   background: linear-gradient(to bottom, rgba(245, 245, 247, 0.9), transparent);
 }
 
-:root.light-theme .fade-bottom {
+:root[data-theme="light"] .fade-bottom {
   background: linear-gradient(to top, rgba(245, 245, 247, 0.9), transparent);
 }
 
-:root.light-theme .overflow-popover {
+:root[data-theme="light"] .overflow-popover {
   background: rgba(255, 255, 255, 0.95);
   border-color: rgba(0, 0, 0, 0.08);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
 }
 
-:root.light-theme .popover-item:hover {
+:root[data-theme="light"] .popover-item:hover {
   background: rgba(0, 0, 0, 0.04);
   color: #111;
 }
 
-:root.light-theme .popover-item.active {
+:root[data-theme="light"] .popover-item.active {
   color: #111;
   background: rgba(0, 0, 0, 0.06);
 }

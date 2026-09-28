@@ -226,7 +226,7 @@ onMounted(async () => {
   color: var(--muted);
 }
 
-:root.light-theme .app-shell {
+:root[data-theme="light"] .app-shell {
   background: rgba(255, 255, 255, 0.85);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }

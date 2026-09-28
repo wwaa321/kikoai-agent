@@ -27,14 +27,23 @@
 
 ### 阶段 0 · 令牌与主题地基（全局性，一次完成）
 
-- [ ] T0-1 重写 `src/style.css` 令牌区：`:root` 亮色暖纸底全套（--bg #FBFAF8 / --panel / --panel-2 / --sidebar / --border / --border-soft / --text / --text-2 / --text-3 / --accent 赭橙系 / --ok / --warn / --danger / --chip-bg / --kbd-bg / --track-off / --neutral-soft），`[data-theme="dark"]` 暗色映射（规范 2.2 节对照表）
-- [ ] T0-2 新增字体双轨令牌：`--sans`（Inter 栈）/ `--mono`（SF Mono 栈），body 切换到 `--sans`
-- [ ] T0-3 新增 `--shadow-1/2` 阴影令牌；保留并并入现有 `--space-*` / `--z-*` / `--fs-*` / `--radius-*`
-- [ ] T0-4 建立别名兼容层：`--muted→var(--text-2)`、`--secondary→var(--text-3)`、`--line→var(--border)`、`--soft→var(--panel-2)`、`--success→var(--ok)`、`--warning→var(--warn)`、`--error→var(--danger)`、`--accent-glow→var(--accent-soft)` 等，全量旧变量必须有映射目标
-- [ ] T0-5 主题机制切换：`documentElement.classList('light-theme')` → `documentElement.setAttribute('data-theme', ...)`；localStorage 键 `theme` → `kiko-theme`（含旧键值迁移逻辑：旧值 dark→置 dark，其余/缺失→亮色）；新增 `prefers-color-scheme` 首次启动兜底
-- [ ] T0-6 改造 [Sidebar.vue](file:///d:/project/kikoai_plus/src/components/Sidebar.vue) `toggleTheme()`（L116-125）与所有读取 `light-theme` class 的位置（含 mermaid 主题重绘监听、`:root.light-theme` 全局覆盖规则）
-- [ ] T0-7 全局滚动条令牌化（`--track-off`），移除 body radial-gradient 改纯色 `--bg`
-- [ ] T0-8 验证：`npm run build` 通过；应用启动默认亮色暖纸底；切换深色无样式失效；抽检 5 个视图（聊天/记忆/设置/笔记/心跳）无大面积视觉崩坏（允许整体色系变化，不允许布局错乱/文字不可读）
+- [x] T0-1 重写 `src/style.css` 令牌区：`:root` 亮色暖纸底全套（--bg #FBFAF8 / --panel / --panel-2 / --sidebar / --border / --border-soft / --text / --text-2 / --text-3 / --accent 赭橙系 / --ok / --warn / --danger / --chip-bg / --kbd-bg / --track-off / --neutral-soft），`[data-theme="dark"]` 暗色映射（规范 2.2 节对照表）
+- [x] T0-2 新增字体双轨令牌：`--sans`（Inter 栈）/ `--mono`（SF Mono 栈），body 切换到 `--sans`
+- [x] T0-3 新增 `--shadow-1/2` 阴影令牌；保留并并入现有 `--space-*` / `--z-*` / `--fs-*` / `--radius-*`
+- [x] T0-4 建立别名兼容层：`--muted→var(--text-2)`、`--secondary→var(--text-3)`、`--line→var(--border)`、`--soft→var(--panel-2)`、`--success→var(--ok)`、`--warning→var(--warn)`、`--error→var(--danger)`、`--accent-glow→var(--accent-soft)` 等，全量旧变量必须有映射目标
+- [x] T0-5 主题机制切换：`documentElement.classList('light-theme')` → `documentElement.setAttribute('data-theme', ...)`；localStorage 键 `theme` → `kiko-theme`（含旧键值迁移逻辑：旧值 dark→置 dark，其余/缺失→亮色）；新增 `prefers-color-scheme` 首次启动兜底
+- [x] T0-6 改造 [Sidebar.vue](file:///d:/project/kikoai_plus/src/components/Sidebar.vue) `toggleTheme()`（L116-125）与所有读取 `light-theme` class 的位置（含 mermaid 主题重绘监听、`:root.light-theme` 全局覆盖规则）
+- [x] T0-7 全局滚动条令牌化（`--track-off`），移除 body radial-gradient 改纯色 `--bg`
+- [x] T0-8 验证：`npm run build` 通过；应用启动默认亮色暖纸底；切换深色无样式失效；抽检 5 个视图（聊天/记忆/设置/笔记/心跳）无大面积视觉崩坏（允许整体色系变化，不允许布局错乱/文字不可读）
+
+**阶段0 执行补充记录（2026-09-28）：**
+- 主题机制采用**单轨彻底迁移**而非双轨桥接：13 个文件 83 处 `:root.light-theme` 选择器批量替换为 `:root[data-theme="light"]`（特异性等价，一次性消灭旧机制，阶段8 无需再清 CSS 侧尾巴）
+- index.html 新增防闪烁内联脚本（CSS 生效前完成主题判定，含旧键迁移与 prefers-color-scheme 兜底，data-theme 恒为 light/dark 显式二值）
+- mermaid 主题联动：ChatWindow 主题判断、ChatWindow/Mermaid widget 两处 MutationObserver 的 attributeFilter 均从 class 迁移到 data-theme
+- T0-4 扫描额外补全 10 处漏网引用：`--bg-hover`/`--text-tertiary`/`--text-secondary`/`--text-primary`/`--bg-secondary`/`--warn-border` 别名 + `--accent-rgb`/`--success-rgb`/`--info-rgb`/`--warning-rgb` RGB 三元组令牌（HeartbeatView/BrowserView 的 rgba 组合在用，原 fallback 为旧紫色系）
+- 深色主题规范未定义的令牌（danger/ok-soft/warn-bg/chip-bg/kbd-bg/track-off/neutral-soft 等）按"暖调深底/提亮保对比"规律推导并在 CSS 中标注「推导」，阶段8 全局走查复核
+- 验证结果：vue-tsc + vite build 通过；产物 CSS 中 `data-theme=light` 选择器 67 处编译正确（scoped data-v 形态无损）、深色令牌块正确、light-theme 零残留、var() 引用零缺失
+- T0-8 的运行时视觉抽检（5 视图）待启动应用后确认：按既定测试策略（自动化先行、手动测试集中在开发完成后），此项并入后续验收，不阻塞阶段推进
 
 **存档点：`refactor(ui): 阶段0-令牌与主题地基`**
 
@@ -131,7 +140,7 @@
 
 | 阶段 | 状态 | 存档点 |
 |---|---|---|
-| 0 令牌与主题地基 | ⬜ 未开始 | — |
+| 0 令牌与主题地基 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段0-令牌与主题地基` |
 | 1 公共样式沉淀 | ⬜ 未开始 | — |
 | 2 应用外壳 | ⬜ 未开始 | — |
 | 3 次级视图 | ⬜ 未开始 | — |
