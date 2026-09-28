@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kiko · 对话历史 UI Demo</title>
+<style>
+  :root{
+    --bg:#FBFAF8;
+    --sidebar:#F4F3F0;
+    --panel:#FFFFFF;
+    --border:#E8E6E1;
+    --border-soft:#EFEDE8;
+    --text:#1C1B18;
+    --text-2:#6F6C64;
+    --text-3:#A3A099;
+    --accent:#D9734F;
+    --accent-soft:#FAEEE8;
+    --accent-hover:#C4623F;
+    --ok:#3E9B6E;
+    --ok-soft:#EAF4EE;
+    --danger:#C94F3D;
+    --neutral-soft:#F1EFE9;
+    --hover:rgba(28,27,24,.06);
+    --track-off:#DDD9D2;
+    --kbd-bg:#F3F2EE;
+    --face-bg:#1C1B18;
+    --mono:"SF Mono","Cascadia Code","JetBrains Mono",Consolas,monospace;
+    --sans:"Inter",-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --r-sm:6px; --r-md:10px; --r-lg:14px;
+    --shadow-1:0 1px 2px rgba(28,27,24,.04),0 1px 6px rgba(28,27,24,.04);
+    --shadow-2:0 2px 8px rgba(28,27,24,.06),0 8px 24px rgba(28,27,24,.06);
+  }
+  /* ============ 深色主题 ============ */
+  [data-theme="dark"]{
+    --bg:#191817;
+    --sidebar:#1F1E1B;
+    --panel:#25241F;
+    --border:#3B3933;
+    --border-soft:#2C2B26;
+    --text:#EAE7E0;
+    --text-2:#A8A49A;
+    --text-3:#6E6A61;
+    --accent:#E07852;
+    --accent-soft:#3B2A20;
+    --accent-hover:#E78A66;
+    --ok:#5FAE86;
+    --ok-soft:rgba(78,155,110,.16);
+    --neutral-soft:#2C2B26;
+    --hover:rgba(255,255,255,.06);
+    --track-off:#45433C;
+    --kbd-bg:#2C2B26;
+    --face-bg:#EAE7E0;
+    --shadow-1:0 1px 2px rgba(0,0,0,.3),0 1px 6px rgba(0,0,0,.25);
+    --shadow-2:0 2px 8px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.3);
+  }
+  /* 主题切换时颜色平滑过渡 */
+  body,.sidebar,.chip,.conv-card,.search-box,.empty-state .face{transition:background-color .18s,border-color .18s,color .18s}
+  *{scrollbar-color:var(--track-off) transparent}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    font-family:var(--sans);font-size:14px;color:var(--text);
+    background:var(--bg);-webkit-font-smoothing:antialiased;overflow:hidden;
+  }
+  ::selection{background:var(--accent-soft)}
+
+  /* ============ 窗口框架 ============ */
+  .window{height:100vh;display:flex;flex-direction:column}
+  .titlebar{
+    height:38px;flex:none;display:flex;align-items:center;
+    padding:0 0 0 16px;background:var(--sidebar);
+    border-bottom:1px solid var(--border-soft);
+    -webkit-app-region:drag;user-select:none;
+  }
+  .titlebar .app-mark{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);letter-spacing:.02em}
+  .titlebar .app-mark .face{
+    width:20px;height:20px;border-radius:6px;background:var(--face-bg);color:var(--bg);
+    display:flex;align-items:center;justify-content:center;font-size:10px;font-family:var(--mono);
+  }
+  .win-controls{margin-left:auto;display:flex;-webkit-app-region:no-drag}
+  .win-controls button{
+    width:46px;height:38px;border:0;background:transparent;color:var(--text-2);
+    cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .win-controls button:hover{background:var(--hover)}
+  .win-controls button.close:hover{background:#E81123;color:#fff}
+
+  .body{flex:1;display:flex;min-height:0}
+
+  /* ============ 侧栏（与对话页一致） ============ */
+  .sidebar{
+    width:224px;flex:none;background:var(--sidebar);
+    border-right:1px solid var(--border-soft);
+    display:flex;flex-direction:column;padding:10px 8px 8px;
+  }
+  .nav-group{margin-bottom:14px}
+  .nav-label{font-size:11px;color:var(--text-3);padding:0 10px 5px;letter-spacing:.06em}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;
+    padding:6px 10px;border-radius:var(--r-sm);
+    color:var(--text-2);cursor:pointer;font-size:13px;
+    transition:background .12s,color .12s;position:relative;
+  }
+  .nav-item svg{width:16px;height:16px;flex:none;stroke-width:1.6}
+  .nav-item:hover{background:var(--hover);color:var(--text)}
+  .nav-item.active{background:var(--panel);color:var(--text);box-shadow:var(--shadow-1);font-weight:500}
+  .nav-item.active::before{
+    content:"";position:absolute;left:-8px;top:50%;transform:translateY(-50%);
+    width:3px;height:16px;border-radius:0 3px 3px 0;background:var(--accent);
+  }
+  .nav-item .badge{
+    margin-left:auto;font-size:10px;font-family:var(--mono);
+    background:var(--accent-soft);color:var(--accent);
+    padding:1px 6px;border-radius:99px;
+  }
+  .nav-item .count{margin-left:auto;font-size:11px;color:var(--text-3);font-family:var(--mono)}
+  .sidebar-foot{margin-top:auto;border-top:1px solid var(--border-soft);padding-top:8px}
+  .pulse-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px var(--ok-soft)}
+  .theme-toggle{
+    display:flex;align-items:center;gap:9px;padding:6px 10px;
+    color:var(--text-2);font-size:13px;cursor:pointer;border-radius:var(--r-sm);
+  }
+  .theme-toggle:hover{background:var(--hover)}
+  .theme-toggle .switch{margin-left:auto}
+
+  /* ============ 开关组件：.switch 标准 32×18 / .switch-sm 紧凑 30×17（侧栏主题开关） ============ */
+  .switch{
+    width:32px;height:18px;border-radius:99px;background:var(--track-off);
+    cursor:pointer;position:relative;transition:background .15s;flex:none;
+  }
+  .switch::after{
+    content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;
+    border-radius:50%;background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.15);
+    transition:transform .15s;
+  }
+  .switch.on{background:var(--accent)}
+  .switch.on::after{transform:translateX(14px)}
+  .switch-sm{width:30px;height:17px}
+  .switch-sm::after{width:13px;height:13px}
+  .switch-sm.on::after{transform:translateX(13px)}
+  /* 深色模式下主题开关处于开启位置 */
+  [data-theme="dark"] .theme-toggle .switch{background:var(--accent)}
+  [data-theme="dark"] .theme-toggle .switch::after{transform:translateX(13px)}
+
+  /* ============ 统一 chip 语言（同对话页） ============ */
+  .chip{
+    display:flex;align-items:center;gap:7px;height:28px;
+    padding:0 11px;border:1px solid var(--border);border-radius:7px;
+    background:var(--panel);font-size:12px;color:var(--text-2);
+    cursor:pointer;transition:border-color .12s,background .12s;white-space:nowrap;
+  }
+  .chip:hover{border-color:var(--text-3)}
+  .chip svg{flex:none}
+  .chip.btn-new{font-weight:500;color:var(--text)}
+  .chip.btn-danger:hover{border-color:var(--danger);color:var(--danger)}
+
+  /* ============ 主区域 ============ */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  .page-header{
+    flex:none;display:flex;align-items:center;gap:12px;
+    padding:20px 28px 14px;
+  }
+  .page-title{font-size:17px;font-weight:600;letter-spacing:-.01em}
+  .page-count{font-size:12px;color:var(--text-3);font-family:var(--mono);margin-top:2px}
+  .header-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+  /* 筛选行：搜索框与时间筛选同属一套描边输入语言 */
+  .filter-row{
+    flex:none;display:flex;align-items:center;gap:8px;
+    padding:0 28px 14px;
+  }
+  .search-box{
+    flex:1;max-width:420px;display:flex;align-items:center;gap:8px;
+    height:32px;padding:0 12px;border:1px solid var(--border);border-radius:8px;
+    background:var(--panel);transition:border-color .12s;
+  }
+  .search-box:focus-within{border-color:var(--text-3)}
+  .search-box svg{color:var(--text-3);flex:none}
+  .search-box input{
+    border:0;outline:0;background:transparent;width:100%;
+    font-family:var(--sans);font-size:13px;color:var(--text);
+  }
+  .search-box input::placeholder{color:var(--text-3)}
+  .search-box kbd{
+    font-family:var(--mono);font-size:10.5px;color:var(--text-3);
+    background:var(--kbd-bg);border:1px solid var(--border-soft);
+    border-bottom-width:2px;border-radius:4px;padding:1px 5px;flex:none;
+  }
+  .filter-sep{color:var(--text-3);font-size:12px;flex:none}
+
+  /* ============ 历史列表 ============ */
+  .history-scroll{flex:1;overflow-y:auto;padding:4px 28px 24px}
+  .history-scroll::-webkit-scrollbar{width:8px}
+  .history-scroll::-webkit-scrollbar-thumb{background:var(--track-off);border-radius:99px;border:2px solid var(--bg)}
+  .history-col{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:4px}
+
+  .day-divider{
+    display:flex;align-items:center;gap:12px;color:var(--text-3);
+    font-size:11px;letter-spacing:.04em;margin:16px 0 8px;
+  }
+  .day-divider::after{content:"";flex:1;height:1px;background:var(--border-soft)}
+  .day-divider:first-child{margin-top:4px}
+
+  .conv-card{
+    display:flex;align-items:center;gap:13px;
+    background:var(--panel);border:1px solid var(--border);
+    border-radius:var(--r-md);padding:11px 14px;cursor:pointer;
+    box-shadow:var(--shadow-1);transition:border-color .12s,transform .12s;
+    position:relative;
+  }
+  .conv-card:hover{border-color:var(--text-3);transform:translateY(-1px)}
+  .conv-card.pinned::before{
+    content:"";position:absolute;left:-1px;top:10px;bottom:10px;width:2px;
+    border-radius:2px;background:var(--accent);
+  }
+
+  .conv-main{flex:1;min-width:0}
+  .conv-title-row{display:flex;align-items:center;gap:8px}
+  .conv-title{
+    font-size:13.5px;font-weight:600;color:var(--text);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .conv-card:hover .conv-title{color:var(--accent-hover)}
+  .pin-flag{
+    display:flex;color:var(--accent);flex:none;
+  }
+  .conv-preview{
+    margin-top:3px;font-size:12px;color:var(--text-2);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .conv-meta{
+    margin-top:5px;display:flex;align-items:center;gap:10px;
+    font-size:11px;color:var(--text-3);font-family:var(--mono);
+  }
+  .conv-meta .sep{color:var(--border)}
+  .conv-meta .model-tag{display:flex;align-items:center;gap:4px}
+  .conv-meta .model-tag i{width:5px;height:5px;border-radius:50%;background:var(--text-3);display:block}
+
+  /* hover 才浮现的操作组 —— 与对话页 meta-actions 同一行为语言 */
+  .conv-actions{
+    display:flex;gap:2px;flex:none;opacity:0;transition:opacity .15s;
+  }
+  .conv-card:hover .conv-actions{opacity:1}
+  .icon-btn{
+    border:0;background:transparent;color:var(--text-3);cursor:pointer;
+    width:28px;height:28px;border-radius:6px;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .icon-btn:hover{background:var(--hover);color:var(--text)}
+  .icon-btn.danger:hover{color:var(--danger)}
+
+  .conv-time{
+    flex:none;font-size:11.5px;color:var(--text-3);font-family:var(--mono);
+    text-align:right;line-height:1.5;
+  }
+
+  /* 空结果态 */
+  .empty-state{
+    display:none;flex-direction:column;align-items:center;gap:10px;
+    padding:72px 0 48px;color:var(--text-3);
+  }
+  .empty-state.show{display:flex}
+  .empty-state .face{
+    width:44px;height:44px;border-radius:12px;background:var(--neutral-soft);
+    display:flex;align-items:center;justify-content:center;
+    font-size:18px;font-family:var(--mono);color:var(--text-2);
+  }
+  .empty-state .t{font-size:13.5px;color:var(--text-2)}
+  .empty-state .s{font-size:12px}
+
+  .page-foot{
+    flex:none;display:flex;justify-content:center;padding:10px 0 14px;
+    font-size:11px;color:var(--text-3);
+  }
+</style>
+</head>
+<body>
+<div class="window">
+
+  <!-- 标题栏 -->
+  <div class="titlebar">
+    <div class="app-mark">
+      <span class="face">·‿·</span>
+      <span>Kiko 工作台</span>
+    </div>
+    <div class="win-controls">
+      <button title="最小化"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button title="最大化"><svg width="11" height="11" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button class="close" title="关闭"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    </div>
+  </div>
+
+  <div class="body">
+
+    <!-- 侧栏（与对话页同构，当前激活：历史） -->
+    <aside class="sidebar">
+      <div class="nav-group">
+        <div class="nav-label">对话</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z" stroke-linejoin="round"/></svg>
+          聊天
+        </div>
+        <div class="nav-item active">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
+          历史
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/></svg>
+          任务空间
+          <span class="badge">3</span>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">知识</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" stroke-linejoin="round"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg>
+          知识库
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" stroke-linejoin="round"/><path d="M9 12h6M9 16h4" stroke-linecap="round"/></svg>
+          笔记仓库
+          <span class="count">497</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3a7 7 0 0 1 7 7c0 2.4-1.2 3.9-2.3 5.2-.9 1-1.7 1.8-1.7 3.3h-6c0-1.5-.8-2.3-1.7-3.3C6.2 13.9 5 12.4 5 10a7 7 0 0 1 7-7z" stroke-linejoin="round"/><path d="M10 21h4" stroke-linecap="round"/></svg>
+          记忆
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 0 1 1-1z" stroke-linejoin="round"/></svg>
+          备忘录
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">工具</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 8l-4 4 4 4M17 8l4 4-4 4M13 5l-2 14" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          快捷指令
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+          AI 应用
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.5 5.6 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.6-3.5-9s1-6.5 3.5-9z"/></svg>
+          浏览器
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6z" stroke-linejoin="round"/></svg>
+          能力中心
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="nav-item">
+          <span class="pulse-dot"></span>
+          心跳
+          <span class="count">32s</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l2.4 4.9 5.6.8-4 4 .9 5.6-4.9-2.6L7 17.3l.9-5.6-4-4 5.6-.8z" stroke-linejoin="round"/></svg>
+          Premium
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z" stroke-linejoin="round"/></svg>
+          设置
+        </div>
+        <div class="theme-toggle">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" stroke-linejoin="round"/></svg>
+          深色模式
+          <span class="switch switch-sm"></span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主区域：对话历史 -->
+    <section class="main">
+
+      <div class="page-header">
+        <div>
+          <div class="page-title">对话历史</div>
+        </div>
+        <div class="header-right">
+          <button class="chip btn-new">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+            新对话
+          </button>
+          <button class="chip btn-danger">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            清空所有
+          </button>
+        </div>
+      </div>
+
+      <!-- 筛选行 -->
+      <div class="filter-row">
+        <div class="search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+          <input id="searchInput" type="text" placeholder="搜索对话标题或内容…">
+          <kbd>/</kbd>
+        </div>
+        <div class="chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4" stroke-linecap="round"/></svg>
+          全部时间
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" stroke-linecap="round"/></svg>
+        </div>
+        <div class="chip">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l2.1 6.3L21 10l-6.9 1.7L12 18l-2.1-6.3L3 10l6.9-1.7z" stroke-linejoin="round"/></svg>
+          全部模型
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+
+      <!-- 历史列表 -->
+      <div class="history-scroll">
+        <div class="history-col">
+
+          <!-- 今天 -->
+          <div class="day-group">
+            <div class="day-divider">今天</div>
+            <div class="history-col">
+
+              <div class="conv-card" data-search="agent tools to guide research reasoning 帮我梳理 agent 工具调用的研究推理框架，整理成可复用的方法论">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="conv-title">Agent Tools to Guide Research Reasoning</span>
+                  </div>
+                  <div class="conv-preview">帮我梳理 agent 工具调用的研究推理框架，整理成可复用的方法论</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>DeepSeek V4 Flash</span>
+                    <span class="sep">·</span><span>24 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">09:44</div>
+              </div>
+
+              <div class="conv-card" data-search="mystery microfiction missing person poster 生成一张悬疑微小说风格的失踪人口海报文案">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="conv-title">Mystery Microfiction Missing Person Poster</span>
+                  </div>
+                  <div class="conv-preview">生成一张悬疑微小说风格的失踪人口海报文案</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>Kimi K2</span>
+                    <span class="sep">·</span><span>12 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">08:34</div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- 昨天 -->
+          <div class="day-group">
+            <div class="day-divider">昨天</div>
+            <div class="history-col">
+
+              <div class="conv-card" data-search="物品管家查询物品列表 查询仓库里所有物品的名称和库存数量">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="conv-title">物品管家查询物品列表</span>
+                  </div>
+                  <div class="conv-preview">查询仓库里所有物品的名称和库存数量</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>DeepSeek V4 Flash</span>
+                    <span class="sep">·</span><span>8 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">昨天 14:22</div>
+              </div>
+
+              <div class="conv-card" data-search="部署物品管家api能力 把物品管家的查询接口部署成可调用的能力">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="conv-title">部署物品管家API能力</span>
+                  </div>
+                  <div class="conv-preview">把物品管家的查询接口部署成可调用的能力</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>DeepSeek V4 Flash</span>
+                    <span class="sep">·</span><span>16 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">昨天 14:17</div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- 本周 -->
+          <div class="day-group">
+            <div class="day-divider">本周</div>
+            <div class="history-col">
+
+              <div class="conv-card pinned" data-search="周报整理与任务同步 把本周进展整理成周报并存入笔记仓库">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="pin-flag"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M14 3l7 7-2.5.5L16 13v7l-4-3-4 3v-7l-2.5-2.5L3 10l7-7h4z" transform="rotate(45 12 12) scale(.8) translate(3 3)"/></svg></span>
+                    <span class="conv-title">周报整理与任务同步</span>
+                  </div>
+                  <div class="conv-preview">把本周进展整理成周报并存入笔记仓库</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>DeepSeek V4 Flash</span>
+                    <span class="sep">·</span><span>31 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="取消置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 8v12m0 0l5-5m-5 5l-5-5M19 4H5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">9月18日</div>
+              </div>
+
+              <div class="conv-card" data-search="error experience to method library rule 把报错处理经验沉淀成方法库规则">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="conv-title">Error Experience to Method Library Rule</span>
+                  </div>
+                  <div class="conv-preview">把报错处理经验沉淀成方法库规则</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>Kimi K2</span>
+                    <span class="sep">·</span><span>19 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">9月18日</div>
+              </div>
+
+              <div class="conv-card" data-search="站点 seo 元信息方案 给站点发布插件设计 title description og sitemap 等 seo 元信息配置">
+                <div class="conv-main">
+                  <div class="conv-title-row">
+                    <span class="conv-title">站点 SEO 元信息方案</span>
+                  </div>
+                  <div class="conv-preview">给站点发布插件设计 title / description / OG / sitemap 等 SEO 元信息配置</div>
+                  <div class="conv-meta">
+                    <span class="model-tag"><i></i>DeepSeek V4 Flash</span>
+                    <span class="sep">·</span><span>27 条消息</span>
+                  </div>
+                </div>
+                <div class="conv-actions">
+                  <button class="icon-btn" title="重命名"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn" title="置顶"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                </div>
+                <div class="conv-time">9月16日</div>
+              </div>
+
+            </div>
+          </div>
+
+        </div>
+
+        <!-- 空结果 -->
+        <div class="empty-state" id="emptyState">
+          <div class="face">·︿·</div>
+          <div class="t">没有找到相关对话</div>
+          <div class="s">换个关键词试试</div>
+        </div>
+      </div>
+
+      <div class="page-foot">共 6 个对话 · 仅存储在本地</div>
+
+    </section>
+  </div>
+</div>
+
+<script src="kiko-base.js"></script>
+<script>
+  // 搜索过滤：标题 + 预览内容
+  var input = document.getElementById('searchInput');
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.conv-card'));
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.day-group'));
+  var empty = document.getElementById('emptyState');
+
+  input.addEventListener('input', function(){
+    var q = input.value.trim().toLowerCase();
+    var visible = 0;
+    cards.forEach(function(card){
+      var hit = !q || (card.dataset.search || '').toLowerCase().indexOf(q) !== -1;
+      card.style.display = hit ? '' : 'none';
+      if(hit) visible++;
+    });
+    groups.forEach(function(g){
+      var any = Array.prototype.some.call(g.querySelectorAll('.conv-card'), function(c){
+        return c.style.display !== 'none';
+      });
+      g.style.display = any ? '' : 'none';
+    });
+    empty.classList.toggle('show', visible === 0);
+  });
+
+  // 快捷键 / 聚焦搜索
+  document.addEventListener('keydown', function(e){
+    if(e.key === '/' && document.activeElement !== input){
+      e.preventDefault();
+      input.focus();
+    }
+  });
+
+  // 删除交互（demo：移除卡片）
+  document.querySelectorAll('.icon-btn.danger').forEach(function(btn){
+    btn.addEventListener('click', function(e){
+      e.stopPropagation();
+      var card = btn.closest('.conv-card');
+      card.style.transition = 'opacity .18s, transform .18s';
+      card.style.opacity = '0';
+      card.style.transform = 'translateX(8px)';
+      setTimeout(function(){ card.style.display = 'none'; input.dispatchEvent(new Event('input')); }, 180);
+    });
+  });
+</script>
+</body>
+</html>

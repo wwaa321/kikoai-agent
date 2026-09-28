@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kiko · 快捷指令管理 UI Demo</title>
+<style>
+  :root{
+    --bg:#FBFAF8;
+    --sidebar:#F4F3F0;
+    --panel:#FFFFFF;
+    --border:#E8E6E1;
+    --border-soft:#EFEDE8;
+    --text:#1C1B18;
+    --text-2:#6F6C64;
+    --text-3:#A3A099;
+    --accent:#D9734F;
+    --accent-soft:#FAEEE8;
+    --accent-hover:#C4623F;
+    --ok:#3E9B6E;
+    --ok-soft:#EAF4EE;
+    --neutral-soft:#F1EFE9;
+    --danger:#C94F3D;
+    --hover:rgba(28,27,24,.06);
+    --track-off:#DDD9D2;
+    --face-bg:#1C1B18;
+    --mono:"SF Mono","Cascadia Code","JetBrains Mono",Consolas,monospace;
+    --sans:"Inter",-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    --r-sm:6px; --r-md:10px; --r-lg:14px;
+    --shadow-1:0 1px 2px rgba(28,27,24,.04),0 1px 6px rgba(28,27,24,.04);
+    --shadow-2:0 2px 8px rgba(28,27,24,.06),0 8px 24px rgba(28,27,24,.06);
+  }
+  /* ============ 深色主题 ============ */
+  [data-theme="dark"]{
+    --bg:#191817;
+    --sidebar:#1F1E1B;
+    --panel:#25241F;
+    --border:#3B3933;
+    --border-soft:#2C2B26;
+    --text:#EAE7E0;
+    --text-2:#A8A49A;
+    --text-3:#6E6A61;
+    --accent:#E07852;
+    --accent-soft:#3B2A20;
+    --accent-hover:#E78A66;
+    --ok:#5FAE86;
+    --ok-soft:rgba(78,155,110,.16);
+    --neutral-soft:#2C2B26;
+    --hover:rgba(255,255,255,.06);
+    --track-off:#45433C;
+    --face-bg:#EAE7E0;
+    --shadow-1:0 1px 2px rgba(0,0,0,.3),0 1px 6px rgba(0,0,0,.25);
+    --shadow-2:0 2px 8px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.3);
+  }
+  /* 主题切换时颜色平滑过渡 */
+  body,.sidebar,.chip,.cmd-card,.search-box,.empty-state .face{transition:background-color .18s,border-color .18s,color .18s}
+  *{scrollbar-color:var(--track-off) transparent}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    font-family:var(--sans);font-size:14px;color:var(--text);
+    background:var(--bg);-webkit-font-smoothing:antialiased;overflow:hidden;
+  }
+  ::selection{background:var(--accent-soft)}
+
+  /* ============ 窗口框架 ============ */
+  .window{height:100vh;display:flex;flex-direction:column}
+  .titlebar{
+    height:38px;flex:none;display:flex;align-items:center;
+    padding:0 0 0 16px;background:var(--sidebar);
+    border-bottom:1px solid var(--border-soft);
+    -webkit-app-region:drag;user-select:none;
+  }
+  .titlebar .app-mark{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);letter-spacing:.02em}
+  .titlebar .app-mark .face{
+    width:20px;height:20px;border-radius:6px;background:var(--face-bg);color:var(--bg);
+    display:flex;align-items:center;justify-content:center;font-size:10px;font-family:var(--mono);
+  }
+  .win-controls{margin-left:auto;display:flex;-webkit-app-region:no-drag}
+  .win-controls button{
+    width:46px;height:38px;border:0;background:transparent;color:var(--text-2);
+    cursor:pointer;display:flex;align-items:center;justify-content:center;
+  }
+  .win-controls button:hover{background:var(--hover)}
+  .win-controls button.close:hover{background:#E81123;color:#fff}
+  .body{flex:1;display:flex;min-height:0}
+
+  /* ============ 侧栏 ============ */
+  .sidebar{
+    width:224px;flex:none;background:var(--sidebar);
+    border-right:1px solid var(--border-soft);
+    display:flex;flex-direction:column;padding:10px 8px 8px;
+  }
+  .nav-group{margin-bottom:14px}
+  .nav-label{font-size:11px;color:var(--text-3);padding:0 10px 5px;letter-spacing:.06em}
+  .nav-item{
+    display:flex;align-items:center;gap:9px;
+    padding:6px 10px;border-radius:var(--r-sm);
+    color:var(--text-2);cursor:pointer;font-size:13px;
+    transition:background .12s,color .12s;position:relative;
+  }
+  .nav-item svg{width:16px;height:16px;flex:none;stroke-width:1.6}
+  .nav-item:hover{background:var(--hover);color:var(--text)}
+  .nav-item.active{background:var(--panel);color:var(--text);box-shadow:var(--shadow-1);font-weight:500}
+  .nav-item.active::before{
+    content:"";position:absolute;left:-8px;top:50%;transform:translateY(-50%);
+    width:3px;height:16px;border-radius:0 3px 3px 0;background:var(--accent);
+  }
+  .nav-item .badge{
+    margin-left:auto;font-size:10px;font-family:var(--mono);
+    background:var(--accent-soft);color:var(--accent);
+    padding:1px 6px;border-radius:99px;
+  }
+  .nav-item .count{margin-left:auto;font-size:11px;color:var(--text-3);font-family:var(--mono)}
+  .sidebar-foot{margin-top:auto;border-top:1px solid var(--border-soft);padding-top:8px}
+  .pulse-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px var(--ok-soft)}
+  .theme-toggle{
+    display:flex;align-items:center;gap:9px;padding:6px 10px;
+    color:var(--text-2);font-size:13px;cursor:pointer;border-radius:var(--r-sm);
+  }
+  .theme-toggle:hover{background:var(--hover)}
+  .theme-toggle .switch{margin-left:auto}
+
+  /* ============ 开关组件：.switch 标准 32×18 / .switch-sm 紧凑 30×17（侧栏主题开关） ============ */
+  .switch{
+    width:32px;height:18px;border-radius:99px;background:var(--track-off);
+    cursor:pointer;position:relative;transition:background .15s;flex:none;
+  }
+  .switch::after{
+    content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;
+    border-radius:50%;background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.15);
+    transition:transform .15s;
+  }
+  .switch.on{background:var(--accent)}
+  .switch.on::after{transform:translateX(14px)}
+  .switch-sm{width:30px;height:17px}
+  .switch-sm::after{width:13px;height:13px}
+  .switch-sm.on::after{transform:translateX(13px)}
+  /* 深色模式下主题开关处于开启位置 */
+  [data-theme="dark"] .theme-toggle .switch{background:var(--accent)}
+  [data-theme="dark"] .theme-toggle .switch::after{transform:translateX(13px)}
+
+  /* ============ 统一 chip 语言 ============ */
+  .chip{
+    display:flex;align-items:center;gap:7px;height:28px;
+    padding:0 11px;border:1px solid var(--border);border-radius:7px;
+    background:var(--panel);font-size:12px;color:var(--text-2);
+    cursor:pointer;transition:border-color .12s,background .12s;white-space:nowrap;
+  }
+  .chip:hover{border-color:var(--text-3)}
+  .chip svg{flex:none}
+  .chip.btn-new{font-weight:500;color:var(--text)}
+
+  /* 主题色主按钮（页内唯一实心强调，与输入区发送键同语言） */
+  .btn-primary{
+    display:flex;align-items:center;gap:6px;height:30px;padding:0 13px;
+    border:0;border-radius:7px;background:var(--accent);color:#fff;
+    font-size:12.5px;font-weight:500;cursor:pointer;
+    transition:background .12s;box-shadow:0 1px 3px rgba(217,115,79,.3);
+  }
+  .btn-primary:hover{background:var(--accent-hover)}
+
+  /* ============ 主区域 ============ */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  .page-header{flex:none;display:flex;align-items:flex-end;gap:16px;padding:20px 28px 14px}
+  .page-title-en{font-size:10.5px;color:var(--text-3);letter-spacing:.14em;font-weight:600}
+  .page-title{font-size:17px;font-weight:600;letter-spacing:-.01em;margin-top:2px}
+  .header-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .search-box{
+    display:flex;align-items:center;gap:8px;height:30px;width:200px;
+    padding:0 11px;border:1px solid var(--border);border-radius:8px;
+    background:var(--panel);transition:border-color .12s;
+  }
+  .search-box:focus-within{border-color:var(--text-3)}
+  .search-box svg{color:var(--text-3);flex:none}
+  .search-box input{border:0;outline:0;background:transparent;width:100%;font-family:var(--sans);font-size:12.5px;color:var(--text)}
+  .search-box input::placeholder{color:var(--text-3)}
+
+  .cmd-scroll{flex:1;overflow-y:auto;padding:2px 28px 24px}
+  .cmd-scroll::-webkit-scrollbar{width:8px}
+  .cmd-scroll::-webkit-scrollbar-thumb{background:var(--track-off);border-radius:99px;border:2px solid var(--bg)}
+  .cmd-col{max-width:960px;margin:0 auto}
+
+  /* 分组头（与目录/日期 divider 同语言） */
+  .cmd-group{margin-bottom:8px}
+  .group-divider{
+    display:flex;align-items:center;gap:10px;margin:16px 0 12px;
+    font-size:11px;color:var(--text-3);letter-spacing:.04em;
+  }
+  .group-divider .g-tag{
+    display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text-2);
+    background:var(--neutral-soft);padding:2px 9px;border-radius:99px;
+  }
+  .group-divider::after{content:"";flex:1;height:1px;background:var(--border-soft)}
+  .group-divider:first-child{margin-top:4px}
+
+  /* ============ 指令卡片网格 ============ */
+  .cmd-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  @media (max-width:1100px){.cmd-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+  .cmd-card{
+    background:var(--panel);border:1px solid var(--border);border-radius:var(--r-md);
+    padding:14px 15px;box-shadow:var(--shadow-1);
+    transition:border-color .12s;position:relative;
+  }
+  .cmd-card:hover{border-color:var(--text-3)}
+  .cmd-card.disabled{opacity:.62}
+  .cmd-card.disabled:hover{border-color:var(--border)}
+
+  .cmd-head{display:flex;align-items:center;gap:8px}
+  .cmd-name{font-family:var(--mono);font-size:13px;font-weight:600}
+  .cmd-name .slash{color:var(--accent)}
+  .cmd-title{font-size:12.5px;color:var(--text-2);font-weight:500}
+  .cmd-desc{
+    margin-top:7px;font-size:12px;color:var(--text-3);line-height:1.6;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+    min-height:38px;
+  }
+
+  .cmd-foot{display:flex;align-items:center;margin-top:11px}
+  .cmd-foot .foot-hint{font-size:11px;color:var(--text-3)}
+  .cmd-foot .spacer{flex:1}
+  .cmd-actions{display:flex;gap:2px;opacity:0;transition:opacity .15s}
+  .cmd-card:hover .cmd-actions{opacity:1}
+  .icon-btn{
+    border:0;background:transparent;color:var(--text-3);cursor:pointer;
+    width:26px;height:26px;border-radius:6px;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .icon-btn:hover{background:var(--hover);color:var(--text)}
+  .icon-btn.danger:hover{color:var(--danger)}
+
+  /* ============ 开关组件：统一定义见侧栏区 .switch / .switch-sm ============ */
+
+  /* 空结果态 */
+  .empty-state{
+    display:none;flex-direction:column;align-items:center;gap:10px;
+    padding:64px 0 40px;color:var(--text-3);
+  }
+  .empty-state.show{display:flex}
+  .empty-state .face{
+    width:44px;height:44px;border-radius:12px;background:var(--neutral-soft);
+    display:flex;align-items:center;justify-content:center;
+    font-size:18px;font-family:var(--mono);color:var(--text-2);
+  }
+  .empty-state .t{font-size:13.5px;color:var(--text-2)}
+  .empty-state .s{font-size:12px}
+</style>
+</head>
+<body>
+<div class="window">
+
+  <!-- 标题栏 -->
+  <div class="titlebar">
+    <div class="app-mark">
+      <span class="face">·‿·</span>
+      <span>Kiko 工作台</span>
+    </div>
+    <div class="win-controls">
+      <button title="最小化"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button title="最大化"><svg width="11" height="11" viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button class="close" title="关闭"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    </div>
+  </div>
+
+  <div class="body">
+
+    <!-- 侧栏（激活态：快捷指令） -->
+    <aside class="sidebar">
+      <div class="nav-group">
+        <div class="nav-label">对话</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z" stroke-linejoin="round"/></svg>
+          聊天
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
+          历史
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/></svg>
+          任务空间
+          <span class="badge">3</span>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">知识</div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" stroke-linejoin="round"/><path d="M4 19a2 2 0 0 1 2-2h13"/></svg>
+          知识库
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" stroke-linejoin="round"/><path d="M9 12h6M9 16h4" stroke-linecap="round"/></svg>
+          笔记仓库
+          <span class="count">497</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 3a7 7 0 0 1 7 7c0 2.4-1.2 3.9-2.3 5.2-.9 1-1.7 1.8-1.7 3.3h-6c0-1.5-.8-2.3-1.7-3.3C6.2 13.9 5 12.4 5 10a7 7 0 0 1 7-7z" stroke-linejoin="round"/><path d="M10 21h4" stroke-linecap="round"/></svg>
+          记忆
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 3h12a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 0 1 1-1z" stroke-linejoin="round"/></svg>
+          备忘录
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-label">工具</div>
+        <div class="nav-item active">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M7 8l-4 4 4 4M17 8l4 4-4 4M13 5l-2 14" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          快捷指令
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+          AI 应用
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.5 5.6 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.6-3.5-9s1-6.5 3.5-9z"/></svg>
+          浏览器
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6z" stroke-linejoin="round"/></svg>
+          能力中心
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="nav-item">
+          <span class="pulse-dot"></span>
+          心跳
+          <span class="count">32s</span>
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 2l2.4 4.9 5.6.8-4 4 .9 5.6-4.9-2.6L7 17.3l.9-5.6-4-4 5.6-.8z" stroke-linejoin="round"/></svg>
+          Premium
+        </div>
+        <div class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z" stroke-linejoin="round"/></svg>
+          设置
+        </div>
+        <div class="theme-toggle">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" stroke-linejoin="round"/></svg>
+          深色模式
+          <span class="switch switch-sm"></span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主区域：快捷指令 -->
+    <section class="main">
+
+      <div class="page-header">
+        <div>
+          <div class="page-title-en">QUICK COMMANDS</div>
+          <div class="page-title">快捷指令</div>
+        </div>
+        <div class="header-right">
+          <div class="search-box">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+            <input id="searchInput" type="text" placeholder="搜索指令…">
+          </div>
+          <button class="btn-primary">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+            新建指令
+          </button>
+        </div>
+      </div>
+
+      <div class="cmd-scroll">
+        <div class="cmd-col">
+
+          <!-- 预置指令 -->
+          <div class="cmd-group">
+            <div class="group-divider">
+              <span class="g-tag">预置指令</span>
+              <span>3 个</span>
+            </div>
+            <div class="cmd-grid">
+
+              <div class="cmd-card" data-search="ask 快速问答 基于知识库回答问题">
+                <div class="cmd-head">
+                  <span class="cmd-name"><span class="slash">/</span>ask</span>
+                  <span class="cmd-title">快速问答</span>
+                </div>
+                <div class="cmd-desc">基于知识库回答问题，引用来源可追溯</div>
+                <div class="cmd-foot">
+                  <span class="foot-hint">内置 · 不可编辑</span>
+                  <span class="spacer"></span>
+                  <span class="switch on" role="switch" aria-checked="true"></span>
+                </div>
+              </div>
+
+              <div class="cmd-card" data-search="summarize-note 摘要笔记 为当前激活笔记生成摘要">
+                <div class="cmd-head">
+                  <span class="cmd-name"><span class="slash">/</span>summarize-note</span>
+                  <span class="cmd-title">摘要笔记</span>
+                </div>
+                <div class="cmd-desc">为当前激活笔记生成摘要，可追加到笔记末尾</div>
+                <div class="cmd-foot">
+                  <span class="foot-hint">内置 · 不可编辑</span>
+                  <span class="spacer"></span>
+                  <span class="switch on" role="switch" aria-checked="true"></span>
+                </div>
+              </div>
+
+              <div class="cmd-card" data-search="metadata 元数据补全 为当前激活笔记补全 yaml frontmatter 元数据">
+                <div class="cmd-head">
+                  <span class="cmd-name"><span class="slash">/</span>metadata</span>
+                  <span class="cmd-title">元数据补全</span>
+                </div>
+                <div class="cmd-desc">为当前激活笔记补全 YAML frontmatter 元数据</div>
+                <div class="cmd-foot">
+                  <span class="foot-hint">内置 · 不可编辑</span>
+                  <span class="spacer"></span>
+                  <span class="switch on" role="switch" aria-checked="true"></span>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- 自定义指令 -->
+          <div class="cmd-group">
+            <div class="group-divider">
+              <span class="g-tag">自定义指令</span>
+              <span>3 个</span>
+            </div>
+            <div class="cmd-grid">
+
+              <div class="cmd-card" data-search="hot 世界杯热点话题分析 针对特定网站快速总结内容获取话题热点">
+                <div class="cmd-head">
+                  <span class="cmd-name"><span class="slash">/</span>hot</span>
+                  <span class="cmd-title">世界杯热点话题分析</span>
+                </div>
+                <div class="cmd-desc">针对特定网站快速总结内容，获取话题热点并输出结构化分析</div>
+                <div class="cmd-foot">
+                  <div class="cmd-actions">
+                    <button class="icon-btn" title="编辑"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                    <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  </div>
+                  <span class="spacer"></span>
+                  <span class="switch on" role="switch" aria-checked="true"></span>
+                </div>
+              </div>
+
+              <div class="cmd-card" data-search="fy 翻译 用于翻译文案">
+                <div class="cmd-head">
+                  <span class="cmd-name"><span class="slash">/</span>fy</span>
+                  <span class="cmd-title">翻译</span>
+                </div>
+                <div class="cmd-desc">用于翻译文案，支持中英互译并保留 Markdown 格式</div>
+                <div class="cmd-foot">
+                  <div class="cmd-actions">
+                    <button class="icon-btn" title="编辑"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                    <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  </div>
+                  <span class="spacer"></span>
+                  <span class="switch on" role="switch" aria-checked="true"></span>
+                </div>
+              </div>
+
+              <div class="cmd-card" data-search="work kiko workbench 调用 用于快速定位启用kiko workbench">
+                <div class="cmd-head">
+                  <span class="cmd-name"><span class="slash">/</span>work</span>
+                  <span class="cmd-title">Kiko Workbench 调用</span>
+                </div>
+                <div class="cmd-desc">用于快速定位启用 Kiko Workbench，调用已注册能力</div>
+                <div class="cmd-foot">
+                  <div class="cmd-actions">
+                    <button class="icon-btn" title="编辑"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg></button>
+                    <button class="icon-btn danger" title="删除"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                  </div>
+                  <span class="spacer"></span>
+                  <span class="switch on" role="switch" aria-checked="true"></span>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+        </div>
+
+        <!-- 空结果 -->
+        <div class="empty-state" id="emptyState">
+          <div class="face">·︿·</div>
+          <div class="t">没有找到相关指令</div>
+          <div class="s">换个关键词，或新建一个</div>
+        </div>
+      </div>
+
+    </section>
+  </div>
+</div>
+
+<script src="kiko-base.js"></script>
+<script>
+  // 开关切换：on 态用产品主色，off 卡片降透明度
+  document.querySelectorAll('.switch').forEach(function(sw){
+    sw.addEventListener('click', function(){
+      sw.classList.toggle('on');
+      sw.setAttribute('aria-checked', sw.classList.contains('on'));
+      sw.closest('.cmd-card').classList.toggle('disabled', !sw.classList.contains('on'));
+    });
+  });
+
+  // 搜索过滤
+  var input = document.getElementById('searchInput');
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.cmd-card'));
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.cmd-group'));
+  var empty = document.getElementById('emptyState');
+  input.addEventListener('input', function(){
+    var q = input.value.trim().toLowerCase();
+    var visible = 0;
+    cards.forEach(function(card){
+      var hit = !q || (card.dataset.search || '').toLowerCase().indexOf(q) !== -1;
+      card.style.display = hit ? '' : 'none';
+      if(hit) visible++;
+    });
+    groups.forEach(function(g){
+      var any = Array.prototype.some.call(g.querySelectorAll('.cmd-card'), function(c){
+        return c.style.display !== 'none';
+      });
+      g.style.display = any ? '' : 'none';
+    });
+    empty.classList.toggle('show', visible === 0);
+  });
+
+  // 删除自定义指令（demo：移除卡片）
+  document.querySelectorAll('.icon-btn.danger').forEach(function(btn){
+    btn.addEventListener('click', function(e){
+      e.stopPropagation();
+      var card = btn.closest('.cmd-card');
+      card.style.transition = 'opacity .18s, transform .18s';
+      card.style.opacity = '0';
+      card.style.transform = 'scale(.96)';
+      setTimeout(function(){ card.style.display = 'none'; input.dispatchEvent(new Event('input')); }, 180);
+    });
+  });
+</script>
+</body>
+</html>
