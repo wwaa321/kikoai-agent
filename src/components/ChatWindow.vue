@@ -2627,23 +2627,7 @@ function toggleAgentSteps(msg: Message) {
   padding-right: 10px;
 }
 
-/* 自定义滚动条：与深色主题协调，避免 Electron 下默认白条突兀 */
-.messages::-webkit-scrollbar {
-  width: 6px;
-}
-
-.messages::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.messages::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 3px;
-}
-
-.messages::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
-}
+/* 滚动条：T1-1 起由全局样式统一（原 4 处本地实现与全局基线重复，已删除） */
 
 .ai-card {
   background: var(--card-bg);
@@ -3943,18 +3927,9 @@ function toggleAgentSteps(msg: Message) {
    不做浅色主题下的浅色代码块覆盖，直接回落到基础样式 pre.hljs { background: #0d1117 }。 */
 /* 写法要点（旧写法 :global(:root[data-theme="light"]) :deep(...) 会被编译器静默丢弃，
    正确写法是直接写选择器、:deep() 只包 v-html 渲染的部分）：
-   1. 黑底代码块在浅色主题下有两个全局样式的连锁问题，需在此覆盖：
-      a) 全局滚动条 thumb 浅色主题为黑色透明，黑底上不可见 → 代码块内固定浅色 thumb；
-      b) 全局 ::selection 浅色主题为深色文字（var(--text)），黑底上不可读 → 代码块内反相选区。 */
-/* 代码块滚动条：黑底上用浅色 thumb（两主题一致，深色主题全局 thumb 本就是浅色，此处统一） */
-:deep(.markdown-body pre.hljs::-webkit-scrollbar-thumb) {
-  background: rgba(255, 255, 255, 0.25);
-  border-radius: var(--radius-xs);
-}
-
-:deep(.markdown-body pre.hljs::-webkit-scrollbar-thumb:hover) {
-  background: rgba(255, 255, 255, 0.4);
-}
+   1. 黑底代码块在浅色主题下有全局样式的连锁问题，需在此覆盖：
+      全局 ::selection 浅色主题为深色文字（var(--text)），黑底上不可读 → 代码块内反相选区。
+   （滚动条 thumb 已沉淀到 src/styles/components.css 的 pre.hljs 全局规则） */
 
 /* 代码块选区：反相配色（加亮暖灰底 + 浅色文字），黑底上清晰可读；
    亮色主题下特异性高于全局 :root[data-theme="light"] ::selection，深色主题下选中态也更醒目 */

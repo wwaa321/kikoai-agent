@@ -1,0 +1,602 @@
+/* ============================================================
+   KikoAI 公共组件样式库（UI重构 阶段1 · T1-2/T1-3/T1-4）
+   ------------------------------------------------------------
+   - 类名与规格来源：《kiko-ui-design-spec.html》04/05/07/08 章
+   - 全局层：仅沉淀"跨视图复用的视觉语言"，布局属性（宽高/定位）
+     由使用视图按需覆盖（scoped 特异性更高，天然支持局部覆盖）
+   - 令牌零字面量：颜色一律引用 style.css 令牌，随主题自动切换
+   - 冲突规避说明：
+     · switch 系列用 span 元素限定——现有 Settings/ToolboxManager/
+       QuickCommandManager 的 label.switch 是 input 结构，元素限定
+       可将两者完全隔离；新代码接入开关必须使用 <span class="switch">
+     · keyframes 用 kiko 前缀命名，避免与视图内 scoped 动画同名混淆
+   ============================================================ */
+
+/* ========== Chip 家族（规范 4.1：全站最重要基础容器） ========== */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  border-color: var(--text-3);
+}
+
+/* 页头主操作（描边式，字重加强） */
+.chip.btn-new {
+  font-weight: 500;
+  color: var(--text);
+}
+
+/* 筛选选中态：强调浅底 + 强调描边 */
+.chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* 开启状态（如驻守）：成功色描边与文字 */
+.chip.on-state {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+/* 暂停状态：虚线描边示弱 */
+.chip.paused-state {
+  border-style: dashed;
+}
+
+/* 危险操作（如清空所有）：hover 转危险色 */
+.chip.btn-danger:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* 紧凑变体：卡片页脚等窄空间 */
+.chip.chip-sm {
+  height: 26px;
+  border-radius: 6px;
+  padding: 0 10px;
+  gap: 6px;
+}
+
+/* ========== 主按钮与图标按钮（规范 4.2） ========== */
+/* 实心强调按钮：每页至多一个，与对话页发送键同语言 */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(var(--accent-rgb), 0.3);
+  transition: background 0.12s;
+  white-space: nowrap;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+}
+
+.btn-primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 图标按钮：透明底 + hover 浮现，hover 操作组唯一载体 */
+.icon-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-md);
+  font-family: inherit;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
+}
+
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-btn.danger:hover {
+  color: var(--danger);
+}
+
+/* ========== 开关（规范 5.1：载体必须为 span） ========== */
+/* 标准开关 32×18，滑块 14px；开启 = 强调色，关闭 = 轨道灰 */
+span.switch {
+  width: 32px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--track-off);
+  cursor: pointer;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  transition: background 0.15s;
+  box-sizing: border-box;
+}
+
+span.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  transition: transform 0.15s;
+}
+
+span.switch.on {
+  background: var(--accent);
+}
+
+span.switch.on::after {
+  transform: translateX(14px);
+}
+
+/* 紧凑开关 30×17，滑块 13px（侧栏主题开关等窄空间） */
+span.switch-sm {
+  width: 30px;
+  height: 17px;
+}
+
+span.switch-sm::after {
+  width: 13px;
+  height: 13px;
+}
+
+span.switch-sm.on::after {
+  transform: translateX(13px);
+}
+
+/* ========== kbd 键帽（规范 5.3） ========== */
+.kbd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: var(--kbd-bg);
+  border: 1px solid var(--border-soft);
+  border-bottom-width: 2px;   /* 下描边加厚模拟键帽 */
+  border-radius: 4px;
+  padding: 1px 6px;
+  display: inline-block;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ========== 状态徽章与计数（规范 7.2） ========== */
+/* 状态胶囊：同形状同字号，语义色收编 */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-weight: 500;
+}
+
+.status-pill i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  display: block;
+  flex: none;
+}
+
+/* 成功/已就绪态 */
+.status-pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.status-pill.ok i {
+  background: var(--ok);
+}
+
+/* 中性/未开始态 */
+.status-pill.neutral {
+  background: var(--neutral-soft);
+  color: var(--text-2);
+}
+
+.status-pill.neutral i {
+  background: var(--text-3);
+}
+
+/* 运行中态（琥珀） */
+.status-pill.running {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.status-pill.running i {
+  background: var(--warn);
+}
+
+/* 危险/失败态 */
+.status-pill.danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.status-pill.danger i {
+  background: var(--danger);
+}
+
+/* 强调计数胶囊：mono 字体，导航尾部/列表角标 */
+.badge {
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 1px 6px;
+  border-radius: 99px;
+  display: inline-block;
+  line-height: 1.6;
+}
+
+/* 中性 mono 计数（无底色） */
+.count-tag {
+  font-size: 11px;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+
+/* ========== 卡片基础类（规范 7.1） ========== */
+/* 视觉底座：白底 + 1px 描边 + 圆角 + 轻阴影；padding 与布局由使用处定义 */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+}
+
+/* hover 描边加深（可交互卡片通用语言；纯展示卡可不挂 hover） */
+.card.card-hover:hover {
+  border-color: var(--text-3);
+}
+
+/* 选中/使用中：强调描边 + 暖白底（知识库行、人格卡） */
+.card.card-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ========== 空状态（规范 8.1：T1-4 结构类） ========== */
+/* 结构 = 44px 圆角方块脸标 + 主文案 + 引导文案；
+   脸标 ·︿·（难过）与品牌开心脸 ·‿· 形成表情呼应 */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 0;
+  color: var(--text-3);
+  width: 100%;
+  text-align: center;
+}
+
+/* 脸标方块：中性浅底 + mono 脸 */
+.empty-state .face {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-lg);
+  background: var(--neutral-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-family: var(--mono);
+  color: var(--text-2);
+}
+
+/* 主文案 */
+.empty-state .title {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+
+/* 引导文案 */
+.empty-state .hint {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/* ========== 通用模态样式包（T1-3：覆盖 15+ 文件 Teleport 模态） ========== */
+/* 遮罩：半透明黑 + 毛玻璃，两主题一致 */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-modal);
+  animation: kikoFadeIn 0.18s ease;
+}
+
+/* 模态面板：默认宽 440px，尺寸修饰符见下；宽高可由使用处覆盖 */
+.modal-card {
+  width: 440px;
+  max-width: 92vw;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  padding: 24px;
+  box-shadow: var(--shadow-modal);
+  animation: kikoModalIn 0.18s ease;
+  box-sizing: border-box;
+}
+
+/* 尺寸修饰符 */
+.modal-card.modal-sm {          /* 确认弹窗等窄卡 */
+  width: 400px;
+}
+
+.modal-card.modal-lg {          /* 日志详情等中卡 */
+  width: 640px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.modal-card.modal-xl {          /* 编辑器等宽卡 */
+  width: 720px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+/* 模态头部 */
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.modal-header h3 {
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  color: var(--text);
+}
+
+/* 关闭按钮 */
+.modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-soft);
+  background: var(--chip-bg);
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.12s ease;
+}
+
+.modal-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 模态正文（确认弹窗提示语区） */
+.modal-body {
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  line-height: 1.7;
+  margin-bottom: 20px;
+}
+
+/* 模态按钮组（右对齐） */
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* ========== 模态按钮三件套 ========== */
+/* 次级按钮（取消）：描边式 */
+.btn-cancel {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-base);
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.btn-cancel:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 主行动按钮（保存/确认）：强调实心，与 btn-primary 同语言但匹配模态尺寸 */
+.btn-save {
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 7px;
+  border: none;
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.btn-save:hover {
+  background: var(--accent-hover);
+}
+
+.btn-save:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 危险行动按钮（确认删除）：危险色实心 */
+.btn-danger {
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 7px;
+  border: none;
+  background: var(--danger);
+  color: #fff;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.btn-danger:hover {
+  opacity: 0.85;
+}
+
+/* ========== 模态表单（规范表单语言的模态内应用） ========== */
+.form-field {
+  margin-bottom: 16px;
+}
+
+.form-field label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  letter-spacing: 0.3px;
+}
+
+.form-row {
+  display: flex;
+  gap: 12px;
+}
+
+.form-field-half {
+  flex: 1;
+}
+
+.form-input,
+.form-select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.12s ease;
+  box-sizing: border-box;
+}
+
+.form-input:focus,
+.form-select:focus {
+  border-color: var(--text-3);
+}
+
+.form-input::placeholder,
+.form-textarea::placeholder {
+  color: var(--text-3);
+}
+
+.form-select {
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.form-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--chip-bg);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+  min-height: 120px;
+  line-height: 1.7;
+  transition: border-color 0.12s ease;
+  box-sizing: border-box;
+}
+
+.form-textarea:focus {
+  border-color: var(--text-3);
+}
+
+/* ========== 黑底代码块滚动条（ChatWindow/NoteVaultView 共用沉淀） ========== */
+/* 全局 thumb 的 --track-off 在黑底（#0d1117）上不可见（尤其深色主题），
+   代码块内固定浅色 thumb；border/clip 从全局规则层叠继承保持胶囊形 */
+pre.hljs::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-full);
+}
+
+pre.hljs::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+/* ========== 模态动效（kiko 前缀避免与视图内 scoped 动画同名） ========== */
+@keyframes kikoFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kikoModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

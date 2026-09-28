@@ -257,27 +257,27 @@ onMounted(() => {
             class="search-input"
           />
         </div>
-        <button class="btn-create" @click="openForm">+ 新建</button>
+        <button class="btn-primary" @click="openForm">+ 新建</button>
       </div>
     </header>
 
     <!-- 统计栏 -->
     <section class="stats">
-      <div class="stat-card">
+      <div class="stat-card card">
         <div>
           <small>全部任务</small>
           <h2>{{ totalCount }}</h2>
         </div>
         <span class="stat-icon">◫</span>
       </div>
-      <div class="stat-card">
+      <div class="stat-card card">
         <div>
           <small>已完成</small>
           <h2>{{ completedCount }}</h2>
         </div>
         <span class="stat-icon">✓</span>
       </div>
-      <div class="stat-card">
+      <div class="stat-card card">
         <div>
           <small>进行中</small>
           <h2>{{ inProgressCount }}</h2>
@@ -290,27 +290,27 @@ onMounted(() => {
     <div class="filter-bar">
       <div class="filters">
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'all' }"
           @click="activeFilter = 'all'"
         >全部</button>
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'today' }"
           @click="activeFilter = 'today'"
         >今天</button>
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'upcoming' }"
           @click="activeFilter = 'upcoming'"
         >即将到来</button>
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'completed' }"
           @click="activeFilter = 'completed'"
         >已完成</button>
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'high' }"
           @click="activeFilter = 'high'"
         >高优先</button>
@@ -325,11 +325,11 @@ onMounted(() => {
         <p>加载中...</p>
       </div>
 
-      <!-- 空状态 -->
-      <div v-else-if="filteredTodos.length === 0" class="state-block">
-        <div class="empty-icon">✅</div>
-        <p class="empty-title">暂无待办事项</p>
-        <p class="empty-hint">点击右下角按钮添加第一条待办</p>
+      <!-- 空状态（T1-4 规范结构：mono 脸标 + 主文案 + 引导文案） -->
+      <div v-else-if="filteredTodos.length === 0" class="empty-state">
+        <div class="face">·︿·</div>
+        <p class="title">暂无待办事项</p>
+        <p class="hint">点击右下角按钮添加第一条待办</p>
       </div>
 
       <!-- 待办列表 -->
@@ -424,7 +424,7 @@ onMounted(() => {
     <!-- 删除确认弹窗 -->
     <Teleport to="body">
       <div v-if="confirmVisible" class="modal-overlay" @click.self="onConfirmCancel">
-        <div class="modal-card confirm-card" ref="confirmModalRef" v-bind="confirmModalAttrs">
+        <div class="modal-card modal-sm" ref="confirmModalRef" v-bind="confirmModalAttrs">
           <div class="modal-header">
             <h3>{{ confirmTitle }}</h3>
             <button class="modal-close" @click="onConfirmCancel">✕</button>
@@ -520,26 +520,7 @@ onMounted(() => {
   color: var(--muted);
 }
 
-/* ========== 新建按钮 ========== */
-.btn-create {
-  height: 38px;
-  padding: 0 16px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  white-space: nowrap;
-}
-
-.btn-create:hover {
-  opacity: 0.88;
-  transform: translateY(-1px);
-}
+/* ========== 新建按钮：T1-5 起接入全局 .btn-primary（components.css） ========== */
 
 /* ========== 统计栏 ========== */
 .stats {
@@ -550,11 +531,9 @@ onMounted(() => {
   border-bottom: 1px solid var(--line);
 }
 
+/* ========== 统计卡：视觉底座由全局 .card 提供，此处仅布局 ========== */
 .stat-card {
   flex: 1;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-xl);
   padding: 16px 20px;
   display: flex;
   justify-content: space-between;
@@ -590,29 +569,7 @@ onMounted(() => {
   overflow-x: auto;
 }
 
-.filter-chip {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-full);
-  border: 1px solid transparent;
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  white-space: nowrap;
-}
-
-.filter-chip.active {
-  background: var(--hover-bg);
-  border-color: var(--line);
-  color: var(--text);
-}
-
-.filter-chip:hover:not(.active) {
-  color: var(--muted);
-}
+/* 筛选 chip：T1-5 起接入全局 .chip 家族（components.css），选中态由 .active 驱动 */
 
 /* ========== 内容区 ========== */
 .content {
@@ -621,7 +578,7 @@ onMounted(() => {
   padding: 20px 24px 100px;
 }
 
-/* ========== 状态提示 ========== */
+/* ========== 状态提示（加载态；空状态已接入全局 .empty-state） ========== */
 .state-block {
   display: flex;
   flex-direction: column;
@@ -630,20 +587,6 @@ onMounted(() => {
   padding: 60px 0;
   color: var(--muted);
   gap: 12px;
-}
-
-.empty-icon {
-  font-size: var(--fs-3xl);
-  opacity: 0.6;
-}
-
-.empty-title {
-  font-size: var(--fs-md);
-  color: var(--muted);
-}
-
-.empty-hint {
-  font-size: var(--fs-base);
 }
 
 .loading-spinner {
@@ -860,222 +803,8 @@ onMounted(() => {
   transform: translateY(-3px) scale(1.04);
 }
 
-/* ========== 模态框 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-sticky);
-  animation: fadeIn 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.modal-card {
-  width: 440px;
-  max-width: 92vw;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
-  padding: 24px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  animation: slideUp 0.25s ease;
-}
-
-:root[data-theme="light"] .modal-card {
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.modal-header h3 {
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.modal-close {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.modal-close:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-/* ========== 表单 ========== */
-.form-field {
-  margin-bottom: 16px;
-}
-
-.form-field label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  letter-spacing: 0.3px;
-}
-
-.form-row {
-  display: flex;
-  gap: 12px;
-}
-
-.form-field-half {
-  flex: 1;
-}
-
-.form-input {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s ease;
-}
-
-.form-input:focus {
-  border-color: var(--accent);
-}
-
-.form-input::placeholder {
-  color: var(--muted);
-}
-
-.form-select {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s ease;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-.form-select:focus {
-  border-color: var(--accent);
-}
-
-/* ========== 模态框按钮 ========== */
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.btn-cancel {
-  height: 38px;
-  padding: 0 18px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.btn-save {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-save:hover {
-  opacity: 0.88;
-}
-
-.btn-save:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* ========== 删除确认弹窗 ========== */
-.confirm-card {
-  width: 400px;
-}
-
-.modal-body {
-  font-size: var(--fs-md);
-  color: var(--muted);
-  line-height: 1.7;
-  margin-bottom: 20px;
-}
-
-.btn-danger {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--error);
-  color: #fff;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-danger:hover {
-  opacity: 0.85;
-}
+/* ========== 模态框 / 表单 / 模态按钮 ==========
+   T1-5 起全部接入全局公共类（src/styles/components.css）：
+   .modal-overlay / .modal-card(.modal-sm) / .modal-header / .modal-close /
+   .modal-body / .modal-actions / .form-* / .btn-cancel / .btn-save / .btn-danger */
 </style>

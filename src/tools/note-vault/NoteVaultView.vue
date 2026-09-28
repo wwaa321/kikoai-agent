@@ -1840,18 +1840,9 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 /* 代码块配色策略（2026-09 与 ChatWindow 统一）：两主题均保持黑底 github-dark，
    浅色界面 + 深色代码块形成层次对比；不再做浅色主题的浅底覆盖 */
-/* 黑底代码块的滚动条与选区适配（同 ChatWindow）：
-   浅色主题全局滚动条 thumb 为黑色透明、全局 ::selection 文字为深色（var(--text)），
-   在黑底上均不可见/不可读，需在代码块内定向覆盖 */
-.detail-content :deep(pre.hljs::-webkit-scrollbar-thumb) {
-  background: rgba(255, 255, 255, 0.25);
-  border-radius: var(--radius-xs);
-}
-
-.detail-content :deep(pre.hljs::-webkit-scrollbar-thumb:hover) {
-  background: rgba(255, 255, 255, 0.4);
-}
-
+/* 黑底代码块的反相选区适配（同 ChatWindow）：
+   浅色主题全局 ::selection 文字为深色（var(--text)），黑底上不可读，需定向覆盖。
+   （滚动条 thumb 已沉淀到 src/styles/components.css 的 pre.hljs 全局规则） */
 .detail-content :deep(pre.hljs ::selection) {
   background: rgba(214, 208, 196, 0.45);
   color: #f3f4f6;

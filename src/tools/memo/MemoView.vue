@@ -209,7 +209,7 @@ onUnmounted(() => {
             class="search-input"
           />
         </div>
-        <button class="btn-create" @click="openForm">+ 新建</button>
+        <button class="btn-primary" @click="openForm">+ 新建</button>
       </div>
     </header>
 
@@ -217,12 +217,12 @@ onUnmounted(() => {
     <div class="filter-bar">
       <div class="filters">
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'all' }"
           @click="activeFilter = 'all'"
         >全部</button>
         <button
-          class="filter-chip"
+          class="chip"
           :class="{ active: activeFilter === 'remind' }"
           @click="activeFilter = 'remind'"
         >有提醒</button>
@@ -238,11 +238,11 @@ onUnmounted(() => {
         <p>加载中...</p>
       </div>
 
-      <!-- 空状态 -->
-      <div v-else-if="filteredMemos.length === 0" class="state-block">
-        <div class="empty-icon">📝</div>
-        <p class="empty-title">暂无备忘录</p>
-        <p class="empty-hint">点击右下角按钮创建第一条备忘录</p>
+      <!-- 空状态（T1-4 规范结构：mono 脸标 + 主文案 + 引导文案） -->
+      <div v-else-if="filteredMemos.length === 0" class="empty-state">
+        <div class="face">·︿·</div>
+        <p class="title">暂无备忘录</p>
+        <p class="hint">点击右下角按钮创建第一条备忘录</p>
       </div>
 
       <!-- 卡片网格 -->
@@ -250,7 +250,7 @@ onUnmounted(() => {
         <div
           v-for="memo in filteredMemos"
           :key="memo.id"
-          class="memo-card"
+          class="memo-card card card-hover"
         >
           <div class="card-top">
             <span class="card-tag" :class="{ 'tag-remind': memo.remind_at }">
@@ -328,7 +328,7 @@ onUnmounted(() => {
     <!-- 删除确认弹窗 -->
     <Teleport to="body">
       <div v-if="confirmVisible" class="modal-overlay" @click.self="onConfirmCancel">
-        <div class="modal-card confirm-card" ref="confirmModalRef" v-bind="confirmModalAttrs">
+        <div class="modal-card modal-sm" ref="confirmModalRef" v-bind="confirmModalAttrs">
           <div class="modal-header">
             <h3>{{ confirmTitle }}</h3>
             <button class="modal-close" @click="onConfirmCancel">✕</button>
@@ -424,26 +424,7 @@ onUnmounted(() => {
   color: var(--muted);
 }
 
-/* ========== 新建按钮 ========== */
-.btn-create {
-  height: 38px;
-  padding: 0 16px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.25s ease;
-  white-space: nowrap;
-}
-
-.btn-create:hover {
-  opacity: 0.88;
-  transform: translateY(-1px);
-}
+/* ========== 新建按钮：T1-5 起接入全局 .btn-primary（components.css） ========== */
 
 /* ========== 筛选栏 ========== */
 .filter-bar {
@@ -460,28 +441,7 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-.filter-chip {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-full);
-  border: 1px solid transparent;
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.filter-chip.active {
-  background: var(--hover-bg);
-  border-color: var(--line);
-  color: var(--text);
-}
-
-.filter-chip:hover:not(.active) {
-  color: var(--muted);
-}
+/* 筛选 chip：T1-5 起接入全局 .chip 家族（components.css），选中态由 .active 驱动 */
 
 .memo-count {
   font-size: var(--fs-sm);
@@ -495,7 +455,7 @@ onUnmounted(() => {
   padding: 20px 24px 100px;
 }
 
-/* ========== 状态提示 ========== */
+/* ========== 状态提示（加载态；空状态已接入全局 .empty-state） ========== */
 .state-block {
   display: flex;
   flex-direction: column;
@@ -504,20 +464,6 @@ onUnmounted(() => {
   padding: 60px 0;
   color: var(--muted);
   gap: 12px;
-}
-
-.empty-icon {
-  font-size: var(--fs-3xl);
-  opacity: 0.6;
-}
-
-.empty-title {
-  font-size: var(--fs-md);
-  color: var(--muted);
-}
-
-.empty-hint {
-  font-size: var(--fs-base);
 }
 
 .loading-spinner {
@@ -540,23 +486,13 @@ onUnmounted(() => {
   gap: 16px;
 }
 
-/* ========== 卡片 ========== */
+/* ========== 卡片：视觉底座由全局 .card + .card-hover 提供，此处仅布局 ========== */
 .memo-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-xl);
   padding: 18px;
   min-height: 180px;
   display: flex;
   flex-direction: column;
-  transition: all 0.25s ease;
   position: relative;
-}
-
-.memo-card:hover {
-  transform: translateY(-2px);
-  background: var(--hover-bg);
-  border-color: var(--line);
 }
 
 .card-top {
@@ -679,217 +615,8 @@ onUnmounted(() => {
   transform: translateY(-3px) scale(1.04);
 }
 
-/* ========== 模态框 ========== */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(10px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-sticky);
-  animation: fadeIn 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.modal-card {
-  width: 480px;
-  max-width: 92vw;
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-2xl);
-  padding: 24px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-  animation: slideUp 0.25s ease;
-}
-
-:root[data-theme="light"] .modal-card {
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.1);
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
-.modal-header h3 {
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.modal-close {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s ease;
-}
-
-.modal-close:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-/* ========== 表单 ========== */
-.form-field {
-  margin-bottom: 16px;
-}
-
-.form-field label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  letter-spacing: 0.3px;
-}
-
-.form-input {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s ease;
-}
-
-.form-input:focus {
-  border-color: var(--accent);
-}
-
-.form-input::placeholder {
-  color: var(--muted);
-}
-
-.form-textarea {
-  width: 100%;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-md);
-  font-family: inherit;
-  outline: none;
-  resize: vertical;
-  min-height: 120px;
-  line-height: 1.7;
-  transition: border-color 0.2s ease;
-}
-
-.form-textarea:focus {
-  border-color: var(--accent);
-}
-
-.form-textarea::placeholder {
-  color: var(--muted);
-}
-
-/* ========== 模态框按钮 ========== */
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.btn-cancel {
-  height: 38px;
-  padding: 0 18px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--chip-bg);
-  color: var(--muted);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-  color: var(--text);
-}
-
-.btn-save {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-save:hover {
-  opacity: 0.88;
-}
-
-.btn-save:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* ========== 删除确认弹窗 ========== */
-.confirm-card {
-  width: 400px;
-}
-
-.modal-body {
-  font-size: var(--fs-md);
-  color: var(--muted);
-  line-height: 1.7;
-  margin-bottom: 20px;
-}
-
-.btn-danger {
-  height: 38px;
-  padding: 0 20px;
-  border-radius: var(--radius-lg);
-  border: none;
-  background: var(--error);
-  color: #fff;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-danger:hover {
-  opacity: 0.85;
-}
+/* ========== 模态框 / 表单 / 模态按钮 ==========
+   T1-5 起全部接入全局公共类（src/styles/components.css）：
+   .modal-overlay / .modal-card(.modal-sm) / .modal-header / .modal-close /
+   .modal-body / .modal-actions / .form-* / .btn-cancel / .btn-save / .btn-danger */
 </style>

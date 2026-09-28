@@ -49,11 +49,21 @@
 
 ### 阶段 1 · 公共样式与组件沉淀
 
-- [ ] T1-1 全局滚动条样式统一（替代 3 个文件 9 处各自实现）
-- [ ] T1-2 沉淀基础组件类（全局样式表 `src/styles/components.css`）：chip 家族（标准/btn-new/active/on-state/paused-state/chip-sm）、btn-primary、icon-btn（danger 变体）、switch / switch-sm、kbd、status-pill、badge、空状态容器、卡片基础类
-- [ ] T1-3 沉淀通用模态样式（背景遮罩/面板/标题/按钮组/进入退出动效），形成 `KikoModal` 或共享样式包，覆盖现有 15 个文件 31 处 Teleport 模态的视觉规范
-- [ ] T1-4 空状态规范落地：`·︿·` mono 脸标 + 主文案 + 引导文案结构类
-- [ ] T1-5 验证：build 通过；用 2 个现有视图（Todolist + Memo）试点接入公共类，确认视觉符合预期
+- [x] T1-1 全局滚动条样式统一（替代 3 个文件 9 处各自实现）
+- [x] T1-2 沉淀基础组件类（全局样式表 `src/styles/components.css`）：chip 家族（标准/btn-new/active/on-state/paused-state/chip-sm）、btn-primary、icon-btn（danger 变体）、switch / switch-sm、kbd、status-pill、badge、空状态容器、卡片基础类
+- [x] T1-3 沉淀通用模态样式（背景遮罩/面板/标题/按钮组/进入退出动效），形成 `KikoModal` 或共享样式包，覆盖现有 15 个文件 31 处 Teleport 模态的视觉规范
+- [x] T1-4 空状态规范落地：`·︿·` mono 脸标 + 主文案 + 引导文案结构类
+- [x] T1-5 验证：build 通过；用 2 个现有视图（Todolist + Memo）试点接入公共类，确认视觉符合预期
+
+**阶段1 执行补充记录（2026-09-28）：**
+- 模态采用**共享样式包**而非 Vue 组件：审计发现 18 个文件的 `.modal-overlay/.modal-card/.form-*/.btn-cancel/.btn-save/.btn-danger` 类名与样式高度一致（复制粘贴产物），直接全局沉淀后**现有模板零改动即可生效**；各文件 scoped 同名样式特异性更高、暂时继续生效，按阶段逐视图删除本地定义即完成迁移
+- `.switch` 采用 `span.switch` **元素限定选择器**：现有 Settings/ToolboxManager/QuickCommandManager 的 `label.switch` 是 input checkbox 结构，裸类名全局样式会压坏 label 布局（32×18 尺寸泄漏）；元素限定完全隔离两者，规范载体本就是 span，新代码接入开关必须写 `<span class="switch">`
+- 冲突审计结论：`.chip`/`.card`/`.kbd`/`.status-pill` 现有零定义零使用，直接全局化；`.btn-primary`（6 文件）/.badge（2 文件）/.icon-btn（1 文件）/.empty-state（4 文件）存在 scoped 同名定义，接受属性叠加（scoped 同名属性仍优先，全局仅补齐缺失属性——按钮高度/阴影向规范统一属预期视觉演进）
+- 滚动条规格升级：6px/radius-xs/rgba thumb → 规格表 8px 宽/99px 胶囊圆角/--track-off 基准/2px 透明描边（background-clip:padding-box，thumb 视觉呈悬浮胶囊）；hover 用 --text-3（两主题提亮方向自适应）；黑底代码块浅色 thumb 沉淀为 `pre.hljs` 全局规则（ChatWindow/NoteVaultView 两处 scoped 实现删除，反相选区保留）
+- 新增令牌：`--shadow-modal`（亮 rgba(0,0,0,.1) / 暗 .35）；删除 T0-7 的 `--scroll-thumb/--scroll-thumb-hover`（仅全局滚动条引用，被 --track-off 方案取代）
+- 模态 z-index 由 --z-sticky(200) 语义归正为 --z-modal(1000)；动效对齐规范"快而短"总则（.2s/.25s → .18s），keyframes 用 kiko 前缀命名避免与视图 scoped 动画混淆
+- 试点改动：Todolist/Memo 的 btn-create→btn-primary、filter-chip→chip（.active 驱动选中）、空状态 emoji 图标→`·︿·` mono 脸标结构、confirm-card→modal-sm、stat-card/memo-card 叠加 .card(.card-hover) 视觉底座（本地仅留布局属性）；两文件各删约 210 行本地重复样式
+- 验证：vue-tsc + vite build 通过；产物 CSS 抽查 17 项全局类编译正确（chip/btn-primary/span.switch/kbd/status-pill/badge/empty-state/modal 家族/form 家族/pre.hljs 滚动条/kiko 动效各就各位）
 
 **存档点：`refactor(ui): 阶段1-公共样式沉淀`**
 
@@ -141,7 +151,7 @@
 | 阶段 | 状态 | 存档点 |
 |---|---|---|
 | 0 令牌与主题地基 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段0-令牌与主题地基` |
-| 1 公共样式沉淀 | ⬜ 未开始 | — |
+| 1 公共样式沉淀 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段1-公共样式沉淀` |
 | 2 应用外壳 | ⬜ 未开始 | — |
 | 3 次级视图 | ⬜ 未开始 | — |
 | 4 工具视图批量 | ⬜ 未开始 | — |

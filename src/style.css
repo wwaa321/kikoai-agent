@@ -116,9 +116,8 @@
   --info-rgb: 91, 138, 196;
   --warning-rgb: 176, 122, 31;
 
-  /* ========== 滚动条（T0-7 令牌化：6px 细条需比 --track-off 更强的对比度） ========== */
-  --scroll-thumb: rgba(28, 27, 24, .28);
-  --scroll-thumb-hover: rgba(28, 27, 24, .45);
+  /* ========== 模态阴影（T1-3：模态面板的深投影，随主题切换强度） ========== */
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, .1);
 
   /* ============================================================
      别名兼容层（T0-4）：旧变量名 → 新令牌
@@ -203,10 +202,9 @@
   --success-rgb: 95, 174, 134;
   --info-rgb: 120, 168, 232;
   --warning-rgb: 217, 166, 72;
-  --scroll-thumb: rgba(255, 255, 255, .18);
-  --scroll-thumb-hover: rgba(255, 255, 255, .32);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);   /* 深色阴影改黑（规范 2.5） */
   --shadow-2: 0 2px 8px rgba(0, 0, 0, .28), 0 8px 24px rgba(0, 0, 0, .32);
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, .35);   /* 深色下投影加深保层次 */
 
   --color-scheme: dark;
 }
@@ -228,10 +226,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* T0-7：全局滚动条令牌化（随主题块自动切换，无需 light-theme 覆盖规则） */
+/* T1-1 全局滚动条（规范 03 布局表：8px 宽 · thumb --track-off · 胶囊圆角 ·
+   2px 背景描边——track 为透明故用 transparent 描边等效，background-clip
+   保证描边不占 thumb 可见区；hover 提亮用 --text-3，两主题方向自适应） */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -239,12 +239,15 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
-  border-radius: var(--radius-xs);
+  background: var(--track-off);
+  border-radius: var(--radius-full);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-thumb-hover);
+  background: var(--text-3);
+  background-clip: padding-box;
 }
 
 ::selection {
