@@ -33,10 +33,10 @@ function close() {
   <div class="title-bar">
     <div class="drag-region"></div>
     <div class="window-controls">
-      <div 
-        class="control-btn sidebar-btn" 
-        :class="{ active: sidebarExpanded }" 
-        @click="emit('toggle-sidebar')" 
+      <div
+        class="control-btn sidebar-btn"
+        :class="{ active: sidebarExpanded }"
+        @click="emit('toggle-sidebar')"
         title="Toggle Sidebar"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -44,27 +44,27 @@ function close() {
           <rect x="7" y="2" width="8" height="12" rx="1" stroke="currentColor" stroke-width="1.2"/>
         </svg>
       </div>
-      <div 
-        class="control-btn pin-btn" 
-        :class="{ active: isPinned }" 
-        @click="togglePin" 
+      <div
+        class="control-btn pin-btn"
+        :class="{ active: isPinned }"
+        @click="togglePin"
         title="Always on Top"
       >
         <svg width="11" height="11" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" fill="currentColor">
           <path d="M11.5 8.5l-1-1V4h1a.5.5 0 0 0 .5-.5v-1a.5.5 0 0 0-.5-.5h-6a.5.5 0 0 0-.5.5v1a.5.5 0 0 0 .5.5h1v3.5l-1 1a.5.5 0 0 0 .15.85H7v3.5a.5.5 0 0 0 .5.5h1a.5.5 0 0 0 .5-.5V12h2.35a.5.5 0 0 0 .15-.85z"/>
         </svg>
       </div>
-      <div class="control-btn minimize" @click="minimize">
+      <div class="win-btn minimize" @click="minimize">
         <svg width="10" height="1" viewBox="0 0 10 1" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect width="10" height="1" fill="currentColor"/>
         </svg>
       </div>
-      <div class="control-btn maximize" @click="maximize">
+      <div class="win-btn maximize" @click="maximize">
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor"/>
         </svg>
       </div>
-      <div class="control-btn close" @click="close">
+      <div class="win-btn close" @click="close">
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1.2"/>
         </svg>
@@ -74,19 +74,27 @@ function close() {
 </template>
 
 <style scoped>
+/* ============================================================
+   阶段2（T2-1）· 规范 03 布局框架：
+   标题栏高 38px · 背景 --sidebar · 可拖拽区域避开侧栏
+   窗口控制三键 46×38 系统规格 · 关闭键 hover 系统红 #E81123
+   ============================================================ */
 .title-bar {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 36px;
+  height: 38px;
   display: flex;
   justify-content: flex-end;
   align-items: center;
   z-index: var(--z-max);
+  /* 背景透明：--sidebar 底色落在 drag-region 上，
+     避免左侧 72px 区域覆盖侧栏（侧栏同为 --sidebar 底，视觉无缝） */
   background: transparent;
 }
 
+/* 拖拽区从侧栏右缘起，兼作标题栏的可见底色 */
 .drag-region {
   position: absolute;
   top: 0;
@@ -95,52 +103,64 @@ function close() {
   bottom: 0;
   -webkit-app-region: drag;
   z-index: -1;
+  background: var(--sidebar);
 }
 
 .window-controls {
   display: flex;
+  align-items: center;
   -webkit-app-region: no-drag;
-  margin-right: 12px;
   gap: 2px;
 }
 
+/* 功能按钮（侧栏开关 / 置顶）：圆角小按钮语言，与窗口控制区分组 */
 .control-btn {
-  width: 36px;
+  width: 34px;
   height: 28px;
   display: flex;
   justify-content: center;
   align-items: center;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
-  transition: all 0.2s ease;
-  border-radius: var(--radius-md);
+  transition: all 0.12s ease;
+  border-radius: var(--r-sm);
 }
 
 .control-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover);
   color: var(--text);
 }
 
 .control-btn.active {
   color: var(--accent);
-  background: var(--accent-glow);
+  background: var(--accent-soft);
 }
 
-.control-btn.close:hover {
-  background: rgba(232, 120, 120, 0.15);
-  color: var(--error);
+/* 置顶按钮与窗口控制三键之间留出组间距 */
+.pin-btn {
+  margin-right: 8px;
 }
 
-:root[data-theme="light"] .control-btn:hover {
-  background: rgba(0, 0, 0, 0.05);
+/* 窗口控制三键：46×38 贴合标题栏高度，直角系统惯例 */
+.win-btn {
+  width: 46px;
+  height: 38px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.win-btn:hover {
+  background: var(--hover);
   color: var(--text);
 }
 
-:root[data-theme="light"] .control-btn.active {
-  background: var(--accent-glow);
-}
-
-:root[data-theme="light"] .control-btn.close:hover {
-  background: rgba(196, 90, 90, 0.1);
+/* 关闭键 hover：系统红（Windows 窗口惯例），图标反白 */
+.win-btn.close:hover {
+  background: #E81123;
+  color: #fff;
 }
 </style>

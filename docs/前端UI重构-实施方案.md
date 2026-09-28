@@ -69,12 +69,21 @@
 
 ### 阶段 2 · 应用外壳改造（TitleBar / Sidebar / App）
 
-- [ ] T2-1 [TitleBar.vue](file:///d:/project/kikoai_plus/src/components/TitleBar.vue)：高 38px、`--sidebar` 底色、`-webkit-app-region: drag`、窗口按钮 46×38、关闭键 hover 系统红
-- [ ] T2-2 [Sidebar.vue](file:///d:/project/kikoai_plus/src/components/Sidebar.vue) rail 皮肤：选中态 = `--panel` 白底 + `--shadow-1` + 左侧 3px 强调竖条；hover = `--hover`；图标 16px stroke 1.6；强调色计数 badge；pulse-dot 心跳指示
-- [ ] T2-3 保留并适配：rail 收缩/展开交互、扩展工具溢出检测（渐隐遮罩 + 弹出层）、表情帧动画引擎（脸标底色随主题反转 `--face-bg`）
-- [ ] T2-4 侧栏底部主题开关改 `switch-sm` 规格，开启位 = 深色模式
-- [ ] T2-5 [App.vue](file:///d:/project/kikoai_plus/src/App.vue) 主内容区：padding 28px、页头规格（20px 28px 14px）
-- [ ] T2-6 验证：build + 侧栏全交互回归清单（收缩/展开/溢出弹出/表情动画/主题开关/视图切换）
+- [x] T2-1 [TitleBar.vue](file:///d:/project/kikoai_plus/src/components/TitleBar.vue)：高 38px、`--sidebar` 底色、`-webkit-app-region: drag`、窗口按钮 46×38、关闭键 hover 系统红
+- [x] T2-2 [Sidebar.vue](file:///d:/project/kikoai_plus/src/components/Sidebar.vue) rail 皮肤：选中态 = `--panel` 白底 + `--shadow-1` + 左侧 3px 强调竖条；hover = `--hover`；图标 16px stroke 1.6；强调色计数 badge；pulse-dot 心跳指示
+- [x] T2-3 保留并适配：rail 收缩/展开交互、扩展工具溢出检测（渐隐遮罩 + 弹出层）、表情帧动画引擎（脸标底色随主题反转 `--face-bg`）
+- [x] T2-4 侧栏底部主题开关改 `switch-sm` 规格，开启位 = 深色模式
+- [x] T2-5 [App.vue](file:///d:/project/kikoai_plus/src/App.vue) 主内容区：padding 28px、页头规格（20px 28px 14px）
+- [x] T2-6 验证：build + 侧栏全交互回归清单（收缩/展开/溢出弹出/表情动画/主题开关/视图切换）
+
+**阶段2 执行补充记录（2026-09-28）：**
+- TitleBar：`--sidebar` 底色落在 drag-region 上（left:72px 起）而非 .title-bar 本体——避免左侧 72px 覆盖侧栏（侧栏同为 --sidebar 底，顶部视觉无缝）；侧栏开关/置顶保持 34×28 圆角功能按钮语言，仅 min/max/close 三键用 46×38 直角系统规格，关闭键 hover `#E81123` + 白色图标；所有 hover 走 `--hover` 令牌，删除原亮色特判块
+- Sidebar rail 皮肤：侧栏底改纯色 `var(--sidebar)`（删 backdrop-filter 与 rgba 叠加）；选中态 `--panel` 白底 + `--shadow-1` + `::before` 3×16px 强调竖条（贴项左缘，垂直居中）；展开态 label 字重 500；渐隐遮罩改 `var(--sidebar)` 同色渐变；popover 改 `--panel`/`--border`/`--shadow-2` 实底（删 blur）；溢出弹出层 active 项改 accent-soft 语言；删除整个亮色主题特判块（约 50 行），全部改由令牌自适应
+- 表情区：底色 `--face-bg`（亮 #1C1B18 深底 / 暗 #EAE7E0 浅底反转），表情文字保留 --accent；字体改 `var(--mono)` 令牌；帧动画引擎与全部 keyframes 原样保留
+- badge / pulse-dot 落地为渲染能力 + 数据钩子：`MenuItem.badge` 渲染（展开态推右 / 收缩态吸附右上角，accent 实底白字 mono）；pulse-dot 呼吸圆点（--ok + success-rgb 光晕扩散）以 `item.id === 'heartbeat' && item.badge` 为显示条件——当前无工具填充 badge（数据源待阶段4 心跳工具联动），先建立通用槽位
+- 主题开关（T2-4）：收缩态 = Moon 图标 + switch-sm 垂直堆叠（52×44 热区不变）；展开态 = 图标 + "深色模式" label + switch-sm 推右；开启位由 `:root[data-theme="dark"]` CSS 驱动（规范 5.1 原生方案，与任何路径的主题切换联动），toggleTheme 逻辑与 kiko-theme 持久化零改动
+- App.vue：主内容区加 `padding: 0 28px`（规范 main 左右 28px 留白）；**顶部 padding 不在此层加**——各视图自带 padding-top 48px 为 TitleBar（38px 浮层）让位，垂直方向待阶段3+ 逐视图归一到「页头 20px 28px 14px」时统一消化；外壳背景 `--glass-bg` 半透明 + 无效窗口投影清理为纯色 `--bg`
+- 验证：vue-tsc + vite build 通过（55.6s）；产物 CSS 抽查——rail-icon.active 的 --panel/--shadow-1/:before 竖条、win-btn.close 的 #e81123、switch-sm 6 处（含 dark 驱动 2 条）、rail-badge/pulse-dot/face-bg 各就各位（注：压缩器将 `::before` 改写为等价 `:before`、`#E81123` 转小写）；侧栏全交互运行时回归按既定测试策略并入后续手动验收
 
 **存档点：`refactor(ui): 阶段2-应用外壳`**
 

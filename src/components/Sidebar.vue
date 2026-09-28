@@ -12,7 +12,6 @@ import {
   Settings,
   User,
   Crown,
-  Sun,
   Moon,
   MoreHorizontal
 } from 'lucide-vue-next';
@@ -236,49 +235,55 @@ onUnmounted(() => {
 
     <!-- 核心菜单：始终可见，不可压缩 -->
     <div class="rail-group rail-core">
-      <div 
-        v-for="item in coreMenuItems" 
-        :key="item.id" 
+      <div
+        v-for="item in coreMenuItems"
+        :key="item.id"
         class="rail-icon"
-        :class="{ 
+        :class="{
           active: activeItem === item.id,
           'is-premium': item.id === 'user' && userStore.isPremium
         }"
         @click="selectItem(item.id)"
         :title="item.label"
       >
-        <component :is="item.icon" :size="18" :stroke-width="1.5" class="icon-svg" />
+        <!-- 心跳运行指示（呼吸圆点）：badge 由心跳工具联动填充（阶段4 接通数据源） -->
+        <span class="pulse-dot" v-if="item.id === 'heartbeat' && item.badge"></span>
+        <component :is="item.icon" :size="16" :stroke-width="1.6" class="icon-svg" />
         <span class="icon-label" v-if="expanded">{{ item.label }}</span>
+        <!-- 计数 badge：展开态推右，收缩态吸附右上角 -->
+        <span class="rail-badge" v-if="item.badge">{{ item.badge }}</span>
       </div>
     </div>
 
     <!-- 扩展工具区域：可滚动，带渐隐遮罩 -->
     <div v-if="extensionMenuItems.length > 0" class="rail-extension-wrapper">
       <div class="fade-mask fade-top" v-if="isOverflowTop"></div>
-      <div 
+      <div
         ref="extensionScrollRef"
         class="rail-group rail-extension"
         @scroll="checkOverflow"
       >
-        <div 
-          v-for="item in extensionMenuItems" 
-          :key="item.id" 
+        <div
+          v-for="item in extensionMenuItems"
+          :key="item.id"
           class="rail-icon"
           :class="{ active: activeItem === item.id }"
           @click="selectItem(item.id)"
           :title="item.label"
         >
-          <component :is="item.icon" :size="18" :stroke-width="1.5" class="icon-svg" />
+          <span class="pulse-dot" v-if="item.id === 'heartbeat' && item.badge"></span>
+          <component :is="item.icon" :size="16" :stroke-width="1.6" class="icon-svg" />
           <span class="icon-label" v-if="expanded">{{ item.label }}</span>
+          <span class="rail-badge" v-if="item.badge">{{ item.badge }}</span>
         </div>
         <!-- 溢出时显示 "..." 按钮 -->
-        <div 
+        <div
           v-if="isOverflowBottom"
           class="rail-icon overflow-trigger"
           @click.stop="toggleOverflowPopover"
           title="更多工具"
         >
-          <MoreHorizontal :size="18" :stroke-width="1.5" class="icon-svg" />
+          <MoreHorizontal :size="16" :stroke-width="1.6" class="icon-svg" />
           <span class="icon-label" v-if="expanded">更多</span>
         </div>
       </div>
@@ -305,11 +310,17 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- 主题开关（T2-4）：switch-sm 规格，开启位 = 深色模式。
+         开启态由 html[data-theme="dark"] CSS 驱动（规范 5.1），isDark 仅用于提示文案 -->
     <div class="rail-footer">
-      <div class="rail-icon theme-toggle" @click="toggleTheme" :title="isDark ? 'Light Mode' : 'Dark Mode'">
-        <Sun v-if="isDark" :size="18" :stroke-width="1.5" class="icon-svg" />
-        <Moon v-else :size="18" :stroke-width="1.5" class="icon-svg" />
-        <span class="icon-label" v-if="expanded">{{ isDark ? 'Light' : 'Dark' }}</span>
+      <div
+        class="theme-toggle"
+        @click="toggleTheme"
+        :title="isDark ? '切换到亮色模式' : '切换到深色模式'"
+      >
+        <Moon :size="16" :stroke-width="1.6" class="icon-svg" />
+        <span class="icon-label" v-if="expanded">深色模式</span>
+        <span class="switch-sm" aria-hidden="true"></span>
       </div>
     </div>
 
@@ -318,21 +329,28 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* ============================================================
+   阶段2（T2-2/T2-3/T2-4）· 规范 06 导航组件：
+   - 侧栏底 --sidebar 纯色，hover --hover，选中态 --panel 白底
+     + --shadow-1 + 左侧 3×16px 强调竖条（::before 绝对定位）
+   - 图标 16px / stroke 1.6 · 收缩/展开交互与溢出检测全数保留
+   - 表情脸标底色 --face-bg 随主题反转
+   - 所有颜色走令牌，两主题自适应，无 :root 特判
+   ============================================================ */
 .left-rail {
   width: 72px;
   height: 100%;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 24px 0;
-  background: rgba(255, 255, 255, 0.015);
+  background: var(--sidebar);
   transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   position: absolute;
   left: 0;
   top: 0;
   z-index: var(--z-dropdown);
-  backdrop-filter: blur(10px);
 }
 
 .left-rail.expanded {
@@ -342,12 +360,12 @@ onUnmounted(() => {
   padding-right: 14px;
 }
 
-/* ========== 表情反馈区域 ========== */
+/* ========== 表情反馈区域（脸标底色随主题反转） ========== */
 .expression-area {
   width: 52px;
   height: 52px;
   border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--face-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -366,7 +384,7 @@ onUnmounted(() => {
 }
 
 .expression-text {
-  font-family: 'JetBrains Mono', 'Maple Mono', 'Noto Sans', monospace;
+  font-family: var(--mono);
   font-size: var(--fs-sm);
   white-space: nowrap;
   color: var(--accent);
@@ -378,7 +396,7 @@ onUnmounted(() => {
   font-size: var(--fs-base);
 }
 
-/* ========== 表情动画 ========== */
+/* ========== 表情动画（帧动画引擎，全数保留） ========== */
 .expression-area.anim-breathe {
   animation: breathe 3s ease-in-out infinite;
 }
@@ -443,7 +461,7 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-/* ========== 扩展工具区域 ========== */
+/* ========== 扩展工具区域（溢出检测保留） ========== */
 .rail-extension-wrapper {
   position: relative;
   flex: 1 1 0;
@@ -460,7 +478,7 @@ onUnmounted(() => {
   min-height: 0;
   gap: 8px;
 
-  /* 隐藏原生滚动条 */
+  /* 隐藏原生滚动条（渐隐遮罩承担溢出指示） */
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -469,7 +487,7 @@ onUnmounted(() => {
   display: none;
 }
 
-/* 渐隐遮罩 */
+/* 渐隐遮罩：与侧栏底同色渐隐（令牌随主题自适应） */
 .fade-mask {
   position: absolute;
   left: 0;
@@ -481,24 +499,25 @@ onUnmounted(() => {
 
 .fade-top {
   top: 0;
-  background: linear-gradient(to bottom, rgba(18, 18, 22, 0.9), transparent);
+  background: linear-gradient(to bottom, var(--sidebar), transparent);
 }
 
 .fade-bottom {
   bottom: 0;
-  background: linear-gradient(to top, rgba(18, 18, 22, 0.9), transparent);
+  background: linear-gradient(to top, var(--sidebar), transparent);
 }
 
-/* ========== 菜单图标 ========== */
+/* ========== 菜单图标（规范 6.1 nav-item） ========== */
 .rail-icon {
+  position: relative;
   width: 52px;
   height: 44px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
-  transition: all 0.25s ease;
+  color: var(--text-2);
+  transition: all 0.15s ease;
   cursor: pointer;
   font-size: var(--fs-md);
   margin: 0 auto;
@@ -506,31 +525,50 @@ onUnmounted(() => {
 
 .left-rail.expanded .rail-icon {
   width: 100%;
+  height: 40px;
   justify-content: flex-start;
-  padding: 0 14px;
+  padding: 0 10px;
   margin: 0;
-  border-radius: var(--radius-lg);
 }
 
 .rail-icon:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: #fff;
+  background: var(--hover);
+  color: var(--text);
 }
 
+/* 选中态：白底浮起半层 + 左侧 3×16px 强调竖条 */
 .rail-icon.active {
-  background: rgba(255, 255, 255, 0.07);
-  color: #fff;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+}
+
+.rail-icon.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .rail-icon.is-premium .icon-svg {
   color: var(--accent);
-  filter: drop-shadow(0 0 6px var(--accent-glow));
+  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.35));
+}
+
+/* 选中态文字字重提升（规范：选中 = 字重 500） */
+.left-rail.expanded .rail-icon.active .icon-label {
+  font-weight: 500;
 }
 
 /* "..." 溢出按钮 */
 .overflow-trigger {
-  color: var(--muted);
-  opacity: 0.7;
+  color: var(--text-3);
+  opacity: 0.8;
 }
 
 .overflow-trigger:hover {
@@ -540,11 +578,11 @@ onUnmounted(() => {
 
 .icon-svg {
   flex-shrink: 0;
-  transition: all 0.25s ease;
+  transition: all 0.15s ease;
 }
 
 .icon-label {
-  margin-left: 12px;
+  margin-left: 10px;
   font-size: var(--fs-base);
   white-space: nowrap;
   opacity: 0;
@@ -557,6 +595,52 @@ onUnmounted(() => {
   opacity: 1;
 }
 
+/* ========== 计数 badge（规范 6.1：强调色计数） ==========
+   收缩态吸附图标右上角；展开态 position:static 推到行尾 */
+.rail-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 15px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: #fff;
+  text-align: center;
+  flex: none;
+}
+
+/* 展开态：推到行尾 */
+.left-rail.expanded .rail-badge {
+  position: static;
+  margin-left: auto;
+}
+
+/* ========== 心跳呼吸指示（pulse-dot） ========== */
+.pulse-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  margin-right: 4px;
+  animation: pulseDot 2s ease-in-out infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(var(--success-rgb), 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(var(--success-rgb), 0);
+  }
+}
+
+/* ========== 侧栏底部（主题开关区） ========== */
 .rail-footer {
   width: 100%;
   padding: 0 10px;
@@ -568,12 +652,53 @@ onUnmounted(() => {
   padding: 0;
 }
 
+/* 主题开关（T2-4）：收缩态垂直堆叠（图标 + 开关）保持热区，
+   展开态单行（图标 + 标签 + 开关推右） */
 .theme-toggle {
+  width: 52px;
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   margin: 0 auto;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.theme-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .left-rail.expanded .theme-toggle {
+  width: 100%;
+  height: 40px;
+  flex-direction: row;
+  gap: 0;
+  padding: 0 10px;
   margin: 0;
+}
+
+.left-rail.expanded .theme-toggle .icon-label {
+  opacity: 1;
+}
+
+.left-rail.expanded .theme-toggle .switch-sm {
+  margin-left: auto;
+}
+
+/* 开启位由 html[data-theme="dark"] 驱动（规范 5.1），
+   与任何路径的主题切换保持联动；switch-sm 基础样式来自 components.css */
+:root[data-theme="dark"] .theme-toggle .switch-sm {
+  background: var(--accent);
+}
+
+:root[data-theme="dark"] .theme-toggle .switch-sm::after {
+  transform: translateX(13px);
 }
 
 /* ========== 溢出弹出层 ========== */
@@ -585,13 +710,12 @@ onUnmounted(() => {
   width: 180px;
   max-height: 320px;
   overflow-y: auto;
-  background: rgba(30, 30, 38, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   padding: 8px;
   z-index: var(--z-sticky);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-2);
   animation: popover-in 0.15s ease-out;
 }
 
@@ -612,7 +736,7 @@ onUnmounted(() => {
 
 .popover-title {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   padding: 6px 12px 8px;
@@ -624,71 +748,21 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: var(--radius-md);
-  color: var(--muted);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
   font-size: var(--fs-base);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .popover-item:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--hover);
   color: var(--text);
 }
 
 .popover-item.active {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* ========== 亮色主题适配 ========== */
-:root[data-theme="light"] .left-rail {
-  background: rgba(0, 0, 0, 0.01);
-}
-
-:root[data-theme="light"] .expression-area {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .expression-text {
   color: var(--accent);
-}
-
-:root[data-theme="light"] .rail-icon {
-  color: #7a7a7a;
-}
-
-:root[data-theme="light"] .rail-icon:hover,
-:root[data-theme="light"] .rail-icon.active {
-  background: rgba(0, 0, 0, 0.05);
-  color: #111;
-}
-
-:root[data-theme="light"] .rail-icon.is-premium .icon-svg {
-  color: var(--accent);
-}
-
-:root[data-theme="light"] .fade-top {
-  background: linear-gradient(to bottom, rgba(245, 245, 247, 0.9), transparent);
-}
-
-:root[data-theme="light"] .fade-bottom {
-  background: linear-gradient(to top, rgba(245, 245, 247, 0.9), transparent);
-}
-
-:root[data-theme="light"] .overflow-popover {
-  background: rgba(255, 255, 255, 0.95);
-  border-color: rgba(0, 0, 0, 0.08);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
-}
-
-:root[data-theme="light"] .popover-item:hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: #111;
-}
-
-:root[data-theme="light"] .popover-item.active {
-  color: #111;
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--accent-soft);
+  font-weight: 500;
 }
 </style>

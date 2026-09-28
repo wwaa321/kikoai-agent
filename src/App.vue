@@ -180,22 +180,27 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 阶段2（T2-5）：外壳纯色化（--bg），窗口内无圆角场景删除无效投影 */
 .app-shell {
   width: 100vw;
   height: 100vh;
-  background: var(--glass-bg);
+  background: var(--bg);
   position: relative;
   display: flex;
   overflow: hidden;
   border-radius: 0;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
+/* 主内容区：左右 28px 统一留白（规范 03 布局）。
+   顶部 padding 不在此层加——各视图自带 padding-top 48px 为
+   TitleBar（38px 浮层）让位，待阶段3+ 逐视图归一到
+   「页头 20px 28px 14px」规格时统一消化 */
 .main-content {
   flex: 1;
   display: flex;
   flex-direction: column;
   margin-left: 72px;
+  padding: 0 28px;
   transition: margin-left 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   position: relative;
   overflow: hidden;
@@ -211,7 +216,7 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-md);
 }
 
@@ -223,11 +228,6 @@ onMounted(async () => {
 }
 
 .placeholder p {
-  color: var(--muted);
-}
-
-:root[data-theme="light"] .app-shell {
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  color: var(--text-2);
 }
 </style>
