@@ -15,7 +15,11 @@
  *   - 设置面板：人格同步、衰减设置、反思设置、数据管理
  */
 
-import { ref, onMounted, computed, nextTick, watch } from 'vue';
+import { ref, onMounted, computed, nextTick, watch, type Component } from 'vue';
+import {
+  BarChart3, ClipboardList, Zap, Archive, RefreshCw, Share2, Brain, Settings,
+  Search, X, Pencil, RotateCcw, Eye, Trash2, Check,
+} from 'lucide-vue-next';
 import GraphCanvas from './GraphCanvas.vue';
 import { useModalA11y } from '../composables/useModalA11y';
 
@@ -88,15 +92,31 @@ interface MemoryStats {
 
 type NavKey = 'stats' | 'core' | 'active' | 'archive' | 'reflection' | 'graph' | 'cognitive' | 'settings';
 
-const navItems: { key: NavKey; icon: string; label: string }[] = [
-  { key: 'stats', icon: '📊', label: '概览' },
-  { key: 'core', icon: '📋', label: '核心记忆' },
-  { key: 'active', icon: '💡', label: '活跃记忆' },
-  { key: 'archive', icon: '📦', label: '归档记忆' },
-  { key: 'reflection', icon: '🔍', label: '反思记忆' },
-  { key: 'graph', icon: '🔗', label: '关系图谱' },
-  { key: 'cognitive', icon: '🧠', label: '认知模型' },
+// 导航图标：lucide 线性 SVG（16px / stroke 1.6，与外壳侧栏同语言），替代旧 emoji
+const navItems: { key: NavKey; icon: Component; label: string }[] = [
+  { key: 'stats', icon: BarChart3, label: '概览' },
+  { key: 'core', icon: ClipboardList, label: '核心记忆' },
+  { key: 'active', icon: Zap, label: '活跃记忆' },
+  { key: 'archive', icon: Archive, label: '归档记忆' },
+  { key: 'reflection', icon: RefreshCw, label: '反思记忆' },
+  { key: 'graph', icon: Share2, label: '关系图谱' },
+  { key: 'cognitive', icon: Brain, label: '认知模型' },
 ];
+
+/** 模态/页头等处的操作图标（模板内直接引用组件） */
+const actionIcons = {
+  settings: Settings,
+  search: Search,
+  close: X,
+  edit: Pencil,
+  delete: Trash2,
+  archive: Archive,
+  restore: RotateCcw,
+  view: Eye,
+  check: Check,
+  reflect: RefreshCw,
+  rollback: RotateCcw,
+};
 
 // ========== 状态 ==========
 
@@ -316,14 +336,14 @@ watch(() => graphStats.value.byType, (byType) => {
   }
 }, { deep: true });
 
-// 关系类型映射
-const relationTypeLabels: Record<string, { label: string; icon: string; color: string }> = {
-  RELATED_TO: { label: '关联', icon: '🔗', color: 'var(--info)' },
-  BELONGS_TO: { label: '同源', icon: '💬', color: 'var(--success)' },
-  DEPENDS_ON: { label: '依赖', icon: '⚡', color: 'var(--warning)' },
-  BEFORE: { label: '先后', icon: '⏩', color: 'var(--muted)' },
-  OWNER_OF: { label: '拥有', icon: '👑', color: 'var(--warning)' },
-  PART_OF: { label: '从属', icon: '🧩', color: '#a78bfa' },
+// 关系类型映射（色标为新令牌体系；图标由模板 CSS 色点表达，旧 emoji 移除）
+const relationTypeLabels: Record<string, { label: string; color: string }> = {
+  RELATED_TO: { label: '关联', color: 'var(--info)' },
+  BELONGS_TO: { label: '同源', color: 'var(--ok)' },
+  DEPENDS_ON: { label: '依赖', color: 'var(--danger)' },
+  BEFORE: { label: '先后', color: 'var(--text-3)' },
+  OWNER_OF: { label: '拥有', color: 'var(--warn)' },
+  PART_OF: { label: '从属', color: 'var(--purple)' },
 };
 
 // 增长趋势图Canvas引用
@@ -393,27 +413,20 @@ const categoryLabels: Record<string, string> = {
   experience: '经验',
 };
 
-/** 核心记忆分类图标映射（设计方案7.4节） */
-const coreCategoryIcons: Record<string, string> = {
-  identity: '📌',
-  principle: '📏',
-  user_profile: '👤',
-  long_term_fact: '📎',
-};
-
+// 优先级色：语义令牌（P5 危险红 / P4-P3 琥珀 / P2 成功绿 / P1 中性灰）
 const priorityLabels: Record<number, { label: string; color: string; percent: number }> = {
-  5: { label: 'P5 核心', color: 'var(--error)', percent: 100 },
-  4: { label: 'P4 高', color: 'var(--warning)', percent: 80 },
-  3: { label: 'P3 普通', color: 'var(--warning)', percent: 60 },
-  2: { label: 'P2 低', color: 'var(--success)', percent: 40 },
-  1: { label: 'P1 临时', color: 'var(--muted)', percent: 20 },
+  5: { label: 'P5 核心', color: 'var(--danger)', percent: 100 },
+  4: { label: 'P4 高', color: 'var(--warn)', percent: 80 },
+  3: { label: 'P3 普通', color: 'var(--warn)', percent: 60 },
+  2: { label: 'P2 低', color: 'var(--ok)', percent: 40 },
+  1: { label: 'P1 临时', color: 'var(--text-3)', percent: 20 },
 };
 
 const statusLabels: Record<string, { label: string; color: string }> = {
   NEW: { label: '新建', color: 'var(--info)' },
-  ACTIVE: { label: '活跃', color: 'var(--success)' },
-  STABLE: { label: '稳定', color: 'var(--warning)' },
-  DECAYING: { label: '衰减', color: 'var(--warning)' },
+  ACTIVE: { label: '活跃', color: 'var(--ok)' },
+  STABLE: { label: '稳定', color: 'var(--warn)' },
+  DECAYING: { label: '衰减', color: 'var(--warn)' },
 };
 
 const retentionLabels: Record<string, string> = {
@@ -1094,7 +1107,7 @@ async function runDecay() {
 /** 重置所有记忆 */
 async function resetAllMemories() {
   // 二次确认，确保用户明确知晓不可恢复
-  const ok1 = await showConfirmDialog('重置所有记忆', '⚠ 确定要重置所有记忆吗？此操作不可恢复！', true);
+  const ok1 = await showConfirmDialog('重置所有记忆', '确定要重置所有记忆吗？此操作不可恢复！', true);
   if (!ok1) return;
   const ok2 = await showConfirmDialog('再次确认', '这将删除所有核心、活跃、归档和反思记忆。', true);
   if (!ok2) return;
@@ -1229,10 +1242,15 @@ function drawTrendChart() {
   ctx.clearRect(0, 0, w, h);
 
   // Canvas 不支持 CSS 变量字符串，需通过 getComputedStyle 获取实际值
-  const infoColor = getComputedStyle(document.documentElement).getPropertyValue('--info').trim() || '#78a8e8';
+  // 数据线用强调色（规范：图表主线与全站单一强调色同语言），网格/轴标签走中性令牌
+  const rootStyle = getComputedStyle(document.documentElement);
+  const accentColor = rootStyle.getPropertyValue('--accent').trim() || '#D9734F';
+  const accentRgb = rootStyle.getPropertyValue('--accent-rgb').trim() || '217, 115, 79';
+  const gridColor = rootStyle.getPropertyValue('--border-soft').trim() || '#E8E4DC';
+  const axisColor = rootStyle.getPropertyValue('--text-3').trim() || '#8F8A80';
 
   // 绘制网格线
-  ctx.strokeStyle = '#d0d0d0';
+  ctx.strokeStyle = gridColor;
   ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const y = padding.top + (chartH / 4) * i;
@@ -1243,7 +1261,7 @@ function drawTrendChart() {
   }
 
   // 绘制Y轴标签
-  ctx.fillStyle = '#999';
+  ctx.fillStyle = axisColor;
   ctx.font = '10px sans-serif';
   ctx.textAlign = 'right';
   for (let i = 0; i <= 4; i++) {
@@ -1263,7 +1281,7 @@ function drawTrendChart() {
   // 绘制折线
   if (data.length < 2) return;
   ctx.beginPath();
-  ctx.strokeStyle = infoColor;
+  ctx.strokeStyle = accentColor;
   ctx.lineWidth = 2;
   ctx.lineJoin = 'round';
 
@@ -1278,10 +1296,10 @@ function drawTrendChart() {
   }
   ctx.stroke();
 
-  // 绘制渐变填充
+  // 绘制渐变填充（强调色 15% → 透明，随主题令牌联动）
   const gradient = ctx.createLinearGradient(0, padding.top, 0, padding.top + chartH);
-  gradient.addColorStop(0, 'rgba(120, 168, 232, 0.15)');
-  gradient.addColorStop(1, 'rgba(120, 168, 232, 0)');
+  gradient.addColorStop(0, `rgba(${accentRgb}, 0.15)`);
+  gradient.addColorStop(1, `rgba(${accentRgb}, 0)`);
   ctx.lineTo(points[points.length - 1].x, padding.top + chartH);
   ctx.lineTo(points[0].x, padding.top + chartH);
   ctx.closePath();
@@ -1292,7 +1310,7 @@ function drawTrendChart() {
   for (const p of points) {
     ctx.beginPath();
     ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
-    ctx.fillStyle = infoColor;
+    ctx.fillStyle = accentColor;
     ctx.fill();
   }
 }
@@ -1328,7 +1346,7 @@ watch(() => stats.value, () => {
 
 <template>
   <div class="memory-view">
-    <!-- 左侧导航 -->
+    <!-- 左侧导航：nav-item 语言与外壳侧栏统一（选中 = panel 白底 + shadow-1 + 3px 强调竖条） -->
     <aside class="sidebar">
       <nav class="sidebar-nav">
         <button
@@ -1337,38 +1355,48 @@ watch(() => stats.value, () => {
           :class="['nav-item', { active: activeNav === item.key }]"
           @click="switchNav(item.key)"
         >
-          <span class="nav-icon">{{ item.icon }}</span>
+          <component :is="item.icon" class="nav-icon" :size="16" :stroke-width="1.6" />
           <span class="nav-label">{{ item.label }}</span>
           <span v-if="item.key === 'core' && stats?.coreCount" class="nav-count">{{ stats.coreCount }}</span>
           <span v-if="item.key === 'active' && stats?.activeCount" class="nav-count">{{ stats.activeCount }}</span>
           <span v-if="item.key === 'archive' && stats?.archiveCount" class="nav-count">{{ stats.archiveCount }}</span>
           <span v-if="item.key === 'reflection' && stats?.reflectionCount" class="nav-count">{{ stats.reflectionCount }}</span>
         </button>
+        <!-- 底部设置入口：与导航同语言，激活时高亮 -->
+        <button
+          :class="['nav-item nav-item-settings', { active: activeNav === 'settings' }]"
+          @click="switchNav('settings')"
+          title="记忆设置"
+        >
+          <component :is="actionIcons.settings" class="nav-icon" :size="16" :stroke-width="1.6" />
+          <span class="nav-label">设置</span>
+        </button>
       </nav>
     </aside>
 
     <!-- 右侧内容区 -->
     <main class="content">
-      <!-- 顶部标题栏 -->
-      <div class="top-bar">
-        <div class="top-bar-left">
-          <span class="top-bar-icon">🧠</span>
-          <span class="top-bar-title">长期记忆</span>
+      <!-- 页头：规范规格（20px 28px 14px，主标题 + 副说明 + 右侧操作） -->
+      <div class="page-header">
+        <div class="page-title-wrap">
+          <div>
+            <div class="page-title">长期记忆</div>
+            <div class="page-sub">跨会话沉淀的记忆资产总览：核心、活跃、归档与反思</div>
+          </div>
         </div>
-        <button :class="['top-bar-settings', { active: activeNav === 'settings' }]" @click="switchNav('settings')" title="记忆设置">⚙</button>
       </div>
 
-      <!-- 搜索栏 -->
+      <!-- 搜索栏：与 HistoryView 同款 search-box 语言（32px 高 / focus 描边 / SVG 放大镜） -->
       <div class="search-bar">
-        <div class="search-input-wrap">
-          <span class="search-icon">&#x1F50D;</span>
+        <div class="search-box">
+          <component :is="actionIcons.search" :size="14" :stroke-width="1.8" />
           <input
             v-model="searchQuery"
             placeholder="搜索记忆..."
             @keyup.enter="searchMemories"
             class="search-input"
           />
-          <button v-if="searchQuery" @click="searchQuery = ''; searchResults = []" class="clear-btn">&times;</button>
+          <button v-if="searchQuery" @click="searchQuery = ''; searchResults = []" class="clear-btn" title="清空">&times;</button>
         </div>
       </div>
 
@@ -1397,21 +1425,21 @@ watch(() => stats.value, () => {
       <!-- ===== 概览面板 ===== -->
       <div v-if="activeNav === 'stats'" class="panel-content">
         <div v-if="stats" class="stats-panel">
-          <!-- 总数卡片 -->
+          <!-- 总数卡片：19px mono 大数字（规范统计卡语言），活跃层为强调位 -->
           <div class="stat-cards">
-            <div class="stat-card">
+            <div class="stat-card card card-hover">
               <div class="stat-number">{{ stats.coreCount }}</div>
               <div class="stat-label">核心记忆</div>
             </div>
-            <div class="stat-card accent">
+            <div class="stat-card card card-hover accent">
               <div class="stat-number">{{ stats.activeCount }}</div>
               <div class="stat-label">活跃记忆</div>
             </div>
-            <div class="stat-card">
+            <div class="stat-card card card-hover">
               <div class="stat-number">{{ stats.archiveCount }}</div>
               <div class="stat-label">归档记忆</div>
             </div>
-            <div class="stat-card">
+            <div class="stat-card card card-hover">
               <div class="stat-number">{{ stats.reflectionCount }}</div>
               <div class="stat-label">反思记忆</div>
             </div>
@@ -1419,13 +1447,13 @@ watch(() => stats.value, () => {
 
           <!-- 记忆增长趋势 -->
           <div class="distribution-section">
-            <h3>📈 记忆增长趋势（近30天）</h3>
+            <h3>记忆增长趋势（近30天）</h3>
             <canvas ref="trendCanvas" class="trend-chart"></canvas>
           </div>
 
           <!-- 分类分布 -->
           <div class="distribution-section">
-            <h3>🏷️ 分类分布</h3>
+            <h3>分类分布</h3>
             <div class="distribution-bars">
               <div v-for="item in stats.categoryDistribution" :key="item.category" class="dist-row">
                 <span class="dist-label">{{ categoryLabels[item.category] || item.category }}</span>
@@ -1442,7 +1470,7 @@ watch(() => stats.value, () => {
 
           <!-- 优先级分布 -->
           <div class="distribution-section">
-            <h3>📊 优先级分布</h3>
+            <h3>优先级分布</h3>
             <div class="priority-dist">
               <div v-for="item in stats.priorityDistribution" :key="item.priority" class="pri-row">
                 <span class="pri-label" :style="{ color: priorityLabels[item.priority]?.color }">
@@ -1455,7 +1483,7 @@ watch(() => stats.value, () => {
 
           <!-- 最近记忆 -->
           <div class="recent-section">
-            <h3>🕐 最近记忆</h3>
+            <h3>最近记忆</h3>
             <div class="recent-list">
               <div v-for="mem in stats.recentMemories" :key="mem.id" class="recent-item">
                 <span class="recent-priority" :style="{ color: priorityLabels[mem.priority]?.color }">[P{{ mem.priority }}]</span>
@@ -1467,8 +1495,8 @@ watch(() => stats.value, () => {
         </div>
 
         <div v-else class="empty-state">
-          <div class="empty-icon">🧠</div>
-          <p>记忆系统尚未初始化</p>
+          <div class="face">·︿·</div>
+          <p class="title">记忆系统尚未初始化</p>
         </div>
       </div>
 
@@ -1478,16 +1506,16 @@ watch(() => stats.value, () => {
           <button @click="showAddCoreForm = !showAddCoreForm" class="btn-primary">
             {{ showAddCoreForm ? '取消' : '+ 添加' }}
           </button>
-          <button @click="syncProfile" class="btn-secondary">同步人格配置</button>
+          <button @click="syncProfile" class="btn-cancel compact">同步人格配置</button>
         </div>
 
         <!-- 添加核心记忆表单 -->
         <div v-if="showAddCoreForm" class="add-form">
           <select v-model="newCoreCategory" class="form-select">
-            <option value="identity">📌 身份</option>
-            <option value="principle">📏 原则</option>
-            <option value="user_profile">👤 用户画像</option>
-            <option value="long_term_fact">📎 长期事实</option>
+            <option value="identity">身份</option>
+            <option value="principle">原则</option>
+            <option value="user_profile">用户画像</option>
+            <option value="long_term_fact">长期事实</option>
           </select>
           <input v-model="newCoreKey" placeholder="键名 (如 name, role)" class="form-input" />
           <textarea v-model="newCoreValue" placeholder="值内容" class="form-textarea" rows="3"></textarea>
@@ -1496,9 +1524,9 @@ watch(() => stats.value, () => {
 
         <!-- 按分类分组显示 -->
         <div v-for="cat in ['identity', 'principle', 'user_profile', 'long_term_fact']" :key="cat" class="core-group">
-          <h3 class="group-title">{{ coreCategoryIcons[cat] || '' }} {{ categoryLabels[cat] }}</h3>
+          <h3 class="group-title">{{ categoryLabels[cat] }}</h3>
           <div v-if="coreMemories.filter(m => m.category === cat).length === 0" class="group-empty">暂无</div>
-          <div v-for="mem in coreMemories.filter(m => m.category === cat)" :key="mem.id" class="core-item">
+          <div v-for="mem in coreMemories.filter(m => m.category === cat)" :key="mem.id" class="core-item card card-hover">
             <div class="core-item-header">
               <span class="core-key">{{ mem.key }}</span>
               <span class="core-source" v-if="mem.source === 'profile_sync'">来自人格配置</span>
@@ -1507,10 +1535,18 @@ watch(() => stats.value, () => {
             <div class="core-value">{{ mem.value }}</div>
             <div class="core-actions">
               <!-- profile_sync 条目允许编辑（在人格配置中修改），但不允许直接删除 -->
-              <button @click="openEditModal(mem, 'core')" class="btn-icon" title="编辑">&#x270E;</button>
-              <button v-if="mem.source !== 'profile_sync'" @click="deleteMemory(mem.id, 'core')" class="btn-icon danger" title="删除">&#x2716;</button>
-              <button v-if="!mem.is_confirmed" @click="confirmCoreMemory(mem.id)" class="btn-icon confirm" title="确认">&#x2713;</button>
-              <button v-if="!mem.is_confirmed && mem.source === 'agent_suggest'" @click="rejectCoreMemory(mem.id)" class="btn-icon danger" title="拒绝">&#x2717;</button>
+              <button @click="openEditModal(mem, 'core')" class="icon-btn" title="编辑">
+                <component :is="actionIcons.edit" :size="15" :stroke-width="1.8" />
+              </button>
+              <button v-if="mem.source !== 'profile_sync'" @click="deleteMemory(mem.id, 'core')" class="icon-btn danger" title="删除">
+                <component :is="actionIcons.delete" :size="15" :stroke-width="1.8" />
+              </button>
+              <button v-if="!mem.is_confirmed" @click="confirmCoreMemory(mem.id)" class="icon-btn confirm" title="确认">
+                <component :is="actionIcons.check" :size="15" :stroke-width="1.8" />
+              </button>
+              <button v-if="!mem.is_confirmed && mem.source === 'agent_suggest'" @click="rejectCoreMemory(mem.id)" class="icon-btn danger" title="拒绝">
+                <component :is="actionIcons.close" :size="15" :stroke-width="1.8" />
+              </button>
             </div>
           </div>
         </div>
@@ -1523,7 +1559,7 @@ watch(() => stats.value, () => {
             <button
               v-for="tab in [{ value: '', label: '全部' }, { value: 'fact', label: '事实' }, { value: 'preference', label: '偏好' }, { value: 'project', label: '项目' }, { value: 'task', label: '任务' }, { value: 'experience', label: '经验' }]"
               :key="tab.value"
-              :class="['filter-tab', { active: activeCategoryFilter === tab.value }]"
+              :class="['chip chip-sm', { active: activeCategoryFilter === tab.value }]"
               @click="activeCategoryFilter = tab.value; activePage = 1; loadActiveMemories()"
             >{{ tab.label }}</button>
           </div>
@@ -1531,14 +1567,14 @@ watch(() => stats.value, () => {
         </div>
 
         <div class="memory-list">
-          <div v-for="mem in activeMemories.items" :key="mem.id" class="memory-card">
+          <div v-for="mem in activeMemories.items" :key="mem.id" class="memory-card card card-hover">
             <!-- 优先级进度条 -->
             <div class="priority-bar-wrap">
               <div
                 class="priority-bar"
                 :style="{
                   width: (priorityLabels[mem.priority]?.percent || 20) + '%',
-                  background: priorityLabels[mem.priority]?.color || 'var(--muted)'
+                  background: priorityLabels[mem.priority]?.color || 'var(--text-3)'
                 }"
               ></div>
               <span class="priority-bar-label" :style="{ color: priorityLabels[mem.priority]?.color }">
@@ -1551,16 +1587,22 @@ watch(() => stats.value, () => {
             </div>
             <div class="card-footer">
               <span class="card-meta">
-                🏷️ {{ categoryLabels[mem.category] || mem.category }}
-                · 🔥{{ formatHeat(mem.heat) }}
-                · 📊{{ statusLabels[mem.status]?.label || mem.status }}
+                {{ categoryLabels[mem.category] || mem.category }}
+                · 热度 {{ formatHeat(mem.heat) }}
+                · {{ statusLabels[mem.status]?.label || mem.status }}
                 · 访问{{ mem.access_count }}次
                 · {{ formatTime(mem.created_at) }}
               </span>
               <div class="card-actions">
-                <button @click="openEditModal(mem, 'active')" class="btn-icon" title="编辑">&#x270E;</button>
-                <button @click="archiveActiveMemory(mem.id)" class="btn-icon archive" title="归档">📦</button>
-                <button @click="deleteMemory(mem.id, 'active')" class="btn-icon danger" title="删除">&#x2716;</button>
+                <button @click="openEditModal(mem, 'active')" class="icon-btn" title="编辑">
+                  <component :is="actionIcons.edit" :size="15" :stroke-width="1.8" />
+                </button>
+                <button @click="archiveActiveMemory(mem.id)" class="icon-btn archive" title="归档">
+                  <component :is="actionIcons.archive" :size="15" :stroke-width="1.8" />
+                </button>
+                <button @click="deleteMemory(mem.id, 'active')" class="icon-btn danger" title="删除">
+                  <component :is="actionIcons.delete" :size="15" :stroke-width="1.8" />
+                </button>
               </div>
             </div>
           </div>
@@ -1581,7 +1623,7 @@ watch(() => stats.value, () => {
             <button
               v-for="tab in [{ value: '', label: '全部' }, { value: 'short', label: '短期30天' }, { value: 'medium', label: '中期90天' }, { value: 'long', label: '长期180天' }, { value: 'permanent', label: '永久' }]"
               :key="tab.value"
-              :class="['filter-tab', { active: archiveRetentionFilter === tab.value }]"
+              :class="['chip chip-sm', { active: archiveRetentionFilter === tab.value }]"
               @click="archiveRetentionFilter = tab.value; archivePage = 1; loadArchiveMemories()"
             >{{ tab.label }}</button>
           </div>
@@ -1589,24 +1631,28 @@ watch(() => stats.value, () => {
         </div>
 
         <div class="memory-list">
-          <div v-for="mem in archiveMemories.items" :key="mem.id" class="memory-card archived">
+          <div v-for="mem in archiveMemories.items" :key="mem.id" class="memory-card card card-hover archived">
             <div class="card-content">{{ mem.content }}</div>
             <div class="card-footer">
               <span class="card-meta">
-                📦{{ retentionLabels[mem.retention] || mem.retention }}
+                {{ retentionLabels[mem.retention] || mem.retention }}
                 · 归档于{{ formatTime(mem.archived_at) }}
                 <template v-if="mem.expires_at"> · 过期于{{ formatExpiry(mem.expires_at) }}</template>
                 <template v-if="mem.original_priority"> · 原优先级: P{{ mem.original_priority }}</template>
               </span>
-              <span v-if="mem.reactivated_count > 0" class="restored-badge" title="该记忆已恢复到活跃层，不可重复恢复">✓ 已恢复</span>
+              <span v-if="mem.reactivated_count > 0" class="restored-badge" title="该记忆已恢复到活跃层，不可重复恢复">已恢复</span>
               <div class="card-actions">
                 <button
                   @click="restoreFromArchive(mem.id)"
-                  class="btn-icon restore"
+                  class="icon-btn restore"
                   :disabled="mem.reactivated_count > 0"
                   :title="mem.reactivated_count > 0 ? '已恢复，不可重复恢复' : '恢复到活跃层'"
-                >&#x21BA;</button>
-                <button @click="deleteMemory(mem.id, 'archive')" class="btn-icon danger" title="永久删除">&#x2716;</button>
+                >
+                  <component :is="actionIcons.restore" :size="15" :stroke-width="1.8" />
+                </button>
+                <button @click="deleteMemory(mem.id, 'archive')" class="icon-btn danger" title="永久删除">
+                  <component :is="actionIcons.delete" :size="15" :stroke-width="1.8" />
+                </button>
               </div>
             </div>
           </div>
@@ -1623,12 +1669,13 @@ watch(() => stats.value, () => {
       <div v-if="activeNav === 'reflection'" class="panel-content">
         <div class="section-toolbar">
           <button @click="triggerReflection" :disabled="isReflecting" class="btn-primary">
-            {{ isReflecting ? '反思中...' : '🔄 立即反思' }}
+            <component :is="actionIcons.reflect" :size="14" :stroke-width="1.8" />
+            {{ isReflecting ? '反思中...' : '立即反思' }}
           </button>
         </div>
 
         <div class="memory-list">
-          <div v-for="mem in reflectionMemories" :key="mem.id" class="memory-card reflection">
+          <div v-for="mem in reflectionMemories" :key="mem.id" class="memory-card card card-hover reflection">
             <div class="card-header">
               <span class="card-type-badge reflection-type">{{ reflectionTypeLabels[mem.type] || mem.type }}</span>
               <span class="confidence-badge">置信度 {{ (mem.confidence * 100).toFixed(0) }}%</span>
@@ -1642,15 +1689,20 @@ watch(() => stats.value, () => {
                 · 来源记忆: {{ JSON.parse(mem.source_memory_ids || '[]').length }}条
               </span>
               <div class="card-actions">
-                <button @click="viewSourceMemories(mem)" class="btn-icon" title="查看来源">📋</button>
-                <button @click="deleteMemory(mem.id, 'reflection')" class="btn-icon danger" title="删除">&#x2716;</button>
+                <button @click="viewSourceMemories(mem)" class="icon-btn" title="查看来源">
+                  <component :is="actionIcons.view" :size="15" :stroke-width="1.8" />
+                </button>
+                <button @click="deleteMemory(mem.id, 'reflection')" class="icon-btn danger" title="删除">
+                  <component :is="actionIcons.delete" :size="15" :stroke-width="1.8" />
+                </button>
               </div>
             </div>
           </div>
         </div>
 
         <div v-if="reflectionMemories.length === 0 && !isLoading" class="empty-state small">
-          <p>暂无反思记忆</p>
+          <div class="face">·︿·</div>
+          <p class="title">暂无反思记忆</p>
           <p class="hint">Agent 会在积累足够记忆后自动进行反思总结，也可点击上方按钮手动触发</p>
         </div>
       </div>
@@ -1660,23 +1712,25 @@ watch(() => stats.value, () => {
         <div class="cognitive-panel">
           <!-- 认知模型说明 -->
           <div class="cognitive-intro">
-            <h3>🧠 认知模型</h3>
+            <h3>认知模型</h3>
             <p class="hint">认知模型描述 Agent 当前形成的"思考方式"，由反思记忆提炼而来，注入 system prompt 引导 Agent 如何思考。与反思记忆的差异：反思是"观察到的规律"，认知模型是"应该怎样思考"。</p>
           </div>
 
           <!-- 总开关提示 -->
           <div v-if="!settingsForm.cognitiveModelEnabled" class="cognitive-disabled-hint">
-            <p>⚠ 认知模型未启用。请在「设置」中开启"认知模型"开关后生效。</p>
+            <p>认知模型未启用。请在「设置」中开启"认知模型"开关后生效。</p>
           </div>
 
           <template v-else>
             <!-- 操作栏 -->
             <div class="cognitive-toolbar">
               <button @click="updateCognitiveModel" :disabled="isUpdatingCognitive" class="btn-primary">
-                {{ isUpdatingCognitive ? '更新中...' : '🔄 立即更新' }}
+                <component :is="actionIcons.reflect" :size="14" :stroke-width="1.8" />
+                {{ isUpdatingCognitive ? '更新中...' : '立即更新' }}
               </button>
-              <button @click="rollbackCognitiveSummary" class="btn-secondary" :disabled="!cognitiveSummary">
-                ↩ 回滚上一版
+              <button @click="rollbackCognitiveSummary" class="btn-cancel" :disabled="!cognitiveSummary">
+                <component :is="actionIcons.rollback" :size="14" :stroke-width="1.8" />
+                回滚上一版
               </button>
               <span v-if="cognitiveStats?.lastUpdateAt" class="cognitive-last-update">
                 上次更新：{{ cognitiveStats.lastUpdateAt }}
@@ -1684,14 +1738,14 @@ watch(() => stats.value, () => {
             </div>
 
             <!-- 当前摘要 -->
-            <div v-if="cognitiveSummary" class="cognitive-summary-card">
+            <div v-if="cognitiveSummary" class="cognitive-summary-card card">
               <h4>当前认知要点</h4>
               <p>{{ cognitiveSummary }}</p>
             </div>
 
             <!-- 统计概览 -->
             <div v-if="cognitiveStats" class="cognitive-stats">
-              <div v-for="(count, dim) in cognitiveStats.byDimension" :key="dim" class="stat-card">
+              <div v-for="(count, dim) in cognitiveStats.byDimension" :key="dim" class="stat-card card">
                 <div class="stat-number">{{ count }}</div>
                 <div class="stat-label">{{ dimensionLabels[dim] || dim }}</div>
               </div>
@@ -1702,7 +1756,7 @@ watch(() => stats.value, () => {
               <div v-for="dim in ['decision_preference','reasoning_pattern','risk_awareness','confidence_calibration','strategy_library']" :key="dim" class="cognitive-dimension-group">
                 <template v-if="cognitiveItems.filter(i => i.dimension === dim).length > 0">
                   <h4 class="dimension-title">{{ dimensionLabels[dim] || dim }}</h4>
-                  <div v-for="item in cognitiveItems.filter(i => i.dimension === dim)" :key="item.id" class="cognitive-item" :class="{ frozen: item.is_frozen === 1 }">
+                  <div v-for="item in cognitiveItems.filter(i => i.dimension === dim)" :key="item.id" class="cognitive-item card" :class="{ frozen: item.is_frozen === 1 }">
                     <div class="cognitive-item-header">
                       <span class="cognitive-item-title">{{ item.title }}</span>
                       <span class="cognitive-confidence">置信度 {{ (item.confidence * 100).toFixed(0) }}%</span>
@@ -1714,7 +1768,7 @@ watch(() => stats.value, () => {
                       <button @click="toggleFreezeCognitive(item.id)" class="btn-link">
                         {{ item.is_frozen === 1 ? '解冻' : '冻结' }}
                       </button>
-                      <button @click="deleteCognitive(item.id)" class="btn-link btn-danger">删除</button>
+                      <button @click="deleteCognitive(item.id)" class="btn-link btn-link-danger">删除</button>
                     </div>
                   </div>
                 </template>
@@ -1734,15 +1788,15 @@ watch(() => stats.value, () => {
       <div v-if="activeNav === 'graph'" class="panel-content">
         <!-- 统计概览 -->
         <div class="graph-stats">
-          <div class="stat-card">
+          <div class="stat-card card">
             <div class="stat-number">{{ graphStats.total }}</div>
             <div class="stat-label">关系总数</div>
           </div>
-          <div class="stat-card">
+          <div class="stat-card card">
             <div class="stat-number">{{ graphStats.avgStrength.toFixed(2) }}</div>
             <div class="stat-label">平均强度</div>
           </div>
-          <div class="stat-card" v-for="(count, rtype) in graphStats.byType" :key="rtype">
+          <div class="stat-card card" v-for="(count, rtype) in graphStats.byType" :key="rtype">
             <div class="stat-number">{{ count }}</div>
             <div class="stat-label">{{ relationTypeLabels[rtype]?.label || rtype }}</div>
           </div>
@@ -1751,15 +1805,16 @@ watch(() => stats.value, () => {
         <!-- 类型筛选 + 搜索 + 手动创建 -->
         <div class="section-toolbar">
           <div class="filter-tabs">
-            <button :class="['filter-tab', { active: !graphFilterType }]" @click="graphFilterType = ''">全部</button>
+            <button :class="['chip chip-sm', { active: !graphFilterType }]" @click="graphFilterType = ''">全部</button>
             <button
               v-for="(info, rtype) in relationTypeLabels"
               :key="rtype"
-              :class="['filter-tab', { active: graphFilterType === rtype }]"
+              :class="['chip chip-sm', { active: graphFilterType === rtype }]"
               @click="graphFilterType = rtype"
               v-show="graphStats.byType[rtype]"
             >
-              {{ info.icon }} {{ info.label }} ({{ graphStats.byType[rtype] || 0 }})
+              <span class="rel-dot" :style="{ background: info.color }"></span>
+              {{ info.label }} ({{ graphStats.byType[rtype] || 0 }})
             </button>
           </div>
           <input
@@ -1774,13 +1829,13 @@ watch(() => stats.value, () => {
           <button class="btn-primary compact" @click="openCreateRelation">+ 手动创建</button>
         </div>
 
-        <!-- 视图切换 Tab：列表视图 / 图谱视图 -->
+        <!-- 视图切换：chip 语言（选中 = 强调浅底） -->
         <div class="view-mode-tabs">
-          <button :class="['view-tab', { active: graphViewMode === 'list' }]" @click="graphViewMode = 'list'">📋 列表视图</button>
-          <button :class="['view-tab', { active: graphViewMode === 'graph' }]" @click="graphViewMode = 'graph'">🌐 图谱视图</button>
+          <button :class="['chip chip-sm', { active: graphViewMode === 'list' }]" @click="graphViewMode = 'list'">列表视图</button>
+          <button :class="['chip chip-sm', { active: graphViewMode === 'graph' }]" @click="graphViewMode = 'graph'">图谱视图</button>
           <div v-if="graphViewMode === 'graph'" class="graph-toolbar-actions">
-            <button class="btn-secondary compact" @click="graphCanvasRef?.resetHighlight()">重置高亮</button>
-            <button class="btn-secondary compact" @click="graphCanvasRef?.fitView()">适配视图</button>
+            <button class="btn-cancel compact" @click="graphCanvasRef?.resetHighlight()">重置高亮</button>
+            <button class="btn-cancel compact" @click="graphCanvasRef?.fitView()">适配视图</button>
           </div>
         </div>
 
@@ -1795,14 +1850,14 @@ watch(() => stats.value, () => {
             @nodeDoubleClick="onGraphNodeDoubleClick"
             @edgeClick="onGraphEdgeClick"
           />
-          <!-- 图例 -->
+          <!-- 图例：记忆类型分色为功能语义色（active 绿/核心蓝/反思紫/归档灰），不收编 -->
           <div class="graph-legend">
             <div class="legend-section">
               <span class="legend-title">记忆类型</span>
-              <span class="legend-item"><span class="dot" style="background:var(--success)"></span>活跃</span>
+              <span class="legend-item"><span class="dot" style="background:var(--ok)"></span>活跃</span>
               <span class="legend-item"><span class="dot" style="background:var(--info)"></span>核心</span>
               <span class="legend-item"><span class="dot" style="background:var(--purple)"></span>反思</span>
-              <span class="legend-item"><span class="dot" style="background:var(--muted)"></span>归档</span>
+              <span class="legend-item"><span class="dot" style="background:var(--text-3)"></span>归档</span>
             </div>
             <div class="legend-section">
               <span class="legend-title">操作</span>
@@ -1815,10 +1870,10 @@ watch(() => stats.value, () => {
 
         <!-- 关系列表（分页） -->
         <div v-else-if="pagedGraphRelations.length > 0" class="graph-relation-list">
-          <div v-for="rel in pagedGraphRelations" :key="rel.id" class="graph-relation-card">
+          <div v-for="rel in pagedGraphRelations" :key="rel.id" class="graph-relation-card card card-hover">
             <div class="relation-header">
-              <span class="relation-type-badge" :style="{ color: relationTypeLabels[rel.relation_type]?.color || 'var(--muted)' }">
-                {{ relationTypeLabels[rel.relation_type]?.icon || '🔗' }}
+              <span class="relation-type-badge" :style="{ color: relationTypeLabels[rel.relation_type]?.color || 'var(--text-3)' }">
+                <span class="rel-dot" :style="{ background: relationTypeLabels[rel.relation_type]?.color || 'var(--text-3)' }"></span>
                 {{ relationTypeLabels[rel.relation_type]?.label || rel.relation_type }}
               </span>
               <span class="relation-source-tag" :class="{ manual: rel.source === 'manual' }">
@@ -1827,8 +1882,12 @@ watch(() => stats.value, () => {
               <span class="relation-strength">强度 {{ rel.strength.toFixed(2) }}</span>
               <span class="relation-time">{{ formatTime(rel.created_at) }}</span>
               <div class="relation-actions">
-                <button class="icon-btn" @click="startEditRelation(rel)" title="编辑强度">✏️</button>
-                <button class="icon-btn danger" @click="confirmDeleteRelation(rel)" title="删除关系">🗑️</button>
+                <button class="icon-btn" @click="startEditRelation(rel)" title="编辑强度">
+                  <component :is="actionIcons.edit" :size="15" :stroke-width="1.8" />
+                </button>
+                <button class="icon-btn danger" @click="confirmDeleteRelation(rel)" title="删除关系">
+                  <component :is="actionIcons.delete" :size="15" :stroke-width="1.8" />
+                </button>
               </div>
             </div>
             <div class="relation-nodes">
@@ -1858,9 +1917,9 @@ watch(() => stats.value, () => {
 
         <!-- 空状态 -->
         <div v-else-if="filteredGraphRelations.length === 0" class="empty-state">
-          <div class="empty-icon">🔗</div>
-          <p v-if="graphSearchQuery">未找到匹配 "{{ graphSearchQuery }}" 的关系</p>
-          <p v-else>暂无关系数据</p>
+          <div class="face">·︿·</div>
+          <p v-if="graphSearchQuery" class="title">未找到匹配 "{{ graphSearchQuery }}" 的关系</p>
+          <p v-else class="title">暂无关系数据</p>
           <p class="hint">记忆之间的关系会在写入时自动构建（标签聚类、对话共现、反思驱动）</p>
         </div>
       </div>
@@ -1870,7 +1929,7 @@ watch(() => stats.value, () => {
         <div class="settings-panel">
           <!-- 人格配置同步 -->
           <div class="settings-section">
-            <h3>🔄 人格配置同步</h3>
+            <h3>人格配置同步</h3>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label">自动同步人格配置到核心记忆</span>
@@ -1886,19 +1945,19 @@ watch(() => stats.value, () => {
                 <span class="settings-item-label">上次同步</span>
                 <span class="settings-item-desc">{{ lastSyncTime }}</span>
               </div>
-              <button @click="syncProfile" class="btn-secondary">立即同步</button>
+              <button @click="syncProfile" class="btn-cancel compact">立即同步</button>
             </div>
             <div class="settings-item" v-else>
               <div class="settings-item-info">
                 <span class="settings-item-label">尚未同步</span>
               </div>
-              <button @click="syncProfile" class="btn-secondary">立即同步</button>
+              <button @click="syncProfile" class="btn-cancel compact">立即同步</button>
             </div>
           </div>
 
           <!-- 衰减设置 -->
           <div class="settings-section">
-            <h3>⏱ 衰减设置</h3>
+            <h3>衰减设置</h3>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label">衰减评估频率</span>
@@ -1937,13 +1996,13 @@ watch(() => stats.value, () => {
               <div class="settings-item-info">
                 <span class="settings-item-label">手动执行衰减</span>
               </div>
-              <button @click="runDecay" class="btn-secondary">执行衰减</button>
+              <button @click="runDecay" class="btn-cancel compact">执行衰减</button>
             </div>
           </div>
 
           <!-- 反思设置 -->
           <div class="settings-section">
-            <h3>🧠 反思设置</h3>
+            <h3>反思设置</h3>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label">自动反思</span>
@@ -1981,7 +2040,7 @@ watch(() => stats.value, () => {
 
           <!-- 认知模型设置 -->
           <div class="settings-section">
-            <h3>🧭 认知模型</h3>
+            <h3>认知模型</h3>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label">启用认知模型</span>
@@ -2032,36 +2091,36 @@ watch(() => stats.value, () => {
 
           <!-- 数据管理 -->
           <div class="settings-section">
-            <h3>💾 数据管理</h3>
+            <h3>数据管理</h3>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label">导出记忆数据</span>
                 <span class="settings-item-desc">将所有记忆数据导出为JSON文件</span>
               </div>
-              <button @click="exportMemories" class="btn-secondary">导出</button>
+              <button @click="exportMemories" class="btn-cancel compact">导出</button>
             </div>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label">清理过期归档记忆</span>
                 <span class="settings-item-desc">移除已过期的归档记忆</span>
               </div>
-              <button @click="runDecay" class="btn-secondary">执行清理</button>
+              <button @click="runDecay" class="btn-cancel compact">执行清理</button>
             </div>
             <div class="settings-item">
               <div class="settings-item-info">
                 <span class="settings-item-label danger">重置所有记忆</span>
                 <span class="settings-item-desc">删除所有记忆数据（不可恢复）</span>
               </div>
-              <button @click="resetAllMemories" class="btn-danger">⚠ 重置</button>
+              <button @click="resetAllMemories" class="btn-danger compact">重置</button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 编辑弹窗 -->
+      <!-- 编辑弹窗：接入阶段1全局模态语言（modal-overlay + modal-card） -->
       <div v-if="showEditModal" class="modal-overlay" @click.self="showEditModal = false">
-        <div class="modal-content" ref="showEditModalRef" v-bind="showEditModalAttrs">
-          <h3>编辑记忆</h3>
+        <div class="modal-card" ref="showEditModalRef" v-bind="showEditModalAttrs">
+          <div class="modal-header"><h3>编辑记忆</h3></div>
           <div v-if="editingMemory?._type === 'core'" class="edit-form">
             <label>键名</label>
             <input v-model="editForm.key" class="form-input" />
@@ -2081,28 +2140,28 @@ watch(() => stats.value, () => {
             </select>
           </div>
           <div class="modal-actions">
-            <button @click="showEditModal = false" class="btn-secondary">取消</button>
-            <button @click="saveEdit" class="btn-primary">保存</button>
+            <button @click="showEditModal = false" class="btn-cancel">取消</button>
+            <button @click="saveEdit" class="btn-save">保存</button>
           </div>
         </div>
       </div>
 
       <!-- 来源记忆查看弹窗 -->
       <div v-if="showSourceMemories" class="modal-overlay" @click.self="showSourceMemories = false">
-        <div class="modal-content wide" ref="showSourceMemoriesRef" v-bind="showSourceMemoriesAttrs">
-          <h3>来源记忆 ({{ sourceMemoryIds.length }}条)</h3>
+        <div class="modal-card modal-lg" ref="showSourceMemoriesRef" v-bind="showSourceMemoriesAttrs">
+          <div class="modal-header"><h3>来源记忆 ({{ sourceMemoryIds.length }}条)</h3></div>
           <div class="source-list">
             <div v-for="mem in sourceMemoryDetails" :key="mem.id" class="source-item">
               <span class="source-type">{{ categoryLabels[mem.category] || mem.type || mem.memory_type || '-' }}</span>
               <span class="source-content">{{ mem.content || mem.value || mem.title || '-' }}</span>
             </div>
             <div v-if="sourceMemoryDetails.length === 0" class="empty-state small">
-              <p>无法加载来源记忆详情</p>
+              <p class="title">无法加载来源记忆详情</p>
               <p class="hint">来源记忆可能已被永久删除</p>
             </div>
           </div>
           <div class="modal-actions">
-            <button @click="showSourceMemories = false" class="btn-secondary">关闭</button>
+            <button @click="showSourceMemories = false" class="btn-cancel">关闭</button>
           </div>
         </div>
       </div>
@@ -2114,8 +2173,8 @@ watch(() => stats.value, () => {
 
       <!-- 节点详情弹窗（点击关系节点 → 查看记忆详情 + 关联记忆，支持图谱探索） -->
       <div v-if="nodeDetailVisible" class="modal-overlay" @click.self="nodeDetailVisible = false">
-        <div class="modal-content wide" ref="nodeDetailVisibleRef" v-bind="nodeDetailVisibleAttrs">
-          <h3>记忆详情与关联</h3>
+        <div class="modal-card modal-lg" ref="nodeDetailVisibleRef" v-bind="nodeDetailVisibleAttrs">
+          <div class="modal-header"><h3>记忆详情与关联</h3></div>
           <div v-if="nodeDetailLoading" class="loading-spinner"></div>
           <template v-else>
             <!-- 记忆详情 -->
@@ -2142,7 +2201,7 @@ watch(() => stats.value, () => {
               </div>
             </div>
             <div v-else class="empty-state small">
-              <p>记忆不存在或已永久删除</p>
+              <p class="title">记忆不存在或已永久删除</p>
             </div>
 
             <!-- 关联记忆列表（点击可继续探索） -->
@@ -2155,8 +2214,8 @@ watch(() => stats.value, () => {
                 @click="viewNodeDetail(rel.related_id)"
                 :title="'点击查看此记忆的关联'"
               >
-                <span class="relation-type-badge" :style="{ color: relationTypeLabels[rel.relation_type]?.color || 'var(--muted)' }">
-                  {{ relationTypeLabels[rel.relation_type]?.icon || '🔗' }}
+                <span class="relation-type-badge" :style="{ color: relationTypeLabels[rel.relation_type]?.color || 'var(--text-3)' }">
+                  <span class="rel-dot" :style="{ background: relationTypeLabels[rel.relation_type]?.color || 'var(--text-3)' }"></span>
                   {{ relationTypeLabels[rel.relation_type]?.label || rel.relation_type }}
                 </span>
                 <span class="relation-strength">强度 {{ rel.strength.toFixed(2) }}</span>
@@ -2165,15 +2224,15 @@ watch(() => stats.value, () => {
             </div>
           </template>
           <div class="modal-actions">
-            <button @click="nodeDetailVisible = false" class="btn-secondary">关闭</button>
+            <button @click="nodeDetailVisible = false" class="btn-cancel">关闭</button>
           </div>
         </div>
       </div>
 
       <!-- 编辑关系强度弹窗 -->
       <div v-if="editRelationVisible" class="modal-overlay" @click.self="editRelationVisible = false">
-        <div class="modal-content" ref="editRelationVisibleRef" v-bind="editRelationVisibleAttrs">
-          <h3>编辑关系强度</h3>
+        <div class="modal-card" ref="editRelationVisibleRef" v-bind="editRelationVisibleAttrs">
+          <div class="modal-header"><h3>编辑关系强度</h3></div>
           <div class="edit-relation-info" v-if="editRelationData">
             <p>类型: {{ relationTypeLabels[editRelationData.relation_type]?.label || editRelationData.relation_type }}</p>
             <p>源: {{ editRelationData.source_preview || editRelationData.source_id.slice(0, 8) }}</p>
@@ -2184,23 +2243,23 @@ watch(() => stats.value, () => {
             <input type="range" v-model.number="editRelationStrength" min="0" max="1" step="0.05" class="strength-slider" />
           </div>
           <div class="modal-actions">
-            <button @click="editRelationVisible = false" class="btn-secondary">取消</button>
-            <button @click="saveEditRelation" class="btn-primary">保存</button>
+            <button @click="editRelationVisible = false" class="btn-cancel">取消</button>
+            <button @click="saveEditRelation" class="btn-save">保存</button>
           </div>
         </div>
       </div>
 
       <!-- 手动创建关系弹窗 -->
       <div v-if="createRelationVisible" class="modal-overlay" @click.self="createRelationVisible = false">
-        <div class="modal-content wide" ref="createRelationVisibleRef" v-bind="createRelationVisibleAttrs">
-          <h3>手动创建关系</h3>
+        <div class="modal-card modal-lg" ref="createRelationVisibleRef" v-bind="createRelationVisibleAttrs">
+          <div class="modal-header"><h3>手动创建关系</h3></div>
 
           <!-- 关系类型选择 -->
           <div class="form-field">
             <label>关系类型</label>
             <select v-model="createRelationForm.relationType" class="form-select">
               <option v-for="(info, rtype) in relationTypeLabels" :key="rtype" :value="rtype">
-                {{ info.icon }} {{ info.label }}
+                {{ info.label }}
               </option>
             </select>
           </div>
@@ -2213,7 +2272,7 @@ watch(() => stats.value, () => {
 
           <!-- 源记忆选择 -->
           <div class="form-field">
-            <label>源记忆 {{ createRelationForm.sourceId ? '✓ 已选择' : '(未选择)' }}</label>
+            <label>源记忆 {{ createRelationForm.sourceId ? '已选择' : '(未选择)' }}</label>
             <div class="memory-search-row">
               <input
                 v-model="memorySearchQuery"
@@ -2222,8 +2281,8 @@ watch(() => stats.value, () => {
                 placeholder="输入关键词搜索记忆..."
                 :disabled="createRelationForm.sourceId !== ''"
               />
-              <button v-if="createRelationForm.sourceId" @click="createRelationForm.sourceId = ''" class="btn-secondary compact">重选</button>
-              <button v-else @click="searchMemoryForRelation" class="btn-secondary">搜索</button>
+              <button v-if="createRelationForm.sourceId" @click="createRelationForm.sourceId = ''" class="btn-cancel compact">重选</button>
+              <button v-else @click="searchMemoryForRelation" class="btn-cancel compact">搜索</button>
             </div>
             <div v-if="!createRelationForm.sourceId && memorySearchResults.length > 0" class="memory-search-results">
               <div
@@ -2240,7 +2299,7 @@ watch(() => stats.value, () => {
 
           <!-- 目标记忆选择 -->
           <div class="form-field">
-            <label>目标记忆 {{ createRelationForm.targetId ? '✓ 已选择' : '(未选择)' }}</label>
+            <label>目标记忆 {{ createRelationForm.targetId ? '已选择' : '(未选择)' }}</label>
             <div class="memory-search-row">
               <input
                 v-model="memorySearchQuery"
@@ -2249,8 +2308,8 @@ watch(() => stats.value, () => {
                 placeholder="输入关键词搜索记忆..."
                 :disabled="createRelationForm.targetId !== ''"
               />
-              <button v-if="createRelationForm.targetId" @click="createRelationForm.targetId = ''" class="btn-secondary compact">重选</button>
-              <button v-else @click="searchMemoryForRelation" class="btn-secondary">搜索</button>
+              <button v-if="createRelationForm.targetId" @click="createRelationForm.targetId = ''" class="btn-cancel compact">重选</button>
+              <button v-else @click="searchMemoryForRelation" class="btn-cancel compact">搜索</button>
             </div>
             <div v-if="!createRelationForm.targetId && memorySearchResults.length > 0" class="memory-search-results">
               <div
@@ -2266,22 +2325,22 @@ watch(() => stats.value, () => {
           </div>
 
           <div class="modal-actions">
-            <button @click="createRelationVisible = false" class="btn-secondary">取消</button>
-            <button @click="confirmCreateRelation" class="btn-primary">创建</button>
+            <button @click="createRelationVisible = false" class="btn-cancel">取消</button>
+            <button @click="confirmCreateRelation" class="btn-save">创建</button>
           </div>
         </div>
       </div>
     </main>
 
-    <!-- 确认对话框（Teleport 到 body，避免 Electron 焦点控制问题） -->
+    <!-- 确认对话框（Teleport 到 body，避免 Electron 焦点控制问题；视觉接入全局模态语言） -->
     <Teleport to="body">
-      <div v-if="confirmVisible" class="memory-confirm-overlay" @click.self="onConfirmCancel">
-        <div class="memory-confirm-dialog" ref="confirmVisibleRef" v-bind="confirmVisibleAttrs">
-          <h4 class="memory-confirm-title">{{ confirmTitle }}</h4>
-          <p class="memory-confirm-message">{{ confirmMessage }}</p>
-          <div class="memory-confirm-actions">
-            <button class="memory-confirm-btn cancel" @click="onConfirmCancel">取消</button>
-            <button class="memory-confirm-btn" :class="confirmDanger ? 'danger' : 'primary'" @click="onConfirmOk">确定</button>
+      <div v-if="confirmVisible" class="modal-overlay" @click.self="onConfirmCancel">
+        <div class="modal-card modal-sm" ref="confirmVisibleRef" v-bind="confirmVisibleAttrs">
+          <div class="modal-header"><h3>{{ confirmTitle }}</h3></div>
+          <p class="modal-body">{{ confirmMessage }}</p>
+          <div class="modal-actions">
+            <button class="btn-cancel" @click="onConfirmCancel">取消</button>
+            <button :class="confirmDanger ? 'btn-danger' : 'btn-save'" @click="onConfirmOk">确定</button>
           </div>
         </div>
       </div>
@@ -2289,12 +2348,12 @@ watch(() => stats.value, () => {
 
     <!-- 消息提示对话框（Teleport 到 body，替代原生 alert，避免 Electron 焦点控制问题） -->
     <Teleport to="body">
-      <div v-if="messageVisible" class="memory-confirm-overlay" @click.self="onMessageClose">
-        <div class="memory-confirm-dialog" ref="messageVisibleRef" v-bind="messageVisibleAttrs">
-          <h4 class="memory-confirm-title">{{ messageTitle }}</h4>
-          <p class="memory-confirm-message">{{ messageText }}</p>
-          <div class="memory-confirm-actions">
-            <button class="memory-confirm-btn primary" @click="onMessageOk">知道了</button>
+      <div v-if="messageVisible" class="modal-overlay" @click.self="onMessageClose">
+        <div class="modal-card modal-sm" ref="messageVisibleRef" v-bind="messageVisibleAttrs">
+          <div class="modal-header"><h3>{{ messageTitle }}</h3></div>
+          <p class="modal-body">{{ messageText }}</p>
+          <div class="modal-actions">
+            <button class="btn-save" @click="onMessageOk">知道了</button>
           </div>
         </div>
       </div>
@@ -2306,24 +2365,25 @@ watch(() => stats.value, () => {
 .memory-view {
   display: flex;
   height: 100%;
-  background: var(--panel);
+  background: var(--bg);
   color: var(--text);
   overflow: hidden;
-  padding-top: 48px;
+  /* TitleBar 让位（38px，与 HistoryView/KnowledgeView 惯例一致） */
+  padding-top: 38px;
 }
 
-/* ===== 左侧导航 ===== */
+/* ===== 左侧二级导航（memory demo subnav 语言：选中 = panel 白底浮起 + 3px 强调竖条） ===== */
 .sidebar {
-  width: 180px;
-  min-width: 180px;
-  border-right: 1px solid var(--line);
+  width: 184px;
+  min-width: 184px;
+  border-right: 1px solid var(--border-soft);
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  background: var(--bg);
 }
 
 .sidebar-nav {
-  padding: 12px 8px;
+  padding: 12px 10px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2332,45 +2392,59 @@ watch(() => stats.value, () => {
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 9px;
+  padding: 6px 10px;
   border: none;
   background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  border-radius: var(--radius-md);
+  color: var(--text-2);
+  font-size: 13px;
+  font-family: inherit;
+  border-radius: var(--r-sm);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.12s, color 0.12s;
   text-align: left;
   width: 100%;
+  position: relative;
 }
 
 .nav-item:hover {
   color: var(--text);
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .nav-item.active {
   color: var(--text);
-  background: var(--input-border);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  font-weight: 500;
+}
+
+/* 选中态左侧 3px 强调竖条（与外壳导航同语言） */
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
 }
 
 .nav-icon {
-  font-size: var(--fs-md);
-  width: 20px;
-  text-align: center;
+  flex: none;
 }
 
 .nav-label {
   flex: 1;
 }
 
+/* 计数：mono 中性计数（次级信息不抢强调色） */
 .nav-count {
-  font-size: var(--fs-xs);
-  background: var(--input-border);
-  padding: 1px 6px;
-  border-radius: var(--radius-md);
-  color: var(--muted);
+  font-size: 10.5px;
+  font-family: var(--mono);
+  color: var(--text-3);
 }
 
 /* ===== 右侧内容区 ===== */
@@ -2381,78 +2455,57 @@ watch(() => stats.value, () => {
   overflow: hidden;
 }
 
-/* 顶部标题栏 */
-.top-bar {
+/* 页头：主标题 + 副说明（左右留白依赖 App.vue main-content 的 28px padding） */
+.page-header {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
+  gap: 12px;
+  padding: 20px 0 14px;
 }
 
-.top-bar-left {
+.page-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
 }
 
-.top-bar-icon {
-  font-size: var(--fs-xl);
-}
-
-.top-bar-title {
-  font-size: var(--fs-md);
+.page-title {
+  font-size: 17px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
-.top-bar-settings {
-  background: none;
-  border: 1px solid transparent;
-  color: var(--muted);
-  font-size: var(--fs-lg);
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: var(--radius-md);
-  transition: all 0.2s;
+.page-sub {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  margin-top: 2px;
 }
 
-.top-bar-settings:hover {
-  color: var(--text);
-  background: var(--hover-bg);
-}
-
-.top-bar-settings.active {
-  color: var(--info);
-  background: var(--chip-bg);
-  border-color: var(--line);
-}
-
-/* 搜索栏 */
+/* 搜索栏：search-box 语言（与 HistoryView 同款：32px 高 / panel 底 / focus 描边加深） */
 .search-bar {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
+  flex: none;
+  padding: 0 0 14px;
 }
 
-.search-input-wrap {
+.search-box {
+  max-width: 420px;
   display: flex;
   align-items: center;
   gap: 8px;
-  background: var(--hover-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: 8px 14px;
-  transition: all 0.2s;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text-3);
+  transition: border-color 0.12s;
 }
 
-.search-input-wrap:focus-within {
-  border-color: var(--accent);
-  background: var(--line);
-}
-
-.search-icon {
-  font-size: var(--fs-md);
-  opacity: 0.5;
+.search-box:focus-within {
+  border-color: var(--text-3);
 }
 
 .search-input {
@@ -2460,27 +2513,34 @@ watch(() => stats.value, () => {
   background: none;
   border: none;
   color: var(--text);
-  font-size: var(--fs-base);
+  font-size: 13px;
+  font-family: inherit;
   outline: none;
+  min-width: 0;
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .clear-btn {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   font-size: var(--fs-lg);
   padding: 0 4px;
+  line-height: 1;
+}
+
+.clear-btn:hover {
+  color: var(--text);
 }
 
 /* 搜索结果 */
 .search-results {
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--border-soft);
   max-height: 300px;
   overflow-y: auto;
 }
@@ -2491,26 +2551,27 @@ watch(() => stats.value, () => {
   align-items: center;
   margin-bottom: 10px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .btn-text {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
   font-size: var(--fs-sm);
+  font-family: inherit;
 }
 
 .btn-text:hover {
   color: var(--text);
 }
 
-/* 面板内容 */
+/* 面板内容：左右留白依赖外层 main-content 28px */
 .panel-content {
   flex: 1;
   overflow-y: auto;
-  padding: 20px;
+  padding: 0 0 24px;
 }
 
 /* 统计面板 */
@@ -2521,33 +2582,40 @@ watch(() => stats.value, () => {
   margin-bottom: 24px;
 }
 
+/* 视觉底座由全局 .card 提供，此处只保留内边距与排版 */
 .stat-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
   padding: 18px;
   text-align: center;
 }
 
+/* 活跃层为强调位：浅强调底 + 强调描边 */
 .stat-card.accent {
-  border-color: var(--line);
-  background: var(--hover-bg);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
+.stat-card.accent .stat-number {
+  color: var(--accent);
+}
+
+/* 19px mono 大数字（规范统计卡语言） */
 .stat-number {
-  font-size: var(--fs-3xl);
+  font-size: 19px;
   font-weight: 600;
+  font-family: var(--mono);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
   color: var(--text);
   margin-bottom: 4px;
 }
 
 .stat-label {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  letter-spacing: 0.5px;
+  font-size: 11px;
+  color: var(--text-3);
+  letter-spacing: 0.3px;
 }
 
-/* 分布图 */
+/* 分布图与最近记忆小节标题 */
 .distribution-section,
 .recent-section {
   margin-bottom: 24px;
@@ -2555,20 +2623,21 @@ watch(() => stats.value, () => {
 
 .distribution-section h3,
 .recent-section h3 {
-  font-size: var(--fs-sm);
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--text-3);
   text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.08em;
   margin: 0 0 14px 0;
   font-weight: 500;
 }
 
-/* 增长趋势图 */
+/* 增长趋势图（Canvas 用色在 drawTrendChart 中动态读取令牌） */
 .trend-chart {
   width: 100%;
   height: 160px;
-  background: var(--card-bg);
-  border-radius: var(--radius-md);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
 }
 
 .dist-row {
@@ -2581,29 +2650,30 @@ watch(() => stats.value, () => {
 .dist-label {
   width: 60px;
   font-size: var(--fs-sm);
-  color: var(--text);
+  color: var(--text-2);
   text-align: right;
 }
 
 .dist-bar-wrap {
   flex: 1;
   height: 6px;
-  background: var(--hover-bg);
-  border-radius: var(--radius-xs);
+  background: var(--neutral-soft);
+  border-radius: 99px;
   overflow: hidden;
 }
 
 .dist-bar {
   height: 100%;
-  background: linear-gradient(90deg, var(--info), var(--info));
-  border-radius: var(--radius-xs);
+  background: var(--accent);
+  border-radius: 99px;
   transition: width 0.3s ease;
 }
 
 .dist-count {
   width: 30px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  font-family: var(--mono);
+  color: var(--text-3);
 }
 
 /* 优先级分布 */
@@ -2626,7 +2696,8 @@ watch(() => stats.value, () => {
 
 .pri-count {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  font-family: var(--mono);
+  color: var(--text-3);
 }
 
 /* 最近记忆 */
@@ -2641,8 +2712,9 @@ watch(() => stats.value, () => {
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  background: var(--card-bg);
-  border-radius: var(--radius-md);
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
 }
 
@@ -2660,7 +2732,7 @@ watch(() => stats.value, () => {
 }
 
 .recent-meta {
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-sm);
   white-space: nowrap;
 }
@@ -2674,132 +2746,58 @@ watch(() => stats.value, () => {
   flex-wrap: wrap;
 }
 
-/* 筛选Tab按钮 */
+/* 筛选 chip（视觉由全局 chip/chip-sm/.active 接管，此处仅布局） */
 .filter-tabs {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: wrap;
-}
-
-.filter-tab {
-  background: var(--card-bg);
-  border: 1px solid var(--line);
-  color: var(--muted);
-  padding: 4px 12px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  transition: all 0.2s;
-}
-
-.filter-tab:hover {
-  color: var(--text);
-  background: var(--line);
-}
-
-.filter-tab.active {
-  color: var(--info);
-  background: var(--chip-bg);
-  border-color: var(--line);
 }
 
 .total-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
-/* 按钮 */
-.btn-primary {
-  background: var(--chip-bg);
-  color: var(--info);
-  border: 1px solid var(--line);
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
+/* 紧凑按钮修饰：压低全局 btn 系列的高度与内距（工具栏/窄空间） */
+.btn-primary.compact,
+.btn-cancel.compact,
+.btn-danger.compact {
+  height: 26px;
+  padding: 0 10px;
   font-size: var(--fs-sm);
-  transition: all 0.2s;
 }
 
-.btn-primary:hover {
-  background: var(--hover-bg);
-}
-
-.btn-primary:disabled {
-  opacity: 0.5;
+/* 全局 btn-cancel 补禁用态（回滚按钮在无摘要时禁用） */
+.btn-cancel:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-.btn-secondary {
-  background: var(--hover-bg);
-  color: var(--text);
-  border: 1px solid var(--input-border);
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  transition: all 0.2s;
+/* icon-btn 语义变体：hover 转对应功能色（全局仅内置 danger） */
+.icon-btn.confirm:hover {
+  color: var(--ok);
 }
 
-.btn-secondary:hover {
-  background: var(--input-border);
+.icon-btn.archive:hover {
+  color: var(--warn);
 }
 
-.btn-danger {
-  background: var(--chip-bg);
-  color: var(--error);
-  border: 1px solid var(--line);
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  transition: all 0.2s;
-}
-
-.btn-danger:hover {
-  background: var(--hover-bg);
-}
-
-.btn-icon {
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-size: var(--fs-md);
-  padding: 4px;
-  opacity: 0.5;
-  transition: opacity 0.2s;
-}
-
-.btn-icon:hover {
-  opacity: 1;
-}
-
-.btn-icon.danger:hover {
-  color: var(--error);
-}
-
-.btn-icon.confirm:hover {
-  color: var(--success);
-}
-
-.btn-icon.restore:hover {
+.icon-btn.restore:hover {
   color: var(--info);
 }
 
 /* 已恢复记忆的恢复按钮禁用态 */
-.btn-icon.restore:disabled {
+.icon-btn.restore:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
 
-.btn-icon.archive:hover {
-  color: var(--warning);
-}
-
-/* 表单 */
+/* 添加表单：卡片底座语言 */
 .add-form {
-  background: var(--card-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
   padding: 16px;
   margin-bottom: 16px;
   display: flex;
@@ -2807,22 +2805,7 @@ watch(() => stats.value, () => {
   gap: 10px;
 }
 
-.form-select, .form-input, .form-textarea {
-  background: var(--hover-bg);
-  border: 1px solid var(--input-border);
-  color: var(--text);
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s;
-}
-
-.form-select:focus, .form-input:focus, .form-textarea:focus {
-  border-color: var(--accent);
-}
-
+/* form 家族视觉由全局 components.css 接管；small 变体仅做横向布局覆盖 */
 .form-select.small {
   /* 在 settings-item 这种 flex 横向布局中，避免被全局 .form-select { width: 100% } 撑满，
      从而挤压左侧 .settings-item-info 导致标签文字一字一行 */
@@ -2833,43 +2816,30 @@ watch(() => stats.value, () => {
   font-size: var(--fs-sm);
 }
 
-.form-textarea {
-  resize: vertical;
-  line-height: 1.6;
-}
-
 /* 核心记忆分组 */
 .core-group {
   margin-bottom: 20px;
 }
 
 .group-title {
-  font-size: var(--fs-sm);
-  color: var(--muted);
+  font-size: 11px;
+  color: var(--text-3);
   text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.08em;
   margin: 0 0 10px 0;
   font-weight: 500;
 }
 
 .group-empty {
   font-size: var(--fs-sm);
-  color: var(--muted);
-  opacity: 0.5;
+  color: var(--text-3);
   padding-left: 12px;
 }
 
+/* 底座由全局 .card/.card-hover 提供，此处仅保留内距与间距 */
 .core-item {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
   padding: 12px 14px;
   margin-bottom: 8px;
-  transition: all 0.2s;
-}
-
-.core-item:hover {
-  background: var(--hover-bg);
 }
 
 .core-item-header {
@@ -2879,28 +2849,31 @@ watch(() => stats.value, () => {
   margin-bottom: 6px;
 }
 
+/* 键名：mono 等宽呈现（与统计数字同语言） */
 .core-key {
-  font-size: var(--fs-sm);
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--info);
+  font-family: var(--mono);
+  color: var(--text);
 }
 
 .core-source {
   font-size: var(--fs-xs);
-  color: var(--muted);
-  background: var(--hover-bg);
+  color: var(--text-3);
+  background: var(--neutral-soft);
   padding: 1px 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
 }
 
+/* 待确认：琥珀警示 */
 .core-source.unconfirmed {
-  color: var(--warning);
-  background: rgba(249, 115, 22, 0.1);
+  color: var(--warn);
+  background: var(--warn-bg);
 }
 
 .core-value {
   font-size: var(--fs-base);
-  color: var(--text);
+  color: var(--text-2);
   line-height: 1.6;
   white-space: pre-wrap;
 }
@@ -2912,7 +2885,7 @@ watch(() => stats.value, () => {
   justify-content: flex-end;
 }
 
-/* 记忆卡片 */
+/* 记忆卡片（底座由全局 .card/.card-hover 提供） */
 .memory-list {
   display: flex;
   flex-direction: column;
@@ -2920,37 +2893,28 @@ watch(() => stats.value, () => {
 }
 
 .memory-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
   padding: 14px 16px;
-  transition: all 0.2s;
-}
-
-.memory-card:hover {
-  background: var(--hover-bg);
-  border-color: var(--input-border);
 }
 
 .memory-card.archived {
   opacity: 0.7;
 }
 
+/* 反思记忆：左侧 3px 紫色标识（功能语义色，不收编） */
+.memory-card.reflection {
+  border-left: 3px solid var(--purple);
+}
+
 /* 已恢复徽章：醒目标记该归档记忆已恢复到活跃层，不可重复恢复 */
 .restored-badge {
   display: inline-block;
   padding: 2px 8px;
-  margin-left: 8px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: #fff;
-  background: var(--success);
-  border-radius: var(--radius-lg);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-radius: 99px;
   white-space: nowrap;
-}
-
-.memory-card.reflection {
-  border-left: 3px solid var(--purple);
 }
 
 /* 优先级进度条 */
@@ -2963,7 +2927,7 @@ watch(() => stats.value, () => {
 
 .priority-bar {
   height: 4px;
-  border-radius: var(--radius-xs);
+  border-radius: 99px;
   flex: 1;
   max-width: 200px;
 }
@@ -2982,17 +2946,18 @@ watch(() => stats.value, () => {
   flex-wrap: wrap;
 }
 
+/* 类型徽章：中性浅底；反思类型走紫色功能语义 */
 .card-type-badge {
   font-size: var(--fs-xs);
   padding: 2px 8px;
-  border-radius: var(--radius-md);
-  background: var(--chip-bg);
-  color: var(--info);
+  border-radius: 99px;
+  background: var(--neutral-soft);
+  color: var(--text-2);
 }
 
 .card-type-badge.reflection-type {
-  background: rgba(139, 92, 246, 0.12);
-  color: #a78bfa;
+  background: color-mix(in srgb, var(--purple) 12%, transparent);
+  color: var(--purple);
 }
 
 .priority-badge {
@@ -3006,30 +2971,30 @@ watch(() => stats.value, () => {
 
 .heat-badge {
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .retention-badge {
   font-size: var(--fs-xs);
-  color: var(--warning);
+  color: var(--warn);
 }
 
 .expires-badge {
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .confidence-badge {
   font-size: var(--fs-xs);
-  color: var(--success);
+  color: var(--ok);
 }
 
 .trigger-badge {
   font-size: var(--fs-xs);
-  color: var(--muted);
-  background: var(--hover-bg);
+  color: var(--text-3);
+  background: var(--neutral-soft);
   padding: 1px 6px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
 }
 
 .card-title {
@@ -3041,7 +3006,7 @@ watch(() => stats.value, () => {
 
 .card-content {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -3057,9 +3022,9 @@ watch(() => stats.value, () => {
 .tag {
   font-size: var(--fs-xs);
   padding: 1px 8px;
-  border-radius: var(--radius-md);
-  background: var(--line);
-  color: var(--muted);
+  border-radius: 99px;
+  background: var(--neutral-soft);
+  color: var(--text-3);
 }
 
 .card-footer {
@@ -3068,18 +3033,18 @@ watch(() => stats.value, () => {
   gap: 12px;
   margin-top: 10px;
   padding-top: 8px;
-  border-top: 1px solid var(--hover-bg);
+  border-top: 1px solid var(--border-soft);
 }
 
 .card-meta {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   flex: 1;
 }
 
 .card-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .card-actions {
@@ -3098,13 +3063,20 @@ watch(() => stats.value, () => {
 }
 
 .btn-page {
-  background: var(--hover-bg);
-  border: 1px solid var(--input-border);
-  color: var(--text);
-  padding: 6px 12px;
-  border-radius: var(--radius-md);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
   cursor: pointer;
   font-size: var(--fs-sm);
+  font-family: inherit;
+  transition: border-color 0.12s;
+}
+
+.btn-page:hover:not(:disabled) {
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .btn-page:disabled {
@@ -3114,7 +3086,7 @@ watch(() => stats.value, () => {
 
 .page-info {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* ===== 设置面板 ===== */
@@ -3125,9 +3097,10 @@ watch(() => stats.value, () => {
 }
 
 .settings-section {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
   padding: 16px;
 }
 
@@ -3137,7 +3110,7 @@ watch(() => stats.value, () => {
   color: var(--text);
   margin: 0 0 14px 0;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--card-border);
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .settings-item {
@@ -3148,7 +3121,7 @@ watch(() => stats.value, () => {
 }
 
 .settings-item + .settings-item {
-  border-top: 1px solid var(--card-bg);
+  border-top: 1px solid var(--border-soft);
 }
 
 .settings-item-info {
@@ -3164,21 +3137,22 @@ watch(() => stats.value, () => {
 }
 
 .settings-item-label.danger {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .settings-item-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
-/* 开关 */
+/* 开关：input 结构（label.toggle-switch + span.toggle-slider），规格对齐全局 32×18，开启 = 强调色 */
 .toggle-switch {
   position: relative;
   display: inline-block;
-  width: 40px;
-  height: 22px;
+  width: 32px;
+  height: 18px;
   cursor: pointer;
+  flex: none;
 }
 
 .toggle-switch input {
@@ -3190,76 +3164,47 @@ watch(() => stats.value, () => {
 .toggle-slider {
   position: absolute;
   inset: 0;
-  background: var(--input-border);
-  border-radius: var(--radius-lg);
-  transition: all 0.2s;
+  background: var(--track-off);
+  border-radius: 99px;
+  transition: background 0.15s;
 }
 
 .toggle-slider::before {
   content: '';
   position: absolute;
-  width: 16px;
-  height: 16px;
-  left: 3px;
-  bottom: 3px;
-  background: var(--muted);
+  width: 14px;
+  height: 14px;
+  left: 2px;
+  top: 2px;
+  background: #fff;
   border-radius: 50%;
-  transition: all 0.2s;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  transition: transform 0.15s;
 }
 
 .toggle-switch input:checked + .toggle-slider {
-  background: var(--info);
+  background: var(--accent);
 }
 
 .toggle-switch input:checked + .toggle-slider::before {
-  transform: translateX(18px);
-  background: var(--bg);
+  transform: translateX(14px);
 }
 
 /* 滑块 */
 .range-input {
   width: 120px;
-  accent-color: var(--info);
+  accent-color: var(--accent);
 }
 
 .range-value {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  font-family: var(--mono);
+  color: var(--text-3);
   min-width: 40px;
 }
 
-/* 弹窗 */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-dropdown);
-}
-
-.modal-content {
-  background: var(--modal-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  padding: 24px;
-  width: 420px;
-  max-width: 90vw;
-  max-height: 80vh;
-  overflow-y: auto;
-}
-
-.modal-content.wide {
-  width: 560px;
-}
-
-.modal-content h3 {
-  margin: 0 0 16px 0;
-  font-size: var(--fs-md);
-  font-weight: 500;
-}
-
+/* 弹窗视觉（遮罩/面板/头部/按钮组）由全局 modal-overlay/modal-card/modal-header/modal-actions 接管，
+   此处仅保留模态内表单排版 */
 .edit-form {
   display: flex;
   flex-direction: column;
@@ -3269,13 +3214,7 @@ watch(() => stats.value, () => {
 
 .edit-form label {
   font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  color: var(--text-2);
 }
 
 /* 来源记忆列表 */
@@ -3291,13 +3230,14 @@ watch(() => stats.value, () => {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: var(--card-bg);
-  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
 }
 
 .source-type {
-  color: var(--info);
+  color: var(--text-2);
   min-width: 40px;
 }
 
@@ -3309,34 +3249,9 @@ watch(() => stats.value, () => {
   white-space: nowrap;
 }
 
-/* 空状态 */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 20px;
-  color: var(--muted);
-}
-
+/* 空状态视觉由全局 empty-state（face/title/hint）接管，small 变体仅压缩留白 */
 .empty-state.small {
-  padding: 30px 20px;
-}
-
-.empty-icon {
-  font-size: 48px;
-  margin-bottom: 16px;
-  opacity: 0.4;
-}
-
-.empty-state p {
-  font-size: var(--fs-base);
-  margin: 4px 0;
-}
-
-.empty-state .hint {
-  font-size: var(--fs-sm);
-  opacity: 0.6;
+  padding: 24px 0;
 }
 
 /* ===== 关系图谱 ===== */
@@ -3353,17 +3268,9 @@ watch(() => stats.value, () => {
   gap: 10px;
 }
 
+/* 底座由全局 .card/.card-hover 提供 */
 .graph-relation-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
   padding: 14px 16px;
-  transition: all 0.2s;
-}
-
-.graph-relation-card:hover {
-  background: var(--hover-bg);
-  border-color: var(--line);
 }
 
 .relation-header {
@@ -3378,20 +3285,30 @@ watch(() => stats.value, () => {
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+/* 关系类型色点（色值来自 relationTypeLabels，与图谱边颜色一致） */
+.rel-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
 }
 
 .relation-strength {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  background: var(--chip-bg);
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  color: var(--text-2);
+  background: var(--neutral-soft);
   padding: 1px 8px;
-  border-radius: var(--radius-md);
+  border-radius: 99px;
 }
 
 .relation-time {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin-left: auto;
 }
 
@@ -3407,15 +3324,15 @@ watch(() => stats.value, () => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  background: var(--hover-bg);
-  border-radius: var(--radius-md);
+  background: var(--bg);
+  border-radius: var(--r-sm);
   padding: 8px 12px;
   min-width: 0;
 }
 
 .node-label {
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-3);
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -3430,21 +3347,21 @@ watch(() => stats.value, () => {
 
 .relation-arrow {
   font-size: var(--fs-lg);
-  color: var(--muted);
+  color: var(--text-3);
   flex-shrink: 0;
 }
 
 .strength-bar-wrap {
   height: 3px;
-  background: var(--hover-bg);
-  border-radius: var(--radius-xs);
+  background: var(--track-off);
+  border-radius: 99px;
   overflow: hidden;
 }
 
 .strength-bar-wrap .strength-bar {
   height: 100%;
-  background: var(--info);
-  border-radius: var(--radius-xs);
+  background: var(--accent);
+  border-radius: 99px;
   transition: width 0.3s ease;
 }
 
@@ -3452,35 +3369,36 @@ watch(() => stats.value, () => {
 .relation-node.clickable {
   cursor: pointer;
   transition: background 0.2s ease;
-  border-radius: var(--radius-md);
+  border-radius: var(--r-sm);
   padding: 4px 6px;
   margin: -4px -6px;
 }
 
 .relation-node.clickable:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 /* 搜索框 */
 .graph-search-input {
   margin-left: auto;
   padding: 6px 12px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--text);
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
+  font-family: inherit;
   width: 200px;
   transition: border-color 0.2s ease;
 }
 
 .graph-search-input:focus {
   outline: none;
-  border-color: var(--info);
+  border-color: var(--accent);
 }
 
 .graph-search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 /* 分页控件 */
@@ -3494,19 +3412,20 @@ watch(() => stats.value, () => {
 }
 
 .graph-pagination .page-btn {
-  padding: 6px 14px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-base);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease;
 }
 
 .graph-pagination .page-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
-  border-color: var(--info);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .graph-pagination .page-btn:disabled {
@@ -3515,8 +3434,8 @@ watch(() => stats.value, () => {
 }
 
 .graph-pagination .page-info {
-  font-size: var(--fs-base);
-  color: var(--muted);
+  font-size: var(--fs-sm);
+  color: var(--text-3);
 }
 
 /* 节点详情弹窗 */
@@ -3528,14 +3447,14 @@ watch(() => stats.value, () => {
   display: flex;
   gap: 8px;
   padding: 6px 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-soft);
   font-size: var(--fs-base);
 }
 
 .node-detail-info .detail-label {
   flex-shrink: 0;
   min-width: 60px;
-  color: var(--muted);
+  color: var(--text-3);
   font-weight: 500;
 }
 
@@ -3548,7 +3467,7 @@ watch(() => stats.value, () => {
 /* 关联记忆列表 */
 .node-relations {
   margin-top: 16px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border-soft);
   padding-top: 12px;
 }
 
@@ -3565,8 +3484,8 @@ watch(() => stats.value, () => {
   gap: 10px;
   padding: 8px 10px;
   margin-bottom: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
   font-size: var(--fs-base);
   transition: all 0.2s ease;
 }
@@ -3576,25 +3495,30 @@ watch(() => stats.value, () => {
 }
 
 .node-relation-item.clickable:hover {
-  background: var(--hover-bg);
-  border-color: var(--info);
+  background: var(--hover);
+  border-color: var(--accent);
 }
 
 .node-relation-item .related-preview {
-  color: var(--muted);
+  color: var(--text-3);
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 关系来源标记（自动/手动） */
+/* 关系来源标记（自动/手动）：手动 = 琥珀强调 */
 .relation-source-tag {
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--hover-bg);
-  color: var(--muted);
+  border-radius: var(--r-sm);
+  background: var(--neutral-soft);
+  color: var(--text-3);
+}
+
+.relation-source-tag.manual {
+  background: var(--warn-bg);
+  color: var(--warn);
 }
 
 /* 归档关系开关 */
@@ -3603,44 +3527,24 @@ watch(() => stats.value, () => {
   align-items: center;
   gap: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .archive-toggle input {
   cursor: pointer;
+  accent-color: var(--accent);
 }
 
-/* 视图切换 Tab */
+/* 视图切换：chip 语言（视觉由全局 chip/chip-sm/.active 接管，此处仅布局） */
 .view-mode-tabs {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-
-.view-tab {
-  padding: 6px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--panel);
-  color: var(--muted);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  transition: all 0.2s ease;
-}
-
-.view-tab:hover {
-  background: var(--hover-bg);
-}
-
-.view-tab.active {
-  background: var(--info);
-  color: #fff;
-  border-color: var(--info);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .graph-toolbar-actions {
@@ -3656,7 +3560,7 @@ watch(() => stats.value, () => {
   margin-bottom: 16px;
 }
 
-/* 图谱图例 */
+/* 图谱图例：panel 半透底（主题自适应，修复暗色主题下固定白底的问题） */
 .graph-legend {
   position: absolute;
   bottom: 12px;
@@ -3665,9 +3569,10 @@ watch(() => stats.value, () => {
   flex-direction: column;
   gap: 6px;
   padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow-1);
   font-size: var(--fs-sm);
   z-index: 5;
   pointer-events: none;
@@ -3689,7 +3594,7 @@ watch(() => stats.value, () => {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .legend-item .dot {
@@ -3699,11 +3604,6 @@ watch(() => stats.value, () => {
   border-radius: 50%;
 }
 
-.relation-source-tag.manual {
-  background: rgba(255, 165, 0, 0.15);
-  color: var(--warning);
-}
-
 /* 关系操作按钮 */
 .relation-actions {
   display: flex;
@@ -3711,82 +3611,28 @@ watch(() => stats.value, () => {
   margin-left: auto;
 }
 
-.icon-btn {
-  background: none;
-  border: none;
-  cursor: pointer;
-  font-size: var(--fs-md);
-  padding: 4px 6px;
-  border-radius: var(--radius-sm);
-  transition: background 0.2s ease;
-}
-
-.icon-btn:hover {
-  background: var(--hover-bg);
-}
-
-.icon-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.15);
-}
-
-/* 紧凑按钮 */
-.btn-primary.compact,
-.btn-secondary.compact {
-  padding: 4px 10px;
-  font-size: var(--fs-sm);
-}
-
 /* 编辑关系弹窗 */
 .edit-relation-info {
   margin-bottom: 16px;
   padding: 10px;
-  background: var(--panel);
-  border-radius: var(--radius-md);
+  background: var(--bg);
+  border-radius: var(--r-sm);
 }
 
 .edit-relation-info p {
   margin: 4px 0;
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
-/* 表单元素 */
-.form-field {
-  margin-bottom: 14px;
-}
-
-.form-field label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.form-input,
-.form-select {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-base);
-}
-
-.form-input:focus,
-.form-select:focus {
-  outline: none;
-  border-color: var(--info);
-}
-
+/* 强度滑块：accent 语言 */
 .strength-slider {
   width: 100%;
   height: 6px;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--line);
-  border-radius: var(--radius-xs);
+  background: var(--track-off);
+  border-radius: 99px;
   outline: none;
 }
 
@@ -3796,7 +3642,7 @@ watch(() => stats.value, () => {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--info);
+  background: var(--accent);
   cursor: pointer;
 }
 
@@ -3815,8 +3661,8 @@ watch(() => stats.value, () => {
   margin-top: 6px;
   max-height: 200px;
   overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
 }
 
 .memory-search-item {
@@ -3826,7 +3672,7 @@ watch(() => stats.value, () => {
   padding: 8px 10px;
   cursor: pointer;
   font-size: var(--fs-base);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-soft);
   transition: background 0.2s ease;
 }
 
@@ -3835,15 +3681,15 @@ watch(() => stats.value, () => {
 }
 
 .memory-search-item:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .memory-search-item .mem-type {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--panel);
-  color: var(--muted);
+  border-radius: var(--r-sm);
+  background: var(--neutral-soft);
+  color: var(--text-3);
   font-size: var(--fs-sm);
 }
 
@@ -3855,145 +3701,58 @@ watch(() => stats.value, () => {
   flex: 1;
 }
 
-/* 加载状态 */
+/* 加载状态：spinner 视觉由全局 loading-spinner 接管（accent 顶弧） */
 .loading-overlay {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
   z-index: var(--z-dropdown);
 }
 
-.loading-spinner {
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--line);
-  border-top-color: var(--info);
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ===== 确认对话框（Teleport 到 body，避免 Electron 焦点控制问题） ===== */
-.memory-confirm-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-overlay);
-  animation: memory-confirm-fade-in 0.2s ease;
-}
-
-.memory-confirm-dialog {
-  background: var(--modal-bg, var(--panel));
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  padding: 24px;
-  min-width: 320px;
-  max-width: 400px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
-  animation: memory-confirm-scale-in 0.2s ease;
-}
-
-.memory-confirm-title {
-  margin: 0 0 12px;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.memory-confirm-message {
-  margin: 0 0 24px;
-  font-size: var(--fs-base);
-  color: var(--muted);
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-
-.memory-confirm-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-}
-
-.memory-confirm-btn {
-  padding: 8px 18px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  border: none;
-}
-
-.memory-confirm-btn.cancel {
-  background: var(--hover-bg);
-  color: var(--muted);
-  border: 1px solid var(--input-border);
-}
-
-.memory-confirm-btn.cancel:hover {
-  background: var(--input-border);
-  color: var(--text);
-}
-
-.memory-confirm-btn.primary {
-  background: var(--info);
-  color: #fff;
-}
-
-.memory-confirm-btn.primary:hover {
-  filter: brightness(1.1);
-}
-
-.memory-confirm-btn.danger {
-  background: var(--error);
-  color: #fff;
-}
-
-.memory-confirm-btn.danger:hover {
-  filter: brightness(1.1);
-}
-
-@keyframes memory-confirm-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes memory-confirm-scale-in {
-  from { transform: scale(0.9); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
-}
+/* 确认/消息对话框已接入全局模态语言（modal-overlay + modal-card + btn 三件套），
+   本地 memory-confirm-* 样式已全部移除 */
 
 /* ========== 认知模型面板 ========== */
 .cognitive-panel {
   max-width: 800px;
 }
+
+/* 说明条：紫色功能语义浅底（color-mix 随主题自适应） */
 .cognitive-intro {
   margin-bottom: 16px;
   padding: 12px 16px;
-  background: rgba(99, 102, 241, 0.06);
-  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--purple) 5%, transparent);
+  border-radius: var(--r-sm);
   border-left: 3px solid var(--purple);
 }
+
 .cognitive-intro h3 {
   margin: 0 0 6px 0;
   font-size: var(--fs-md);
 }
+
+.cognitive-intro .hint,
+.cognitive-empty .hint {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/* 未启用提示：琥珀警示底 */
 .cognitive-disabled-hint {
   padding: 16px;
-  background: rgba(245, 158, 11, 0.1);
-  border-radius: var(--radius-md);
-  color: #92400e;
+  background: var(--warn-bg);
+  border-radius: var(--r-sm);
+  color: var(--warn);
   margin-bottom: 16px;
 }
+
+.cognitive-disabled-hint p {
+  margin: 0;
+}
+
 .cognitive-toolbar {
   display: flex;
   align-items: center;
@@ -4001,62 +3760,69 @@ watch(() => stats.value, () => {
   margin-bottom: 16px;
   flex-wrap: wrap;
 }
+
 .cognitive-last-update {
-  color: var(--muted);
-  font-size: var(--fs-base);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
 }
+
+/* 底座由全局 .card 提供 */
 .cognitive-summary-card {
   padding: 14px 16px;
-  background: var(--panel);
-  border-radius: var(--radius-md);
   margin-bottom: 16px;
-  border: 1px solid var(--border-color);
 }
+
 .cognitive-summary-card h4 {
   margin: 0 0 8px 0;
   font-size: var(--fs-md);
   color: var(--text);
 }
+
 .cognitive-summary-card p {
   margin: 0;
   font-size: var(--fs-md);
   line-height: 1.6;
-  color: var(--muted);
+  color: var(--text-2);
 }
+
 .cognitive-stats {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 12px;
   margin-bottom: 20px;
 }
+
 .cognitive-list {
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
+
 .cognitive-dimension-group {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+
 .dimension-title {
   margin: 0 0 4px 0;
   font-size: var(--fs-md);
   color: var(--text);
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-soft);
 }
+
+/* 底座由全局 .card 提供 */
 .cognitive-item {
   padding: 12px 14px;
-  background: var(--panel);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  transition: border-color 0.2s;
 }
+
+/* 冻结条目：琥珀描边 + 轻量警示底 */
 .cognitive-item.frozen {
-  border-color: var(--warning);
-  background: rgba(245, 158, 11, 0.05);
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
 }
+
 .cognitive-item-header {
   display: flex;
   align-items: center;
@@ -4064,55 +3830,68 @@ watch(() => stats.value, () => {
   margin-bottom: 6px;
   flex-wrap: wrap;
 }
+
 .cognitive-item-title {
   font-weight: 600;
   font-size: var(--fs-md);
   color: var(--text);
 }
+
 .cognitive-confidence,
 .cognitive-hit {
-  font-size: var(--fs-sm);
-  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  color: var(--text-2);
   padding: 2px 8px;
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
+  background: var(--neutral-soft);
+  border-radius: 99px;
 }
+
 .cognitive-frozen-tag {
-  font-size: var(--fs-sm);
-  color: #92400e;
+  font-size: var(--fs-xs);
+  color: var(--warn);
   padding: 2px 8px;
-  background: rgba(245, 158, 11, 0.15);
-  border-radius: var(--radius-lg);
+  background: var(--warn-bg);
+  border-radius: 99px;
 }
+
 .cognitive-item-content {
   margin: 0 0 8px 0;
   font-size: var(--fs-base);
   line-height: 1.6;
-  color: var(--muted);
+  color: var(--text-2);
 }
+
 .cognitive-item-actions {
   display: flex;
   gap: 12px;
 }
+
+/* 文字链接按钮：强调色 / 危险色（btn-link-danger 独立命名避免与全局实心 .btn-danger 叠加） */
 .btn-link {
   background: none;
   border: none;
-  color: var(--primary-color);
+  color: var(--accent);
   cursor: pointer;
   font-size: var(--fs-base);
+  font-family: inherit;
   padding: 0;
 }
+
 .btn-link:hover {
   text-decoration: underline;
 }
-.btn-link.btn-danger {
-  color: var(--error);
+
+.btn-link.btn-link-danger {
+  color: var(--danger);
 }
+
 .cognitive-empty {
   padding: 32px 16px;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-2);
 }
+
 .cognitive-empty p {
   margin: 0 0 8px 0;
 }

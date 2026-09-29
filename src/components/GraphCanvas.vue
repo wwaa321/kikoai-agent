@@ -38,28 +38,31 @@ const edgesDataSet = new DataSet<GraphEdge>();
 
 /** 从 CSS 变量获取实际颜色值（vis-network 内部使用 Canvas 渲染，不支持 var() 字符串） */
 function getCssVar(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#78a8e8';
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#D9734F';
 }
 
-/** 记忆类型 → 节点颜色映射（函数形式，动态读取 CSS 变量以支持主题切换） */
+/** 记忆类型 → 节点颜色映射（函数形式，动态读取 CSS 变量以支持主题切换）
+ *  功能语义分色（硬约束，不收编进强调色体系）：active 绿 / core 蓝 / reflection 紫 / archive 灰
+ *  border 为固定的加深色，保证两主题下节点描边均清晰 */
 function getTypeColors(): Record<string, { bg: string; border: string }> {
   return {
-    active: { bg: getCssVar('--success'), border: '#059669' },     // 绿色
-    core: { bg: getCssVar('--info'), border: '#2563eb' },           // 蓝色
-    reflection: { bg: getCssVar('--purple'), border: '#7c3aed' },   // 紫色
-    archive: { bg: getCssVar('--muted'), border: getCssVar('--muted') }, // 灰色
+    active: { bg: getCssVar('--ok'), border: '#059669' },          // 绿色
+    core: { bg: getCssVar('--info'), border: '#2563eb' },          // 蓝色
+    reflection: { bg: getCssVar('--purple'), border: '#7c3aed' },  // 紫色
+    archive: { bg: getCssVar('--text-3'), border: getCssVar('--text-3') }, // 灰色
   };
 }
 
-/** 关系类型 → 边颜色映射（与 MemoryView relationTypeLabels 对齐） */
+/** 关系类型 → 边颜色映射（与 MemoryView relationTypeLabels 严格对齐：
+ *  关联蓝 / 同源绿 / 依赖红 / 先后灰 / 拥有琥珀 / 从属紫，六类全区分） */
 function getEdgeColors(): Record<string, string> {
   return {
-    RELATED_TO: getCssVar('--success'),
-    BELONGS_TO: getCssVar('--info'),
-    DEPENDS_ON: getCssVar('--error'),
-    BEFORE: getCssVar('--warning'),
-    OWNER_OF: getCssVar('--purple'),
-    PART_OF: '#06b6d4',
+    RELATED_TO: getCssVar('--info'),
+    BELONGS_TO: getCssVar('--ok'),
+    DEPENDS_ON: getCssVar('--danger'),
+    BEFORE: getCssVar('--text-3'),
+    OWNER_OF: getCssVar('--warn'),
+    PART_OF: getCssVar('--purple'),
   };
 }
 
@@ -252,7 +255,7 @@ defineExpose({
     </div>
     <div ref="containerRef" class="graph-canvas-container"></div>
     <div v-if="nodes.length > 300" class="graph-perf-warning">
-      ⚠️ 节点数较多 ({{ nodes.length }})，建议筛选后渲染以保证流畅度
+      节点数较多 ({{ nodes.length }})，建议筛选后渲染以保证流畅度
     </div>
   </div>
 </template>
@@ -269,8 +272,8 @@ defineExpose({
   width: 100%;
   height: 100%;
   min-height: 500px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   background: var(--panel);
 }
 
@@ -283,15 +286,15 @@ defineExpose({
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  color: var(--muted);
+  color: var(--text-3);
   z-index: 10;
 }
 
 .spinner {
   width: 32px;
   height: 32px;
-  border: 3px solid var(--line);
-  border-top-color: var(--info);
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -300,15 +303,16 @@ defineExpose({
   to { transform: rotate(360deg); }
 }
 
+/* 性能提示：琥珀警示语言（warn-bg / warn 令牌，主题自适应） */
 .graph-perf-warning {
   position: absolute;
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 12px;
-  background: rgba(245, 158, 11, 0.15);
-  color: var(--warning);
-  border-radius: var(--radius-md);
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   white-space: nowrap;
   z-index: 10;

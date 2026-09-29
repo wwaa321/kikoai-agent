@@ -123,10 +123,20 @@
 
 ### 阶段 5 · 记忆视图
 
-- [ ] T5-1 [MemoryView.vue](file:///d:/project/kikoai_plus/src/components/MemoryView.vue)（3697 行，参考 memory demo——注意该 demo 不在规范 v1.0 审计内，以规范令牌为准 + demo 布局参考）
-- [ ] T5-2 图谱 [GraphCanvas.vue](file:///d:/project/kikoai_plus/src/components/GraphCanvas.vue)：节点按 memoryType 分色（active 绿/核心蓝/反思紫/归档灰——**功能语义色，不收编**）、标签深灰白描边可读性规则保留
-- [ ] T5-3 8 个 tab（stats/core/active/archive/reflection/graph/cognitive/settings）统一下划线 tabs + 卡片语言；编辑/查看模态接入阶段 1 通用模态
-- [ ] T5-4 验证：build + 记忆归档标记、关系增删改、图谱交互回归
+- [x] T5-1 [MemoryView.vue](file:///d:/project/kikoai_plus/src/components/MemoryView.vue)（3697 行，参考 memory demo——注意该 demo 不在规范 v1.0 审计内，以规范令牌为准 + demo 布局参考）
+- [x] T5-2 图谱 [GraphCanvas.vue](file:///d:/project/kikoai_plus/src/components/GraphCanvas.vue)：节点按 memoryType 分色（active 绿/核心蓝/反思紫/归档灰——**功能语义色，不收编**）、标签深灰白描边可读性规则保留
+- [x] T5-3 8 个 tab（stats/core/active/archive/reflection/graph/cognitive/settings）统一下划线 tabs + 卡片语言；编辑/查看模态接入阶段 1 通用模态
+- [x] T5-4 验证：build + 记忆归档标记、关系增删改、图谱交互回归
+
+**阶段5 执行补充记录（2026-09-29）：**
+- 布局骨架：视图顶 `padding-top: 38px`（TitleBar 精确让位，与 History/Knowledge 同惯例），左右留白由 App main-content 28px 提供；左导航侧栏 184px（`--border-soft` 分隔），nav-item 选中态 = `--panel` 白底 + `--shadow-1` + `::before` 3×16px accent 竖条（贴项左缘，与外壳 rail 及 memory demo subnav 统一语言）；nav-count 10.5px mono
+- **script/template/style 三层全量改造**（最终 3898 行：script L1-1345 / template L1347-2362 / style L2364-3898）：style 层 18 块重写，删除与 components.css 同名的本地定义（btn-primary/btn-secondary/btn-danger/icon-btn 家族/form 家族/modal-overlay/modal-content/empty-state/loading-spinner/memory-confirm 家族含 2 个 keyframes、top-bar 全套、filter-tab/view-tab），全局组件类直接接管（scoped 特异性压制的反模式清除，本地删约 300 行重复样式）
+- 新语言落地：统计卡 19px mono 大数字（letter-spacing -0.02em，accent 变体 = accent 描边 + `--accent-soft` 底）、search-box 规范 5.2 全套（32px 高/:focus-within/svg）、rel-dot 关系色点（7px 新类）、toggle-switch 32×18 + checked `--accent`、`range-input accent-color`、compact 按钮变体 26px、icon-btn confirm/archive/restore 悬停语义色（--ok/--warn/--info）
+- 功能语义浅底 color-mix 化：cognitive-intro `--purple 5%`、cognitive-item.frozen `--warn 6%`、graph-legend `--panel 92%`（暗色主题固定白底问题修复）、loading-overlay `--bg 60%`；认知模型区 purple 左条 + frozen 标签 warn 族全套令牌化
+- **关系色对齐修正（发现并修复）**：前次改动使 DEPENDS_ON 与 OWNER_OF 同为 `--warn`（同色歧义），且旧版 GraphCanvas 中 DEPENDS_ON 本就是红系——统一修正 DEPENDS_ON → `--danger`，六类关系色全区分（RELATED_TO info/BELONGS_TO ok/DEPENDS_ON danger/BEFORE text-3/OWNER_OF warn/PART_OF purple），MemoryView 色点（relationTypeLabels）与 GraphCanvas 边色（getEdgeColors）逐一对齐
+- T5-2 GraphCanvas：getCssVar fallback 旧蓝 → 赭橙 #D9734F；getTypeColors `--success→--ok`、`--muted→--text-3`（节点功能分色 + border 加深色 #059669/#2563eb/#7c3aed 保留，可读性规则不动）；节点 label `strokeWidth 3 + #ffffff` 与边 label `strokeWidth 2` 白描边规则**原样保留**；`--line→--border`、`--radius-lg→--r-md`、spinner `--info→--accent`、性能警告 warn 族令牌化；模板删 ⚠️ emoji
+- T5-3：8 个 tab chip/卡片语言统一（.card 底座 + 本地仅留布局属性）；查看/编辑/确认模态全部接入阶段 1 全局 modal 家族
+- 验证：vue-tsc 无错误 + vite build 通过（24.08s）；产物 CSS 抽查 6 项编译正确（nav-item.active 三件套 + :before 竖条、rel-dot 7px、toggle-slider checked accent、stat-number 19px mono、memory-view 38px；注：压缩器 `::before`→`:before` 与前阶段一致）；**两文件源码旧令牌零残留**（产物中残余 var(--muted) 等均来自未重构视图，属阶段 6-8 范围，别名层仍映射有效）；记忆归档标记/关系增删改/图谱交互的运行时回归按既定测试策略并入手动统一验收，不阻塞存档
 
 **存档点：`refactor(ui): 阶段5-记忆视图`**
 
@@ -170,10 +180,10 @@
 |---|---|---|
 | 0 令牌与主题地基 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段0-令牌与主题地基` |
 | 1 公共样式沉淀 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段1-公共样式沉淀` |
-| 2 应用外壳 | ⬜ 未开始 | — |
-| 3 次级视图 | ⬜ 未开始 | — |
-| 4 工具视图批量 | ⬜ 未开始 | — |
-| 5 记忆视图 | ⬜ 未开始 | — |
+| 2 应用外壳 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段2-应用外壳` |
+| 3 次级视图 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段3-次级视图` |
+| 4 工具视图批量 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段4-工具视图批量` |
+| 5 记忆视图 | ✅ 已完成（2026-09-29） | `refactor(ui): 阶段5-记忆视图` |
 | 6 设置视图 | ⬜ 未开始 | — |
 | 7 对话窗口 | ⬜ 未开始 | — |
 | 8 收尾清理 | ⬜ 未开始 | — |
