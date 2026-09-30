@@ -2453,9 +2453,13 @@ watch(() => stats.value, () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 主区内容与侧栏分隔线的左右间距（demo page-header 左右 28px 语言，
+     提升至容器层统一管辖——App main-content 的 28px 只作用于视图外缘，
+     管不到 sidebar 与主区之间） */
+  padding: 0 28px;
 }
 
-/* 页头：主标题 + 副说明（左右留白依赖 App.vue main-content 的 28px padding） */
+/* 页头：主标题 + 副说明（左右留白由 .content 的 28px padding 统一提供） */
 .page-header {
   flex: none;
   display: flex;

@@ -564,13 +564,20 @@ onMounted(() => {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  padding: 0 0 14px;
+  /* 上方与统计栏分割线拉开间距（原为 0，chips 紧贴 border 线） */
+  padding: 12px 0 14px;
   border-bottom: 1px solid var(--border);
   gap: 8px;
   overflow-x: auto;
 }
 
-/* 筛选 chip：T1-5 起接入全局 .chip 家族（components.css），选中态由 .active 驱动 */
+/* 筛选按钮组：flex + 间距（对齐 KnowledgeView filter-tabs 语言），
+   筛选 chip 本体挂全局 .chip 家族（components.css），选中态由 .active 驱动 */
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 /* ========== 内容区 ========== */
 .content {

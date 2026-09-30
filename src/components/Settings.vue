@@ -1331,6 +1331,13 @@ h3 {
   cursor: not-allowed;
 }
 
+/* 知识库动作区：btn-cancel 与主按钮 btn-primary 同行——
+   btn-cancel 是模态动作行规格（34px），此场景对齐页头主按钮高度（30px） */
+.header-actions .btn-cancel {
+  height: 30px;
+  padding: 0 13px;
+}
+
 .hint {
   font-size: 12px;
   color: var(--text-3);

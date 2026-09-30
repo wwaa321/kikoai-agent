@@ -60,6 +60,18 @@
 }
 
 /* 危险操作（如清空所有）：hover 转危险色 */
+/* 基础态必须显式声明：与模态按钮家族 .btn-danger（34px 实底）撞名，
+   同特异性下靠 0-2-0 > 0-1-0 裁决回 chip 形状，防止按钮规格渗入 */
+.chip.btn-danger {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
 .chip.btn-danger:hover {
   border-color: var(--danger);
   color: var(--danger);

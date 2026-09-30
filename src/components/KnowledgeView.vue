@@ -543,6 +543,7 @@ onUnmounted(() => {
 
       <!-- 搜索和筛选 -->
       <div class="kb-toolbar">
+        <!-- 搜索框（规范 5.2 一体式 32px：容器描边 + 透明 input + 右侧图标按钮） -->
         <div class="search-box">
           <input
             v-model="searchQuery"
@@ -877,10 +878,12 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
 }
 
+/* 页头标题：与 HistoryView/Settings 同规格（17px · 600 · 收紧字距） */
 .kb-header h2 {
   margin: 0;
-  font-size: var(--fs-lg);
-  font-weight: 500;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
@@ -917,53 +920,65 @@ onUnmounted(() => {
 
 .kb-toolbar {
   display: flex;
+  align-items: center;   /* 搜索框与筛选 chips / 同步按钮垂直居中（默认 stretch 会顶对齐） */
   gap: 14px;
   padding: 14px 0;
 }
 
+/* 搜索框（规范 5.2：32px 高 · 圆角 8px · 1px 描边 · :focus-within 描边转 --text-3）
+   与 HistoryView 同语言；差别仅在右侧保留点击搜索按钮（本视图为 Enter/点击双触发） */
 .search-box {
   flex: 1;
+  max-width: 420px;
   display: flex;
+  align-items: center;
   gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  transition: border-color 0.12s;
+}
+
+.search-box:focus-within {
+  border-color: var(--text-3);
 }
 
 .search-box input {
   flex: 1;
-  padding: 10px 14px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background: var(--chip-bg);
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--fs-base);
   color: var(--text);
-  font-size: var(--fs-md);
-  transition: border-color 0.12s;
-}
-
-.search-box input:focus {
-  outline: none;
-  border-color: var(--text-3);
 }
 
 .search-box input::placeholder {
   color: var(--text-3);
 }
 
-/* 搜索按钮：透明底图标按钮语言 */
+/* 搜索按钮：容器内右侧图标按钮（icon-btn 语言：透明底 hover 浮现） */
 .btn-search {
-  width: 40px;
+  width: 24px;
+  height: 24px;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
   color: var(--text-3);
   cursor: pointer;
-  transition: color 0.12s, border-color 0.12s;
+  transition: background 0.12s, color 0.12s;
 }
 
 .btn-search:hover {
+  background: var(--hover);
   color: var(--text);
-  border-color: var(--text-3);
 }
 
 .filter-tabs {
@@ -1045,6 +1060,8 @@ onUnmounted(() => {
 }
 
 /* ========== 批量操作浮条：深色悬浮胶囊（knowledge demo） ========== */
+/* 悬浮层语义：固定深底白字（同 snackbar 惯例），不随主题翻转——
+   若挂 --sidebar 令牌，亮色主题会翻成浅底导致白字不可读 */
 .bulk-bar {
   position: absolute;
   left: 50%;
@@ -1053,8 +1070,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: var(--sidebar);
+  background: #1F1E1B;
   color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: var(--radius-lg);
   padding: 8px 10px 8px 16px;
   font-size: 12.5px;
@@ -1143,6 +1161,15 @@ onUnmounted(() => {
   letter-spacing: 0.5px;
 }
 
+/* 表头列头统一表头语言：words-cell/date-cell 的数据行字体特化
+   （mono 数字/大一号字号）不应渗入表头，仅保留列宽与对齐 */
+.list-header .words-cell,
+.list-header .date-cell {
+  font-size: var(--fs-sm);
+  color: inherit;
+  font-family: inherit;
+}
+
 .note-row {
   display: flex;
   align-items: center;
@@ -1221,9 +1248,13 @@ onUnmounted(() => {
   font-family: var(--mono);
 }
 
+/* 操作列：双按钮（详情+移除）需要约 100px + 间隙，加宽并居中分布 */
 .actions-cell {
-  width: 100px;
-  text-align: center;
+  width: 132px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
 }
 
 .btn-small {

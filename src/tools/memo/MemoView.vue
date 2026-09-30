@@ -434,7 +434,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 0 14px;
+  /* 上方与页头分割线拉开间距（原为 0，chips 紧贴 border 线），同 Todolist 修复 */
+  padding: 12px 0 14px;
   border-bottom: 1px solid var(--border);
 }
 

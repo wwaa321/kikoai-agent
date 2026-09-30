@@ -320,7 +320,9 @@ onUnmounted(() => {
       >
         <Moon :size="16" :stroke-width="1.6" class="icon-svg" />
         <span class="icon-label" v-if="expanded">深色模式</span>
-        <span class="switch-sm" aria-hidden="true"></span>
+        <!-- switch 基类必须挂上：switch-sm 仅是尺寸变体（30×17），
+             轨道圆角/底色/滑块全在基类——漏挂会导致亮色隐形、深色露出直角橙块 -->
+        <span class="switch switch-sm" aria-hidden="true"></span>
       </div>
     </div>
 
