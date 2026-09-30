@@ -30,7 +30,9 @@ function close() {
 </script>
 
 <template>
-  <div class="title-bar">
+  <!-- sidebar-expanded 联动 drag-region 左缘（72/180px），
+       防止展开态顶栏底色压住侧栏表情区 -->
+  <div class="title-bar" :class="{ 'sidebar-expanded': sidebarExpanded }">
     <div class="drag-region"></div>
     <div class="window-controls">
       <div
@@ -92,9 +94,13 @@ function close() {
   /* 背景透明：--sidebar 底色落在 drag-region 上，
      避免左侧 72px 区域覆盖侧栏（侧栏同为 --sidebar 底，视觉无缝） */
   background: transparent;
+  /* 容器全宽覆盖 38px 顶带但空白区不拦截点击——
+     否则侧栏表情区顶部（y<38px）的悬停/点击会被本层吞掉 */
+  pointer-events: none;
 }
 
-/* 拖拽区从侧栏右缘起，兼作标题栏的可见底色 */
+/* 拖拽区左缘跟随侧栏宽度：收缩 72px / 展开 180px（与 App 侧栏动画同步），
+   展开态若仍固定 72px，不透明底色会盖住侧栏表情文字上段 */
 .drag-region {
   position: absolute;
   top: 0;
@@ -104,6 +110,14 @@ function close() {
   -webkit-app-region: drag;
   z-index: -1;
   background: var(--sidebar);
+  /* 容器放行后子元素需显式恢复，app-region 拖拽依赖 pointer-events */
+  pointer-events: auto;
+  transition: left 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 展开态：拖拽区从侧栏右缘 180px 起 */
+.title-bar.sidebar-expanded .drag-region {
+  left: 180px;
 }
 
 .window-controls {
@@ -111,6 +125,7 @@ function close() {
   align-items: center;
   -webkit-app-region: no-drag;
   gap: 2px;
+  pointer-events: auto;
 }
 
 /* 功能按钮（侧栏开关 / 置顶）：圆角小按钮语言，与窗口控制区分组 */

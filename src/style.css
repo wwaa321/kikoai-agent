@@ -43,8 +43,8 @@
   --kbd-bg: #F3F2EE;       /* 键位提示底 */
   --track-off: #DDD9D2;    /* 开关轨道关闭色（含滚动条 thumb 基准） */
 
-  /* ========== 品牌脸标（随主题反转） ========== */
-  --face-bg: #1C1B18;
+  /* ========== 品牌脸标（浅底随主题自适应；demo 的反转示例经确认有误） ========== */
+  --face-bg: #EAE7E0;
 
   /* ========== 字体双轨（T0-2） ========== */
   --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -191,7 +191,7 @@
   --chip-bg: #302F29;       /* 推导：比 panel-2 略亮一档使 chip 浮出 */
   --kbd-bg: #26251F;        /* 推导 */
   --track-off: #4A4842;     /* 推导 */
-  --face-bg: #EAE7E0;       /* 品牌脸标反转 */
+  --face-bg: #1C1B18;       /* 品牌脸标（深色主题取深底） */
   --info: #78A8E8;          /* 深色提亮 */
   --purple: #8B5CF6;        /* 深色提亮 */
   --glass-bg: rgba(25, 24, 23, .92);

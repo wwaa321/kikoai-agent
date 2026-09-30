@@ -34,16 +34,47 @@ interface MenuItem {
   badge?: string | number;
 }
 
-const coreMenuItems = computed<MenuItem[]>(() => [
-  { id: 'chat', icon: MessageSquare, label: '聊天' },
-  { id: 'history', icon: History, label: '历史' },
-  { id: 'knowledge', icon: BookOpen, label: '知识' },
+/** 分组导航容器（demo kiko-agent-ui 语言：组标签 + 条目列表） */
+interface NavGroup {
+  label: string;
+  items: MenuItem[];
+}
+
+/** 语义上属于知识域的扩展工具 id：收编进「知识」组而非「工具」组 */
+const KNOWLEDGE_EXTENSION_IDS = new Set(['note-vault', 'memory']);
+
+/** 分组导航：对话 / 知识（扩展工具统一归「工具」组，见 extensionMenuItems） */
+const navGroups = computed<NavGroup[]>(() => [
+  {
+    label: '对话',
+    items: [
+      { id: 'chat', icon: MessageSquare, label: '聊天' },
+      { id: 'history', icon: History, label: '历史' },
+    ],
+  },
+  {
+    label: '知识',
+    items: [
+      { id: 'knowledge', icon: BookOpen, label: '知识' },
+      // 知识域扩展工具收编：随工具箱启用状态出现/消失
+      ...extensionMenuItems.value.filter(item => KNOWLEDGE_EXTENSION_IDS.has(item.id)),
+    ],
+  },
+]);
+
+/** 工具组剩余扩展（剔除知识域收编项） */
+const toolboxExtItems = computed<MenuItem[]>(() =>
+  extensionMenuItems.value.filter(item => !KNOWLEDGE_EXTENSION_IDS.has(item.id)),
+);
+
+/** 底部 foot 区：低频项沉底（demo sidebar-foot 语言），与导航区隔开 */
+const footItems = computed<MenuItem[]>(() => [
   { id: 'settings', icon: Settings, label: '设置' },
-  { 
-    id: 'user', 
-    icon: userStore.isPremium ? Crown : User, 
-    label: userStore.isPremium ? 'Premium' : 'Activate' 
-  }
+  {
+    id: 'user',
+    icon: userStore.isPremium ? Crown : User,
+    label: userStore.isPremium ? 'Premium' : 'Activate',
+  },
 ]);
 
 const extensionMenuItems = computed<MenuItem[]>(() => {
@@ -54,11 +85,6 @@ const extensionMenuItems = computed<MenuItem[]>(() => {
     badge: entry.badge,
   }));
 });
-
-const menuItems = computed<MenuItem[]>(() => [
-  ...coreMenuItems.value,
-  ...extensionMenuItems.value,
-]);
 
 const activeItem = ref('chat');
 // 阶段0（D-1）：亮色暖纸底为默认主题；真实值由 onMounted 从 kiko-theme 键同步
@@ -88,8 +114,8 @@ function closeOverflowPopover() {
   showOverflowPopover.value = false;
 }
 
-// 监听扩展工具数量变化，重新检测溢出
-watch(() => extensionMenuItems.value.length, () => {
+// 监听扩展工具数量变化，重新检测溢出（以工具组实际条目数为准）
+watch(() => toolboxExtItems.value.length, () => {
   nextTick(() => checkOverflow());
 });
 
@@ -233,10 +259,12 @@ onUnmounted(() => {
       <span class="expression-text">{{ currentFrame }}</span>
     </div>
 
-    <!-- 核心菜单：始终可见，不可压缩 -->
-    <div class="rail-group rail-core">
+    <!-- 分组导航（demo kiko-agent-ui 语言）：组标签仅展开态渲染，
+         收缩态以加大组间距示意分组（决策：方案 A） -->
+    <div v-for="group in navGroups" :key="group.label" class="nav-group">
+      <div class="nav-label" v-if="expanded">{{ group.label }}</div>
       <div
-        v-for="item in coreMenuItems"
+        v-for="item in group.items"
         :key="item.id"
         class="rail-icon"
         :class="{
@@ -255,16 +283,17 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 扩展工具区域：可滚动，带渐隐遮罩 -->
-    <div v-if="extensionMenuItems.length > 0" class="rail-extension-wrapper">
+    <!-- 工具组（扩展工具）：组标签在滚动容器外常驻，列表滚动 + 渐隐遮罩 -->
+    <div v-if="toolboxExtItems.length > 0" class="nav-group rail-extension-wrapper">
+      <div class="nav-label" v-if="expanded">工具</div>
       <div class="fade-mask fade-top" v-if="isOverflowTop"></div>
       <div
         ref="extensionScrollRef"
-        class="rail-group rail-extension"
+        class="rail-extension"
         @scroll="checkOverflow"
       >
         <div
-          v-for="item in extensionMenuItems"
+          v-for="item in toolboxExtItems"
           :key="item.id"
           class="rail-icon"
           :class="{ active: activeItem === item.id }"
@@ -298,8 +327,8 @@ onUnmounted(() => {
       @click.stop
     >
       <div class="popover-title">更多工具</div>
-      <div 
-        v-for="item in extensionMenuItems" 
+      <div
+        v-for="item in toolboxExtItems"
         :key="item.id"
         class="popover-item"
         :class="{ active: activeItem === item.id }"
@@ -310,9 +339,24 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 主题开关（T2-4）：switch-sm 规格，开启位 = 深色模式。
-         开启态由 html[data-theme="dark"] CSS 驱动（规范 5.1），isDark 仅用于提示文案 -->
+    <!-- 底部 foot 区（demo sidebar-foot 语言）：设置/用户沉底 + 主题开关，
+         上缘细分隔线与导航区隔开 -->
     <div class="rail-footer">
+      <div
+        v-for="item in footItems"
+        :key="item.id"
+        class="rail-icon"
+        :class="{
+          active: activeItem === item.id,
+          'is-premium': item.id === 'user' && userStore.isPremium
+        }"
+        @click="selectItem(item.id)"
+        :title="item.label"
+      >
+        <component :is="item.icon" :size="16" :stroke-width="1.6" class="icon-svg" />
+        <span class="icon-label" v-if="expanded">{{ item.label }}</span>
+        <span class="rail-badge" v-if="item.badge">{{ item.badge }}</span>
+      </div>
       <div
         class="theme-toggle"
         @click="toggleTheme"
@@ -336,7 +380,7 @@ onUnmounted(() => {
    - 侧栏底 --sidebar 纯色，hover --hover，选中态 --panel 白底
      + --shadow-1 + 左侧 3×16px 强调竖条（::before 绝对定位）
    - 图标 16px / stroke 1.6 · 收缩/展开交互与溢出检测全数保留
-   - 表情脸标底色 --face-bg 随主题反转
+   - 表情脸标底色 --face-bg 随主题自适应（demo 的反转示例经确认有误，已对调）
    - 所有颜色走令牌，两主题自适应，无 :root 特判
    ============================================================ */
 .left-rail {
@@ -362,7 +406,7 @@ onUnmounted(() => {
   padding-right: 14px;
 }
 
-/* ========== 表情反馈区域（脸标底色随主题反转） ========== */
+/* ========== 表情反馈区域（脸标底色随主题自适应） ========== */
 .expression-area {
   width: 52px;
   height: 52px;
@@ -371,7 +415,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 28px;
+  margin-bottom: 18px;
   transition: all 0.3s ease;
   overflow: hidden;
   cursor: default;
@@ -382,7 +426,8 @@ onUnmounted(() => {
 .left-rail.expanded .expression-area {
   width: 100%;
   height: 56px;
-  margin-bottom: 24px;
+  /* 品牌区下间距收敛（窗口矮 + 工具多时为工具组让空间） */
+  margin-bottom: 16px;
 }
 
 .expression-text {
@@ -445,40 +490,57 @@ onUnmounted(() => {
   50% { transform: translateY(-4px); }
 }
 
-/* ========== 菜单区域（通用） ========== */
-.rail-group {
+/* ========== 分组导航（demo kiko-agent-ui 语言） ========== */
+/* 组容器：标签 + 条目列表；不可压缩，溢出压力交给工具组滚动区 */
+.nav-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  flex-shrink: 0;
   padding: 0 10px;
+  margin-bottom: 10px;
 }
 
-.left-rail.expanded .rail-group {
+.left-rail.expanded .nav-group {
   padding: 0;
 }
 
-/* 核心菜单：不可压缩，始终可见 */
-.rail-core {
-  flex-shrink: 0;
+/* 收缩态：组标签不渲染（v-if），加大组间距示意分组（方案 A） */
+.left-rail:not(.expanded) .nav-group {
+  margin-bottom: 14px;
+}
+
+/* 组标签：11px 弱化小字 + 字距（demo 规格）；仅展开态渲染 */
+.nav-label {
+  font-size: 11px;
+  color: var(--text-3);
+  padding: 0 10px;
+  letter-spacing: 0.06em;
 }
 
 /* ========== 扩展工具区域（溢出检测保留） ========== */
+/* 工具组：标签在滚动容器外常驻。
+   flex 0 1 auto——内容少时占自然高度（剩余空白由 foot 的 margin-top:auto
+   统一吸收，空白归属导航区与 foot 之间而非悬在组内）；内容多时被压缩，
+   内部列表滚动（min-height:0 保证 shrink 生效） */
 .rail-extension-wrapper {
   position: relative;
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin-top: 10px;
 }
 
 .rail-extension {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  flex: 1 1 0;
+  /* basis 必须为 auto（内容高度）：wrapper 以 auto 基准取内容自然高度，
+     若 basis 0 则 wrapper 高度塌缩、工具组整体不可见 */
+  flex: 1 1 auto;
   min-height: 0;
-  gap: 8px;
+  gap: 6px; /* 与 nav-group 条目间距统一 */
 
   /* 隐藏原生滚动条（渐隐遮罩承担溢出指示） */
   scrollbar-width: none;
@@ -513,7 +575,7 @@ onUnmounted(() => {
 .rail-icon {
   position: relative;
   width: 52px;
-  height: 44px;
+  height: 40px;
   border-radius: var(--r-sm);
   display: flex;
   align-items: center;
@@ -527,7 +589,7 @@ onUnmounted(() => {
 
 .left-rail.expanded .rail-icon {
   width: 100%;
-  height: 40px;
+  height: 34px;
   justify-content: flex-start;
   padding: 0 10px;
   margin: 0;
@@ -642,16 +704,21 @@ onUnmounted(() => {
   }
 }
 
-/* ========== 侧栏底部（主题开关区） ========== */
+/* ========== 侧栏底部 foot 区（demo sidebar-foot 语言） ========== */
+/* 设置/用户 + 主题开关沉底，上缘细分隔线与导航区隔开 */
 .rail-footer {
   width: 100%;
-  padding: 0 10px;
+  padding: 6px 10px;
   flex-shrink: 0;
-  margin-top: 10px;
+  margin-top: auto;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .left-rail.expanded .rail-footer {
-  padding: 0;
+  padding: 6px 0;
 }
 
 /* 主题开关（T2-4）：收缩态垂直堆叠（图标 + 开关）保持热区，
@@ -678,7 +745,7 @@ onUnmounted(() => {
 
 .left-rail.expanded .theme-toggle {
   width: 100%;
-  height: 40px;
+  height: 34px;
   flex-direction: row;
   gap: 0;
   padding: 0 10px;
