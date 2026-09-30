@@ -1234,7 +1234,7 @@ onMounted(() => {
     // ★ 真流式：思维链增量追加（type=reasoning_delta，设计方案 docs/Agent真流式改造设计方案.md）
     // 找同 step 号最后一个 reasoning 步骤拼接增量文本；无则创建新步骤。
     // agentSteps 内部始终只存 type='reasoning'（合并后全量文本），delta 类型不落库、
-    // 渲染层（getStepIcon/getStepDescription/details 模板）自动复用，无需任何改动。
+    // 渲染层（getStepRoleLabel/getStepDescription/details 模板）自动复用，无需任何改动。
     if (status.type === 'reasoning_delta') {
       const deltaText = status.reasoning || '';
       if (deltaText) {
@@ -2058,18 +2058,28 @@ function getToolDisplayName(toolName: string): string {
   return nameMap[toolName] || toolName;
 }
 
-// Agent 步骤图标
-function getStepIcon(step: AgentStepDisplay): string {
+// 步骤角色标签（阶段7 T7-2）：替代旧 emoji 图标（无 emoji UI 约定），
+// 标签色彩由 .step-{type} 行类的 .step-role 规则驱动，此处只负责文案
+function getStepRoleLabel(step: AgentStepDisplay): string {
   switch (step.type) {
-    case 'thinking': return '💭';
-    case 'tool_call': return '🔧';
-    case 'tool_result': return '📋';
-    case 'hitl_request': return '🔒';
-    case 'hitl_response': return '✅';
-    case 'reasoning': return '🧠';
-    case 'content': return '✍️';
-    case 'error': return '❌';
-    default: return '•';
+    case 'thinking':
+    case 'reasoning_delta':
+      return '思考';
+    case 'tool_call':
+    case 'tool_progress':
+      return '工具';
+    case 'tool_result':
+      return '结果';
+    case 'content':
+      return '正文';
+    case 'error':
+      return '错误';
+    case 'hitl_request':
+      return '确认';
+    case 'hitl_response':
+      return '回复';
+    default:
+      return '步骤';
   }
 }
 
@@ -2141,38 +2151,50 @@ function toggleAgentSteps(msg: Message) {
       </div>
       <div class="status-right">
         <!-- 新建对话：替代原 Agent 模式开关位置；生成中禁用（单流架构不支持并行会话） -->
+        <!-- 阶段7 C-2：接入全局 chip 家族（规范 4.1 btn-new 描边式页头主操作），+ 改为线性 SVG 图标 -->
         <button
-          class="new-chat-tag"
+          class="new-chat-tag chip btn-new"
           :disabled="isLoading"
           @click="handleNewSession"
           :title="isLoading ? '生成中，请等待完成后再新建对话' : '新建对话'"
         >
-          + 新对话
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          新对话
         </button>
-        <span 
-          class="vault-tag" 
+        <!-- 仓库状态：chip + 纯 CSS 状态点（替代文字圆点符），点击选笔记逻辑不变 -->
+        <span
+          class="vault-tag chip"
           :class="{ ready: vaultReady, notready: !vaultReady }"
-          @click="openNoteSidebar" 
+          @click="openNoteSidebar"
           title="点击选择对话笔记"
         >
-          ● {{ selectedNoteTitle ? selectedNoteTitle : (vaultReady ? '仓库已就绪' : '仓库未设置') }}
+          <span class="state-dot"></span>
+          <span class="vault-label">{{ selectedNoteTitle ? selectedNoteTitle : (vaultReady ? '仓库已就绪' : '仓库未设置') }}</span>
         </span>
       </div>
     </header>
 
     <div class="messages" ref="messagesContainerRef">
-      <div 
-        v-for="msg in messages" 
-        :key="msg.id" 
+      <div
+        v-for="msg in messages"
+        :key="msg.id"
         class="ai-card"
-        :class="{ 'user-card': msg.role === 'user', 'system-card': msg.role === 'system' }"
+        :class="{ 'user-card': msg.role === 'user', 'system-card': msg.role === 'system', 'msg-assistant': msg.role === 'assistant' }"
       >
-        <!-- Agent 步骤面板 -->
+        <!-- Agent 头像（阶段7 T7-1）：人格配置 emoji 头像，绝对定位悬挂于内容流左缘 -->
+        <span v-if="msg.role === 'assistant'" class="agent-avatar">{{ activeProfileAvatar }}</span>
+        <!-- Agent 步骤面板（阶段7 T7-2）：映射为规范 tool-card 语言（图标 + 工具名 + mono 标识 + 可折叠头部） -->
         <div v-if="msg.role === 'assistant' && msg.agentSteps && msg.agentSteps.length > 0" class="agent-steps-panel">
           <div class="agent-steps-header" @click="toggleAgentSteps(msg)">
-            <span class="agent-steps-icon">🤖</span>
-            <span class="agent-steps-title">Agent 执行过程 ({{ msg.agentSteps.length }} 步)</span>
-            <span class="agent-steps-toggle">{{ (msg as any)._stepsExpanded !== false ? '▼' : '▶' }}</span>
+            <span class="agent-steps-icon">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            </span>
+            <span class="agent-steps-title">Agent 执行过程</span>
+            <span class="agent-steps-cap">{{ msg.agentSteps.length }} steps</span>
+            <!-- 折叠指示改 CSS 旋转箭头（替代 ▼/▶ 文本符号），展开态沿用 _stepsExpanded 原有约定 -->
+            <span class="agent-steps-toggle" :class="{ collapsed: (msg as any)._stepsExpanded === false }">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </span>
           </div>
           <div class="agent-steps-list" v-if="(msg as any)._stepsExpanded !== false">
             <template v-for="(step, idx) in msg.agentSteps" :key="idx + '-' + step.type">
@@ -2183,14 +2205,14 @@ function toggleAgentSteps(msg: Message) {
               -->
               <details v-if="step.type === 'reasoning'" class="agent-step-item agent-step-details step-reasoning">
                 <summary class="step-summary">
-                  <span class="step-icon">{{ getStepIcon(step) }}</span>
+                  <span class="step-role">思考</span>
                   <span class="step-desc">{{ getStepDescription(step) }}</span>
                 </summary>
                 <div class="reasoning-content">{{ step.reasoning }}</div>
               </details>
-              <!-- 其他步骤：保持原有行式渲染 -->
+              <!-- 其他步骤：保持原有行式渲染，emoji 图标改为 role 角色标签 -->
               <div v-else class="agent-step-item" :class="'step-' + step.type">
-                <span class="step-icon">{{ getStepIcon(step) }}</span>
+                <span class="step-role">{{ getStepRoleLabel(step) }}</span>
                 <span class="step-desc">{{ getStepDescription(step) }}</span>
               </div>
             </template>
@@ -2228,12 +2250,18 @@ function toggleAgentSteps(msg: Message) {
           ></div>
         </div>
 
-        <!-- 工具栏：用户消息与 AI 消息均提供复制按钮；AI 消息额外提供保存到笔记按钮 -->
+        <!-- 操作组（规范 7.4 hover 浮现 icon-btn 载体）：功能不变，文字标签转 title 提示 + 线性图标 -->
         <div class="card-tools" v-if="msg.role === 'user' || msg.role === 'assistant'">
-           <div class="tool-btn" @click="copyMessage(msg.content)">复制</div>
+           <button class="tool-btn" title="复制" @click="copyMessage(msg.content)">
+             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+           </button>
            <template v-if="msg.role === 'assistant'">
-             <div class="tool-btn" @click="saveToActiveNote(msg.content)">保存到当前笔记</div>
-             <div class="tool-btn" @click="saveToNewNote(msg.content)">另存为新笔记</div>
+             <button class="tool-btn" title="保存到当前笔记" @click="saveToActiveNote(msg.content)">
+               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+             </button>
+             <button class="tool-btn" title="另存为新笔记" @click="saveToNewNote(msg.content)">
+               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M12 10v6M9 13h6" stroke-linecap="round"/></svg>
+             </button>
            </template>
         </div>
       </div>
@@ -2285,40 +2313,68 @@ function toggleAgentSteps(msg: Message) {
         </div>
       </div>
 
-      <!-- 输入框容器（附件按钮内嵌） -->
-      <div v-if="!activeCommandForm" class="input-row">
-        <button class="attachment-btn" @click="selectAttachmentFiles" :disabled="isLoading || attachments.length >= MAX_ATTACHMENTS" title="添加附件（.txt .md .pdf .docx .json .csv .xml .yaml）">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-        </button>
-        <!-- 图片上传按钮：仅视觉工具启用 + Agent 模式时显示 -->
-        <button
-          v-if="showImageButton"
-          class="attachment-btn attachment-btn--image"
-          @click="selectImageFiles"
-          :disabled="isLoading || attachments.filter(a => a.isImage).length >= MAX_IMAGES"
-          title="上传图片（.jpg .png .gif .webp，最大 5MB）"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-        </button>
+      <!-- 输入区 composer（阶段7 T7-4）：三段式 = 引用 chip 行 + textarea + 操作条，14px 圆角 + --shadow-2 -->
+      <div v-if="!activeCommandForm" class="composer">
+        <!-- 引用 chip（已确认决策项）：已选对话笔记时显示，移除复用现有 deselectConversationNote，零逻辑新增 -->
+        <div v-if="selectedNotePath" class="composer-context">
+          <span class="ctx-chip" :title="selectedNotePath">
+            <span class="dot"></span>
+            已引用 · {{ selectedNoteTitle }}
+            <button class="ctx-chip-remove" @click="deselectConversationNote" title="取消引用">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </span>
+        </div>
         <textarea
           v-model="inputValue"
           ref="inputRef"
           class="input-field"
-          placeholder="输入消息或使用 '/' 唤起快捷指令..."
+          placeholder="输入消息，或键入 / 唤起快捷指令…"
           @keydown="handleInputKeydown"
           @input="handleInput"
           :disabled="isLoading"
           rows="1"
         ></textarea>
-        <!-- 提交按钮：输入框内部右侧，Enter 仍可发送，此为额外交互入口 -->
-        <button
-          class="submit-btn"
-          @click="sendMessage"
-          :disabled="isLoading || !inputValue.trim()"
-          title="发送消息"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-        </button>
+        <div class="composer-bar">
+          <button class="attachment-btn" @click="selectAttachmentFiles" :disabled="isLoading || attachments.length >= MAX_ATTACHMENTS" title="添加附件（.txt .md .pdf .docx .json .csv .xml .yaml）">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
+          <!-- 图片上传按钮：仅视觉工具启用 + Agent 模式时显示 -->
+          <button
+            v-if="showImageButton"
+            class="attachment-btn"
+            @click="selectImageFiles"
+            :disabled="isLoading || attachments.filter(a => a.isImage).length >= MAX_IMAGES"
+            title="上传图片（.jpg .png .gif .webp，最大 5MB）"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          </button>
+          <!-- kbd 快捷提示（规范 5.3 键帽语言） -->
+          <span class="composer-hint"><kbd>/</kbd> 快捷指令 · <kbd>#</kbd> 引用笔记</span>
+          <div class="composer-right">
+            <!-- 上下文容量胶囊（T7-5）：normal 中性灰 / notice warn / warning danger + 脉动 -->
+            <div
+              class="context-capsule"
+              :class="'level-' + contextLevel"
+              @click="handleContextCapsuleClick"
+              :title="contextLevel === 'normal' ? '当前对话字符数' : '点击查看建议'"
+            >
+              <span class="capsule-dot"></span>
+              <span class="capsule-text">{{ contextCharDisplay }}字<span v-if="contextWarningText" class="capsule-warning"> {{ contextWarningText }}</span></span>
+            </div>
+            <!-- 字数统计：mono 数字，min-width 防位数增长时发送键位移 -->
+            <span class="char-count">{{ inputValue.length }} 字</span>
+            <!-- 发送键：32×32 赭橙实心 = 对话页唯一实心强调；Enter 仍可发送 -->
+            <button
+              class="submit-btn"
+              @click="sendMessage"
+              :disabled="isLoading || !inputValue.trim()"
+              title="发送消息"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- 附件标签列表 -->
@@ -2350,21 +2406,20 @@ function toggleAgentSteps(msg: Message) {
         </div>
       </div>
 
-      <div v-if="!activeCommandForm" class="shortcut-hints">
-        <span class="key-tag">/ (快捷指令)</span>
-        <span class="key-tag"># (当前笔记)</span>
-        <span class="hint-text">📎 文档: .txt .md .pdf .docx .json .csv .xml .yaml</span>
-        <span v-if="showImageButton" class="hint-text">🖼️ 图片: .jpg .png .gif .webp（最大 5MB）</span>
-        <!-- 上下文容量胶囊指示器（L1 被动预警）：margin-left:auto 推到行尾 -->
-        <div
-          class="context-capsule"
-          :class="'level-' + contextLevel"
-          @click="handleContextCapsuleClick"
-          :title="contextLevel === 'normal' ? '当前对话字符数' : '点击查看建议'"
-        >
-          <span class="capsule-dot"></span>
-          <span class="capsule-text">{{ contextCharDisplay }}字<span v-if="contextWarningText" class="capsule-warning"> {{ contextWarningText }}</span></span>
-        </div>
+      <!-- 底部合规提示条（C-4 决策项）：文件类型支持 + 本地存储说明（原 shortcut-hints 行升级，emoji 改线性图标） -->
+      <div v-if="!activeCommandForm" class="composer-foot">
+        <span class="f-item">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/></svg>
+          文档 .txt .md .pdf .docx .json .csv .xml .yaml
+        </span>
+        <span v-if="showImageButton" class="f-item">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          图片 .jpg .png .gif .webp（最大 5MB）
+        </span>
+        <span class="f-item">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          数据仅存储在本地
+        </span>
       </div>
     </div>
 
@@ -2447,7 +2502,10 @@ function toggleAgentSteps(msg: Message) {
     <!-- HITL (Human-in-the-Loop) 交互面板 -->
     <div v-if="hitlRequest" class="hitl-panel">
       <div class="hitl-header">
-        <span class="hitl-icon">🔒</span>
+        <!-- 阶段7 T7-3：emoji 改线性盾形图标（无 emoji UI 约定）；详情渲染逻辑（48bb80b）零改动 -->
+        <span class="hitl-icon">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6l8-4z"/></svg>
+        </span>
         <span class="hitl-title">{{ hitlRequest.title }}</span>
       </div>
       <p class="hitl-message">{{ hitlRequest.message }}</p>
@@ -2533,7 +2591,7 @@ function toggleAgentSteps(msg: Message) {
   display: flex;
   justify-content: space-between;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   letter-spacing: 1.5px;
   text-transform: uppercase;
   margin-bottom: 28px;
@@ -2569,53 +2627,52 @@ function toggleAgentSteps(msg: Message) {
 }
 
 /*
-  新建对话按钮：幽灵 pill 形态，三态配色。
-  默认 --info 蓝（与顶部模型名 --accent、仓库 --success 形成同级的彩色焦点，避免全栏唯一灰色）；
-  hover 加 12% 蓝色 tint 底 + 实色边框；生成中（disabled）退回灰色 = 不可用。
-  曾试验移除边框（视觉更协调但按钮可供性不足），已恢复。
-  pill 内覆盖 header 的 1.5px 宽字距（该字距对中文只剩松散），纯 CSS 无 emoji。
+  新建对话 + 仓库状态（阶段7 C-2）：容器形态全部交给全局 chip 家族
+  （28px 高 / 1px --border / 圆角 7px / --panel 底，hover 描边加深），
+  scoped 仅保留状态语义：disabled 三态与仓库状态点。
+  覆盖 .status-header 的 1.5px 宽字距（该字距对中文只剩松散），纯 CSS 无 emoji。
 */
 .new-chat-tag {
-  background: none;
-  border: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
-  border-radius: var(--radius-full);
-  padding: 2px 12px;
-  color: var(--info);
-  font-size: var(--fs-sm);
-  font-family: inherit;
-  line-height: 1.4;
   letter-spacing: 0.5px;
-  cursor: pointer;
-  user-select: none;
-  transition: all 0.25s ease;
 }
 
-.new-chat-tag:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--info) 12%, transparent);
-  border-color: var(--info);
-}
-
-.new-chat-tag:disabled {
-  color: var(--muted);
-  border-color: var(--line);
+/* disabled：退灰 = 不可用；显式压掉 chip:hover 描边加深，保持 title 提示可弹出（不能 pointer-events:none） */
+.new-chat-tag:disabled,
+.new-chat-tag:disabled:hover {
+  color: var(--text-3);
+  border-color: var(--border);
+  background: var(--panel);
   cursor: not-allowed;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .vault-tag {
-  color: var(--success);
-  cursor: pointer;
-  user-select: none;
-  /* 文案已中文化，覆盖 header 的 1.5px 宽字距避免中文松散（与新建按钮一致） */
   letter-spacing: 0.5px;
+  /* 已选笔记名可能较长：限宽省略，chip 形态不撑破头部 */
+  max-width: 260px;
 }
 
-.vault-tag.disconnected {
-  color: #5f6670;
+.vault-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.vault-tag.checking {
-  color: var(--muted);
+/* 纯 CSS 状态点：ready 绿 / notready 中性灰，语义色随主题自适应 */
+.state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: background 0.18s;
+}
+
+.vault-tag.ready .state-dot {
+  background: var(--ok);
+}
+
+.vault-tag.notready .state-dot {
+  background: var(--text-3);
+  opacity: 0.55;
 }
 
 .messages {
@@ -2629,145 +2686,239 @@ function toggleAgentSteps(msg: Message) {
 
 /* 滚动条：T1-1 起由全局样式统一（原 4 处本地实现与全局基线重复，已删除） */
 
+/*
+  消息区（阶段7 T7-1 · C-3 采纳）：
+  - 用户消息 = 右对齐白底气泡（--panel 底 + 1px --border，圆角 --r-lg 且右下 4px 方向感，--shadow-1）
+  - agent 消息 = 无气泡阅读流：人格 emoji 头像悬挂左缘，正文不装箱（含 steps 面板/操作组）
+  - system 消息 = ok 色浅底虚线卡（color-mix 令牌化）
+  布局保持现有全宽消息流（D-4：布局以现有产品为准，不引入 demo 的 740px 窄栏）
+*/
 .ai-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  padding: 22px 26px;
-  border-radius: var(--radius-xl);
+  position: relative;
   color: var(--text);
-  transition: background 0.25s ease, border-color 0.25s ease;
 }
 
-/* 移除 translateY 位移：避免长列表滚动时鼠标快速移动产生抖动，仅保留背景变化 */
-.ai-card:hover {
-  background: var(--hover-bg);
+/* agent 消息容器：左缘让位给头像（28px 头像 + 12px 间距） */
+.ai-card.msg-assistant {
+  padding-left: 40px;
+}
+
+/* agent 头像：人格配置 emoji，neutral-soft 底圆角方块（用户指定人格头像替代 demo 渐变脸标） */
+.agent-avatar {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--neutral-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  user-select: none;
 }
 
 .user-card {
-  background: var(--accent-glow);
-  border: 1px solid rgba(214, 208, 196, 0.15);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg) var(--r-lg) 4px var(--r-lg);
+  padding: 11px 15px;
+  box-shadow: var(--shadow-1);
   align-self: flex-end;
-  max-width: 85%;
+  max-width: 78%;
 }
 
 .system-card {
-  background: rgba(125, 211, 168, 0.06);
-  border: 1px dashed rgba(125, 211, 168, 0.2);
+  background: color-mix(in srgb, var(--ok) 6%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--ok) 25%, transparent);
+  border-radius: var(--r-md);
+  padding: 12px 16px;
   max-width: 90%;
   font-size: 0.9em;
 }
 
+/*
+  操作组（规范 7.4）：默认隐藏，hover / 键盘聚焦（focus-within 可达性兜底，
+  与 Settings p-actions 同惯例）浮现；icon-btn 语言 = 28px 透明底方块。
+*/
 .card-tools {
   display: flex;
-  gap: 12px;
-  margin-top: 18px;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
+  gap: 4px;
+  margin-top: 10px;
+  opacity: 0;
+  transition: opacity 0.15s;
 }
 
+.ai-card:hover .card-tools,
+.ai-card:focus-within .card-tools {
+  opacity: 1;
+}
+
+/* ===== Agent 步骤面板（阶段7 T7-2）：规范 7.3 tool-card 语言 ===== */
+/* 容器：--panel 底 + 1px --border + --r-md + --shadow-1，嵌在 agent 无气泡正文流中 */
 .agent-steps-panel {
-  margin-bottom: 16px;
-  border: 1px solid rgba(120, 168, 232, 0.15);
-  border-radius: var(--radius-lg);
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
   overflow: hidden;
-  background: rgba(120, 168, 232, 0.03);
 }
 
+/* 头部：panel-2 底 + 下分隔线，点击折叠逻辑沿用 toggleAgentSteps 不变 */
 .agent-steps-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
+  gap: 9px;
+  padding: 9px 13px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border-soft);
   cursor: pointer;
   user-select: none;
-  transition: background 0.2s;
+  transition: background 0.12s;
 }
 
 .agent-steps-header:hover {
-  background: rgba(120, 168, 232, 0.06);
+  background: var(--hover);
 }
 
+/* 22px 强调浅底图标位（规范 tool-icon） */
 .agent-steps-icon {
-  font-size: var(--fs-md);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
 }
 
 .agent-steps-title {
-  flex: 1;
-  font-size: var(--fs-sm);
-  color: var(--info);
-  font-weight: 500;
-  letter-spacing: 0.3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
 }
 
+/* mono 能力标识：步骤计数（规范 tool-cap） */
+.agent-steps-cap {
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+
+/* 折叠指示：CSS 旋转箭头（替代 ▼/▶ 文本符号），.15s 状态切换动效 */
 .agent-steps-toggle {
-  font-size: var(--fs-xs);
-  color: var(--muted);
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+  transition: transform 0.15s;
 }
 
+.agent-steps-toggle.collapsed {
+  transform: rotate(-90deg);
+}
+
+/* 步骤列表：mono 行语言（规范 tool-card-body），色彩语义收敛到 role 标签 */
 .agent-steps-list {
-  padding: 10px 16px 14px;
-  border-top: 1px solid rgba(120, 168, 232, 0.08);
+  padding: 8px 13px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--text-2);
 }
 
 .agent-step-item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 5px 0;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  line-height: 1.5;
+  gap: 8px;
+  padding: 2px 0;
 }
 
-.agent-step-item.step-thinking {
-  color: var(--muted);
-  font-style: italic;
-}
-
-.agent-step-item.step-tool_call {
-  color: var(--info);
-}
-
+/* 结果行缩进：维持「调用 → 结果」的层级读感 */
 .agent-step-item.step-tool_result {
-  color: var(--success);
   padding-left: 16px;
 }
 
+/* 思考中行：斜体示弱 */
+.agent-step-item.step-thinking .step-desc {
+  font-style: italic;
+  color: var(--text-3);
+}
+
+/* 角色标签（规范 7.2 role 语言）：4px 圆角小方块，默认中性 */
+.step-role {
+  flex: none;
+  margin-top: 5px;
+  font-family: var(--sans);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--neutral-soft);
+  color: var(--text-3);
+}
+
+/* 工具类 = accent */
+.agent-step-item.step-tool_call .step-role,
+.agent-step-item.step-tool_progress .step-role {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 结果 / 回复 = ok */
+.agent-step-item.step-tool_result .step-role,
+.agent-step-item.step-hitl_response .step-role {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+/* 确认等待 = warn */
+.agent-step-item.step-hitl_request .step-role {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+}
+
+/* 错误 = danger */
+.agent-step-item.step-error .step-role {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+/* 行文本语义：仅错误/确认需要在正文强调，其余色彩由 role 标签承担 */
 .agent-step-item.step-error {
-  color: var(--error);
+  color: var(--danger);
 }
 
 .agent-step-item.step-hitl_request {
-  color: var(--warning);
+  color: var(--warn);
   font-weight: 500;
 }
 
-.agent-step-item.step-hitl_response {
-  color: var(--success);
-}
-
-/* reasoning 步骤：原生 <details> 折叠块，淡灰背景 + 斜体，与工具调用步骤视觉区分 */
+/* reasoning 步骤：原生 <details> 子折叠块，与普通行视觉区分 */
 .agent-step-item.step-reasoning {
   display: block;
-  margin: 4px 0;
+  margin: 3px 0;
   padding: 0;
-  border-radius: var(--radius-md);
-  background: rgba(120, 120, 120, 0.06);
+  border-radius: 6px;
   overflow: hidden;
 }
 
-/* summary 行：flex 布局让图标与描述对齐，去掉原生三角标记 */
+/* summary 行：flex 布局让角色标签与描述对齐，去掉原生三角标记 */
 .agent-step-details > summary {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 5px 8px;
+  gap: 8px;
+  padding: 3px 6px;
   cursor: pointer;
   user-select: none;
   list-style: none;
-  font-size: var(--fs-sm);
-  color: var(--muted);
   font-style: italic;
+  border-radius: 6px;
 }
 
 .agent-step-details > summary::-webkit-details-marker {
@@ -2775,49 +2926,48 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .agent-step-details > summary:hover {
-  background: rgba(120, 120, 120, 0.08);
+  background: var(--hover);
 }
 
-/* 推理思考链全文：pre-wrap 保留换行，限制最大高度避免过长刷屏 */
+/* 推理思考链全文：pre-wrap 保留换行，中性浅底圆角块 + 限高防刷屏 */
 .reasoning-content {
-  padding: 8px 12px 10px 28px;
-  font-size: var(--fs-xs);
-  color: var(--muted);
+  margin: 2px 0 4px 0;
+  padding: 6px 10px;
+  background: var(--neutral-soft);
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--text-3);
   font-style: italic;
-  line-height: 1.6;
+  line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 320px;
   overflow-y: auto;
-  border-top: 1px solid rgba(120, 120, 120, 0.1);
-}
-
-.step-icon {
-  flex-shrink: 0;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
 }
 
 .step-desc {
   word-break: break-all;
 }
 
+/* 操作组按钮：icon-btn 语言（规范 4.2），功能语义通过 title 提示传达 */
 .tool-btn {
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--muted);
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
   cursor: pointer;
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  transition: all 0.25s ease;
+  padding: 0;
+  border-radius: 6px;
+  transition: background 0.12s, color 0.12s;
 }
 
 .tool-btn:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-glow);
+  background: var(--hover);
+  color: var(--text);
 }
 
 :deep(.markdown-body) {
@@ -2838,7 +2988,7 @@ function toggleAgentSteps(msg: Message) {
   padding: 16px;
   border-radius: var(--radius-lg);
   overflow-x: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
 }
 
 /* ===== 代码块容器：语言标签 + 复制按钮（fence rule 生成，方案 C-⑤） ===== */
@@ -2892,9 +3042,9 @@ function toggleAgentSteps(msg: Message) {
 :deep(.markdown-body .md-mermaid) {
   margin: 12px 0;
   padding: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--card-bg);
+  background: var(--panel);
   overflow-x: auto;
 }
 
@@ -2914,13 +3064,13 @@ function toggleAgentSteps(msg: Message) {
   border-radius: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-sm);
 }
 
 /* 渲染失败的图表：警示边框提示用户源码有语法问题 */
 :deep(.markdown-body .md-mermaid.md-mermaid-error) {
-  border-color: var(--warning);
+  border-color: var(--warn);
 }
 
 /* highlight.js 代码块：使用主题自带的深色背景与文字色（github-dark） */
@@ -2995,7 +3145,7 @@ function toggleAgentSteps(msg: Message) {
 
 :deep(.markdown-body th),
 :deep(.markdown-body td) {
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   padding: 8px 12px;
   text-align: left;
   white-space: nowrap;
@@ -3011,7 +3161,7 @@ function toggleAgentSteps(msg: Message) {
 }
 
 :deep(.markdown-body tbody tr:hover) {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 /* ===== 标题样式 ===== */
@@ -3030,13 +3180,13 @@ function toggleAgentSteps(msg: Message) {
 :deep(.markdown-body h1) {
   font-size: 1.5em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 :deep(.markdown-body h2) {
   font-size: 1.3em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
 }
 
 :deep(.markdown-body h3) {
@@ -3049,12 +3199,12 @@ function toggleAgentSteps(msg: Message) {
 
 :deep(.markdown-body h5) {
   font-size: 0.9em;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 :deep(.markdown-body h6) {
   font-size: 0.85em;
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 :deep(.markdown-body h1:first-child,
@@ -3088,7 +3238,7 @@ function toggleAgentSteps(msg: Message) {
   padding: 8px 14px;
   border-left: 3px solid var(--accent);
   background: var(--soft);
-  color: var(--muted);
+  color: var(--text-2);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 
@@ -3106,7 +3256,7 @@ function toggleAgentSteps(msg: Message) {
 /* ===== 分割线样式 ===== */
 :deep(.markdown-body hr) {
   border: none;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   margin: 16px 0;
 }
 
@@ -3132,11 +3282,11 @@ function toggleAgentSteps(msg: Message) {
   left: 0;
   margin-bottom: 10px;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   width: 320px;
   z-index: var(--z-dropdown);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-3);
   overflow: hidden;
 }
 
@@ -3146,14 +3296,14 @@ function toggleAgentSteps(msg: Message) {
   align-items: center;
   gap: 12px;
   cursor: pointer;
-  color: var(--muted);
+  color: var(--text-2);
   font-size: var(--fs-base);
   transition: all 0.2s;
 }
 
 .suggestion-item:hover,
 .suggestion-item.active {
-  background: var(--accent-glow);
+  background: var(--accent-soft);
   color: var(--text);
 }
 
@@ -3161,52 +3311,84 @@ function toggleAgentSteps(msg: Message) {
   font-size: var(--fs-md);
 }
 
-/* 输入行内的 textarea：去掉自身边框和背景，由外壳 .input-row 统一控制 */
-.input-row .input-field {
-  flex: 1;
-  min-width: 0;
+/* ===== 输入区 composer（阶段7 T7-4）：三段式容器 = 引用 chip 行 + textarea + 操作条 ===== */
+.composer {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  transition: border-color 0.15s;
+}
+
+/* 聚焦态：描边加深（替代旧的左侧 3px 强调条 + 边框变色方案） */
+.composer:focus-within {
+  border-color: var(--text-3);
+}
+
+/* 引用 chip 行（已确认决策项）：已选对话笔记时显示 */
+.composer-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  background: var(--chip-bg);
+  border: 1px solid var(--border-soft);
+  padding: 3px 9px;
+  border-radius: 99px;
+  max-width: 100%;
+}
+
+/* 强调色小圆点：引用态视觉锚点（规范 ctx-chip） */
+.ctx-chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.ctx-chip-remove {
+  display: flex;
+  align-items: center;
   border: none;
   background: transparent;
-  border-left: none;
-  padding-left: 6px;
+  color: var(--text-3);
+  cursor: pointer;
+  padding: 0;
+  border-radius: 50%;
+  transition: color 0.12s;
 }
 
-.input-row .input-field:hover,
-.input-row .input-field:focus {
-  background: transparent;
-  border-color: transparent;
-  border-left-color: transparent;
+.ctx-chip-remove:hover {
+  color: var(--danger);
 }
 
+/* textarea：透明嵌入 composer，外观由容器统管（原 --input-bg 描边 + 左侧强调条方案废弃） */
 .input-field {
   width: 100%;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-left: 3px solid var(--accent);
-  padding: 16px 18px;
+  background: transparent;
+  border: none;
+  padding: 12px 16px 6px;
   color: var(--text);
   outline: none;
-  font-size: var(--fs-md);
-  line-height: 1.5;
+  font-size: 14.5px;
+  line-height: 1.6;
   box-sizing: border-box;
-  transition: all 0.25s ease;
   resize: none;
   overflow-y: hidden;
   min-height: 54px;
   /* 兜底最大高度，配合 adjustTextareaHeight 的 6 行限制；inline height 会动态覆盖 */
   max-height: 240px;
-  border-radius: var(--radius-lg);
   font-family: inherit;
-}
-
-.input-field:hover {
-  background: var(--hover-bg);
-  border-color: var(--line);
-}
-
-.input-field:focus {
-  background: var(--hover-bg);
-  border-color: var(--accent);
 }
 
 .input-field:disabled {
@@ -3215,130 +3397,204 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .input-field::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
-.shortcut-hints {
+/* 操作条：附件/图片按钮 + kbd 提示 + 上下文胶囊 + 字数统计 + 发送键 */
+.composer-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 12px;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 10px;
 }
 
-.key-tag {
-  font-size: var(--fs-xs);
-  padding: 3px 8px;
-  background: var(--chip-bg);
-  color: var(--muted);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-}
-
-.hint-text {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  align-self: center;
-}
-
-/* 提交按钮：输入框内部右侧，与附件按钮风格协调 */
-.submit-btn {
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
+/* 附件/图片按钮：icon-btn 语言，30px 透明底 */
+.attachment-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: var(--radius-lg);
+  border-radius: 6px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text-3);
   cursor: pointer;
-  transition: all 0.2s;
-  margin: 9px 10px 9px 4px;
+  padding: 0;
+  transition: background 0.12s, color 0.12s;
 }
 
-.submit-btn:hover:not(:disabled) {
-  color: var(--accent);
-  background: var(--bg-tertiary);
+.attachment-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
 }
 
-.submit-btn:disabled {
-  opacity: 0.3;
+.attachment-btn:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-/* 上下文容量胶囊指示器（L1 被动预警）：内嵌在 shortcut-hints 行尾 */
+/* kbd 快捷提示行（规范 5.3 键帽语言） */
+.composer-hint {
+  margin-left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.composer-hint kbd {
+  font-family: var(--mono);
+  background: var(--kbd-bg);
+  border: 1px solid var(--border-soft);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+
+.composer-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 字数统计：mono 数字，min-width 防止位数增长时发送键位移 */
+.char-count {
+  font-size: 11px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  min-width: 38px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 发送键（规范 4.2）：32×32 赭橙实心圆角 9px = 对话页唯一实心强调 */
+.submit-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s;
+  box-shadow: 0 1px 3px rgba(var(--accent-rgb), 0.35);
+}
+
+.submit-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.submit-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 上下文容量胶囊指示器（T7-5）：嵌入 composer 操作条行尾，三级语义 = normal 中性 / notice warn / warning danger */
 .context-capsule {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: auto;
   padding: 3px 10px;
   border-radius: 999px;
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-2);
   background: var(--chip-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   cursor: default;
-  transition: all 0.25s ease;
+  transition: border-color 0.18s, background 0.18s;
   user-select: none;
 }
 
-/* 纯 CSS 圆点指示器，颜色随级别变化（替代 emoji） */
+/* 纯 CSS 圆点指示器，颜色随级别变化 */
 .capsule-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--text-3);
   flex-shrink: 0;
-  transition: all 0.25s ease;
+  transition: background 0.18s;
 }
 
-/* normal 级别：灰点，不可点击 */
+/* normal 级别：半透明灰点，不可点击 */
 .context-capsule.level-normal {
   cursor: default;
 }
 
 .context-capsule.level-normal .capsule-dot {
-  background: var(--muted);
   opacity: 0.5;
 }
 
-/* notice 级别：深色点，可点击查看建议 */
+/* notice 级别：warn 琥珀点（--warn 别名映射），可点击查看建议 */
 .context-capsule.level-notice {
-  color: var(--text);
-  border-color: var(--muted);
   cursor: pointer;
 }
 
 .context-capsule.level-notice .capsule-dot {
-  background: var(--text);
+  background: var(--warn);
 }
 
 .context-capsule.level-notice:hover {
-  background: var(--bg-tertiary);
+  background: var(--hover);
 }
 
-/* warning 级别：accent 色点 + 脉动 + 边框警示 */
+/* warning 级别：danger 点 + 脉动 + 描边警示（旧 accent 方案废弃，避免与赭橙强调语义混淆） */
 .context-capsule.level-warning {
-  color: var(--text);
   font-weight: 600;
-  border-color: var(--accent);
-  border-width: 1.5px;
+  border-color: var(--danger);
   cursor: pointer;
 }
 
 .context-capsule.level-warning .capsule-dot {
-  background: var(--accent);
+  background: var(--danger);
   animation: dot-pulse 1.5s ease-in-out infinite;
 }
 
 .context-capsule.level-warning:hover {
-  background: var(--bg-tertiary);
+  background: var(--hover);
 }
 
+/* 建议文案：notice = warn / warning = danger */
 .capsule-warning {
-  color: var(--accent);
+  color: var(--warn);
+}
+
+.context-capsule.level-warning .capsule-warning {
+  color: var(--danger);
+}
+
+/* 底部合规提示条（C-4）：居中弱化排版，弱于主内容两个层级 */
+.composer-foot {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.composer-foot .f-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.composer-foot svg {
+  opacity: 0.7;
+  flex: none;
 }
 
 @keyframes dot-pulse {
@@ -3348,8 +3604,8 @@ function toggleAgentSteps(msg: Message) {
 
 /* 多变量结构化表单 */
 .command-form {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-lg);
   padding: 16px 18px;
@@ -3371,7 +3627,7 @@ function toggleAgentSteps(msg: Message) {
 .command-form-cancel {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -3396,13 +3652,13 @@ function toggleAgentSteps(msg: Message) {
 
 .command-form-label {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .command-form-input {
   width: 100%;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 8px 12px;
   color: var(--text);
@@ -3417,7 +3673,7 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .command-form-input::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .command-form-actions {
@@ -3444,8 +3700,8 @@ function toggleAgentSteps(msg: Message) {
 .command-form-cancel-btn {
   padding: 6px 16px;
   background: var(--chip-bg);
-  color: var(--muted);
-  border: 1px solid var(--line);
+  color: var(--text-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   font-size: var(--fs-sm);
   cursor: pointer;
@@ -3454,13 +3710,13 @@ function toggleAgentSteps(msg: Message) {
 
 .command-form-cancel-btn:hover {
   color: var(--text);
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 /* 指令建议描述 */
 .suggestion-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   margin-left: auto;
   max-width: 120px;
   overflow: hidden;
@@ -3500,13 +3756,13 @@ function toggleAgentSteps(msg: Message) {
   left: 0;
   margin-top: 8px;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   padding: 6px;
   min-width: 200px;
   z-index: var(--z-dropdown);
   backdrop-filter: blur(10px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-3);
   max-height: 280px;
   overflow-y: auto;
 }
@@ -3515,18 +3771,18 @@ function toggleAgentSteps(msg: Message) {
   padding: 10px 14px;
   border-radius: var(--radius-md);
   cursor: pointer;
-  color: var(--muted);
+  color: var(--text-2);
   transition: all 0.2s;
   font-size: var(--fs-base);
 }
 
 .model-option:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
   color: var(--text);
 }
 
 .model-option.active {
-  background: var(--accent-glow);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -3546,26 +3802,27 @@ function toggleAgentSteps(msg: Message) {
 
 .modal {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   padding: 32px;
-  border-radius: var(--radius-xl);
+  border-radius: var(--r-lg);
   width: 400px;
   color: var(--text);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-3);
 }
 
 .modal h3 {
   margin-top: 0;
   margin-bottom: 20px;
-  color: var(--accent);
+  /* 标题对齐全局 modal 家族语言（--text 次强，弱于正文的强调色标题旧方案） */
+  color: var(--text);
   font-weight: 500;
   font-size: var(--fs-lg);
 }
 
 .modal-input {
   width: 100%;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   padding: 12px 14px;
   color: var(--text);
   border-radius: var(--radius-lg);
@@ -3589,7 +3846,7 @@ function toggleAgentSteps(msg: Message) {
   padding: 10px 18px;
   border-radius: var(--radius-md);
   cursor: pointer;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
   transition: all 0.2s;
@@ -3599,7 +3856,8 @@ function toggleAgentSteps(msg: Message) {
 .modal-actions .btn-confirm {
   background: var(--accent);
   border: none;
-  color: var(--bg);
+  /* 家族语言：accent 实底白字（--bg 在暗色主题下近黑，橙底对比不足） */
+  color: #fff;
   font-weight: 500;
 }
 
@@ -3608,7 +3866,7 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .modal-actions .btn-cancel:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .toast {
@@ -3617,23 +3875,23 @@ function toggleAgentSteps(msg: Message) {
   left: 50%;
   transform: translateX(-50%);
   background: var(--toast-bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   padding: 12px 22px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--r-md);
   color: var(--text);
   z-index: var(--z-toast);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-3);
   display: flex;
   align-items: center;
   animation: slideUp 0.3s ease;
 }
 
 .toast.success {
-  border-left: 3px solid var(--success);
+  border-left: 3px solid var(--ok);
 }
 
 .toast.error {
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--danger);
 }
 
 @keyframes slideUp {
@@ -3648,6 +3906,8 @@ function toggleAgentSteps(msg: Message) {
 }
 
 /* HITL (Human-in-the-Loop) 交互面板 */
+/* 外框令牌化（阶段7 T7-3）：danger 描边 color-mix 化、圆角/阴影接新令牌；
+   面板内部 details 分块渲染逻辑与样式结构不动（48bb80b 契约） */
 .hitl-panel {
   position: absolute;
   right: 28px;
@@ -3655,12 +3915,12 @@ function toggleAgentSteps(msg: Message) {
   min-width: 320px;
   max-width: 420px;
   background: var(--panel);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
+  border-radius: var(--r-lg);
   padding: 20px;
   z-index: var(--z-modal-high);
   backdrop-filter: blur(12px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-3);
   animation: hitl-slide-in 0.25s ease-out;
 }
 
@@ -3682,8 +3942,11 @@ function toggleAgentSteps(msg: Message) {
   margin-bottom: 12px;
 }
 
+/* 盾形图标位：warn 琥珀色（等待确认语义） */
 .hitl-icon {
-  font-size: var(--fs-xl);
+  display: flex;
+  align-items: center;
+  color: var(--warn);
 }
 
 .hitl-title {
@@ -3695,7 +3958,7 @@ function toggleAgentSteps(msg: Message) {
 
 .hitl-message {
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.6;
   margin: 0 0 16px 0;
 }
@@ -3703,29 +3966,29 @@ function toggleAgentSteps(msg: Message) {
 /* ===== 结构化详情块（方案②）：原文红调 / 新文绿调，内容按 markdown 渲染 ===== */
 .hitl-detail {
   margin: 0 0 12px 0;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--muted);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--text-2);
   border-radius: var(--radius-lg);
-  background: var(--bg-tertiary);
+  background: var(--panel-2);
   overflow: hidden; /* 子内容不盖住容器圆角 */
 }
 
 /* 语义色调：removed 红（原内容）/ added 绿（新内容），变量两主题自适应 */
 .hitl-detail--removed {
-  border-left-color: var(--error);
+  border-left-color: var(--danger);
   background: var(--error-bg);
 }
 
 .hitl-detail--added {
-  border-left-color: var(--success);
+  border-left-color: var(--ok);
   background: var(--success-bg);
 }
 
 .hitl-detail-label {
   font-size: var(--fs-xs);
-  color: var(--muted);
+  color: var(--text-2);
   padding: 6px 12px;
-  border-bottom: 1px dashed var(--line);
+  border-bottom: 1px dashed var(--border);
   letter-spacing: 0.5px;
 }
 
@@ -3760,8 +4023,8 @@ function toggleAgentSteps(msg: Message) {
 
 .hitl-input {
   width: 100%;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 10px 14px;
   color: var(--text);
@@ -3777,7 +4040,7 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .hitl-input::placeholder {
-  color: var(--muted);
+  color: var(--text-2);
 }
 
 .hitl-options {
@@ -3791,8 +4054,8 @@ function toggleAgentSteps(msg: Message) {
   width: 100%;
   text-align: left;
   padding: 10px 14px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   color: var(--text);
   font-size: var(--fs-base);
@@ -3803,12 +4066,12 @@ function toggleAgentSteps(msg: Message) {
 
 .hitl-option:hover {
   border-color: var(--accent);
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .hitl-option.active {
   border-color: var(--accent);
-  background: var(--accent-glow);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -3837,8 +4100,8 @@ function toggleAgentSteps(msg: Message) {
 .hitl-reject {
   padding: 8px 20px;
   background: var(--chip-bg);
-  color: var(--muted);
-  border: 1px solid var(--line);
+  color: var(--text-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   font-size: var(--fs-base);
   cursor: pointer;
@@ -3847,9 +4110,9 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .hitl-reject:hover {
-  color: var(--error);
-  border-color: rgba(239, 68, 68, 0.3);
-  background: rgba(239, 68, 68, 0.08);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 .progress-indicator {
@@ -3860,14 +4123,15 @@ function toggleAgentSteps(msg: Message) {
   align-items: center;
   gap: 10px;
   padding: 10px 16px;
-  background: var(--card-bg);
-  border-radius: var(--radius-full);
-  border: 1px solid var(--card-border);
-  color: var(--muted);
+  background: var(--panel);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-3);
   font-size: var(--fs-sm);
   letter-spacing: 0.3px;
   z-index: var(--z-modal-high);
   backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-3);
   /* 平滑过渡位置变化，HITL 弹出/关闭时进度气泡左右切换更柔和 */
   transition: right 0.25s ease, left 0.25s ease;
 }
@@ -3883,10 +4147,10 @@ function toggleAgentSteps(msg: Message) {
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--line);
+  border-radius: 999px;
+  border: 1px solid var(--border);
   background: var(--chip-bg);
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-sm);
   cursor: pointer;
   transition: all 0.2s ease;
@@ -3894,16 +4158,16 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .progress-indicator .stop-btn:hover {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: rgba(239, 68, 68, 0.3);
-  color: var(--error);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
 }
 
 .progress-spinner {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 1.5px solid var(--line);
+  border: 1.5px solid var(--border);
   border-top-color: var(--accent);
   animation: spin 0.8s linear infinite;
 }
@@ -3938,86 +4202,18 @@ function toggleAgentSteps(msg: Message) {
   color: #f3f4f6;
 }
 
+/* 旧亮色特判块（.ai-card/.user-card 三条）已删除（阶段7 T7-1）：
+   消息区容器/气泡改由令牌驱动（--panel/--border 两主题自适应），
+   亮色 rgba 硬编码覆盖会压过新样式（源码靠后 + 特异性更高）导致气泡发灰。
+   输入区/进度条的旧特判块归批次 D/E 处理。 */
 
-:root[data-theme="light"] .ai-card {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.03);
-}
+/* 旧亮色特判块（input-field/input-row/key-tag 十条）已删除（阶段7 T7-4）：
+   输入区重构为 composer 令牌方案，两主题自适应；
+   亮色 rgba 硬编码覆盖源码靠后 + 特异性更高，会压过新样式（消息区同教训）。
+   下方进度条特判块（含一条 ::root 双冒号笔误的失效规则）归批次 E 清理。 */
 
-:root[data-theme="light"] .ai-card:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .user-card {
-  background: var(--accent-glow);
-  border: 1px solid rgba(140, 123, 103, 0.15);
-}
-
-:root[data-theme="light"] .input-field {
-  background: rgba(0, 0, 0, 0.03);
-  border: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-:root[data-theme="light"] .input-field:hover {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-:root[data-theme="light"] .input-field:focus {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-/* 亮色模式下输入行容器样式 */
-:root[data-theme="light"] .input-row {
-  background: rgba(0, 0, 0, 0.03);
-  border: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-:root[data-theme="light"] .input-row:hover {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-:root[data-theme="light"] .input-row:focus-within {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-/* 亮色模式下输入行内 textarea 保持透明，由容器统一控制背景 */
-:root[data-theme="light"] .input-row .input-field {
-  background: transparent;
-  border-color: transparent;
-}
-
-:root[data-theme="light"] .input-row .input-field:hover,
-:root[data-theme="light"] .input-row .input-field:focus {
-  background: transparent;
-  border-color: transparent;
-}
-
-:root[data-theme="light"] .key-tag {
-  background: rgba(0, 0, 0, 0.03);
-  border: 1px solid rgba(0, 0, 0, 0.04);
-}
-
-::root[data-theme="light"] .progress-indicator {
-  background: rgba(0, 0, 0, 0.04);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-
-:root[data-theme="light"] .progress-indicator .stop-btn {
-  border-color: rgba(0, 0, 0, 0.1);
-  background: rgba(0, 0, 0, 0.04);
-  color: rgba(0, 0, 0, 0.5);
-}
-
-:root[data-theme="light"] .progress-indicator .stop-btn:hover {
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.25);
-  color: #dc2626;
-}
-
-:root[data-theme="light"] .progress-spinner {
-  border-color: rgba(0, 0, 0, 0.08);
-  border-top-color: var(--accent);
-}
+/* 旧亮色特判块（progress-indicator 五条，含一条 ::root 双冒号笔误的从未生效规则）已删除（阶段7 批次E）：
+   基础样式已令牌化，两主题自适应 */
 
 /* 笔记选择侧边栏 */
 .note-sidebar-overlay {
@@ -4065,7 +4261,7 @@ function toggleAgentSteps(msg: Message) {
 .note-sidebar-back {
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--text-2);
   cursor: pointer;
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -4076,7 +4272,7 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .note-sidebar-back:hover {
-  background: var(--bg-hover);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -4086,7 +4282,7 @@ function toggleAgentSteps(msg: Message) {
   gap: 2px;
   padding: 6px 16px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   white-space: nowrap;
@@ -4103,11 +4299,11 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .breadcrumb-item:hover {
-  background: var(--bg-hover);
+  background: var(--hover);
 }
 
 .breadcrumb-sep {
-  color: var(--text-tertiary);
+  color: var(--text-3);
   margin: 0 1px;
 }
 
@@ -4162,12 +4358,13 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .note-sidebar-item:hover {
-  background: var(--bg-hover);
+  background: var(--hover);
 }
 
+/* 选中项：旧 indigo rgba 硬编码改为 accent 令牌 color-mix（随主题/强调色自适应） */
 .note-sidebar-item.selected {
-  background: rgba(99, 102, 241, 0.15);
-  border: 1px solid rgba(99, 102, 241, 0.3);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .note-item-title {
@@ -4184,7 +4381,7 @@ function toggleAgentSteps(msg: Message) {
 .note-item-path {
   display: block;
   font-size: var(--fs-sm);
-  color: var(--text-tertiary);
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4193,7 +4390,7 @@ function toggleAgentSteps(msg: Message) {
 .note-sidebar-empty {
   text-align: center;
   padding: 40px 16px;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   font-size: var(--fs-base);
 }
 
@@ -4207,7 +4404,7 @@ function toggleAgentSteps(msg: Message) {
 
 .selected-note-info {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4216,7 +4413,7 @@ function toggleAgentSteps(msg: Message) {
 
 .btn-deselect {
   font-size: var(--fs-sm);
-  color: var(--text-tertiary);
+  color: var(--text-3);
   background: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -4227,70 +4424,17 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .btn-deselect:hover {
-  color: var(--muted);
-  border-color: var(--text-tertiary);
+  color: var(--text-2);
+  border-color: var(--text-3);
 }
 
-/* Vault 状态标签样式 */
-.vault-tag.ready {
-  color: var(--success);
-}
-
-.vault-tag.notready {
-  color: var(--warning);
-}
+/* Vault 状态文字色规则已删除（阶段7 批次A）：
+   旧 ready=绿字 / notready=琥珀字 与新 chip 设计的状态点信号冲突
+   （notready 灰点 + 琥珀字混杂）；统一收敛为「状态点带色、文字中性 chip 默认」 */
 
 /* ========== 附件相关样式 ========== */
-
-/* 输入行容器：充当输入框外壳，附件按钮和 textarea 内嵌其中 */
-.input-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 0;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius-lg);
-  transition: all 0.25s ease;
-  min-height: 54px;
-}
-
-.input-row:hover {
-  background: var(--hover-bg);
-  border-color: var(--line);
-}
-
-.input-row:focus-within {
-  background: var(--hover-bg);
-  border-color: var(--accent);
-}
-
-/* 附件按钮：内嵌在输入框左侧，无边框透明风格 */
-.attachment-btn {
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: all 0.2s;
-  margin: 9px 0 9px 10px;
-}
-
-.attachment-btn:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--bg-tertiary);
-}
-
-.attachment-btn:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
+/* 旧 .input-row 外壳 / .attachment-btn 基础块已删除（阶段7 T7-4）：
+   composer 容器与按钮样式统一收敛至「输入区 composer」段，避免双定义漂移 */
 
 /* 附件标签列表 */
 .attachment-tags {
@@ -4309,10 +4453,10 @@ function toggleAgentSteps(msg: Message) {
   gap: 4px;
   padding: 3px 8px;
   border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
+  background: var(--panel-2);
   border: 1px solid var(--border);
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   max-width: 180px;
   transition: all 0.2s;
 }
@@ -4323,8 +4467,8 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .attachment-tag--error {
-  border-color: var(--error);
-  color: var(--error);
+  border-color: var(--danger);
+  color: var(--danger);
   opacity: 0.8;
 }
 
@@ -4342,7 +4486,7 @@ function toggleAgentSteps(msg: Message) {
 
 .attachment-tag-size {
   flex-shrink: 0;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   font-size: var(--fs-xs);
 }
 
@@ -4360,11 +4504,6 @@ function toggleAgentSteps(msg: Message) {
   flex-shrink: 0;
 }
 
-/* 图片上传按钮（与普通附件按钮样式一致，可微调） */
-.attachment-btn--image {
-  /* 继承 .attachment-btn 样式 */
-}
-
 .attachment-tag-remove {
   flex-shrink: 0;
   display: flex;
@@ -4374,7 +4513,7 @@ function toggleAgentSteps(msg: Message) {
   height: 14px;
   border: none;
   background: none;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   cursor: pointer;
   border-radius: 50%;
   padding: 0;
@@ -4382,7 +4521,7 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .attachment-tag-remove:hover {
-  color: var(--error);
+  color: var(--danger);
   background: rgba(231, 76, 60, 0.1);
 }
 
@@ -4393,7 +4532,7 @@ function toggleAgentSteps(msg: Message) {
   gap: 4px;
   margin-bottom: 8px;
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .msg-attachment-item {
@@ -4401,10 +4540,10 @@ function toggleAgentSteps(msg: Message) {
   align-items: center;
   gap: 4px;
   padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.06);
+  border-radius: var(--r-sm);
+  background: var(--neutral-soft);
   font-size: var(--fs-sm);
-  color: var(--text-tertiary);
+  color: var(--text-3);
 }
 
 .msg-attachment-icon {

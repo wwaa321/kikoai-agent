@@ -167,13 +167,32 @@
 > - C-3 消息区：agent 无气泡流式正文 + tool-card 卡片语言 + hover 操作组——工具卡片样式采纳程度？
 > - C-4 输入区：底部合规提示条（文件类型支持/本地存储说明）是否采纳？
 
-- [ ] T7-1 消息区视觉：用户消息右对齐白底气泡（圆角 14px 右下 4px）、agent 区头像渐变 + 无气泡正文、日期分隔胶囊
-- [ ] T7-2 agent steps / 工具调用卡片：规范 tool-card 结构（图标 + 工具名 + mono 能力标识 + 状态徽章，头部可折叠）——映射现有 AgentStep 渲染
-- [ ] T7-3 HITL 面板：保持结构化 details 分块渲染（红调原文/绿调替换），外框接入新令牌 ⚠️ 不得破坏 48bb80b 的渲染逻辑
-- [ ] T7-4 输入区 composer：圆角 14px + `--shadow-2`、引用 chip、kbd 提示行、字数统计、发送键（32×32 赭橙实心，唯一实心强调）
-- [ ] T7-5 上下文长度指示器：三级胶囊语言按规范（`--ok`/`--warn`/`--danger` 别名映射）
-- [ ] T7-6 保留功能全数验证：图片附件（视觉工具条件显示）、流式渲染、mermaid 懒加载 + 主题重绘、markdown 代码块黑底 + 复制按钮、渲染缓存
-- [ ] T7-7 验证：build + 完整对话回归（流式/HITL/附件/快捷指令/引用笔记/上下文指示器/主题切换 mermaid 重绘）
+**用户决策（2026-09-30）：**
+- **C-2**：现有头部元素齐全，仅调整「仓库状态 + 新对话」按钮样式为 chip 语言，头部其余元素不动
+- **C-3**：采纳；与现有设计出入大、改动难度大的项可暂缓
+- **C-4**：采纳
+- **Agent 头像**：显示人格配置的 emoji 头像（替代 demo 渐变脸标）
+- **日期分隔胶囊**：跳过——Message 数据契约无时间戳字段，历史对话亦无，实现需动持久化结构 + 旧数据兼容，超出纯视觉改造范围（同 HistoryView conv-preview 先例，不造数据）
+- **引用 chip**：采纳「输入区内 chip」形式——已选对话笔记时显示「已引用 · 笔记名」chip（复用 selectedNotePath + deselectConversationNote，零逻辑新增）；demo 的用户气泡内 quote-ref 需解析消息文本，跳过
+- **布局**：按 D-4「布局以现有产品为准」，保持全宽消息流，不引入 demo 740px 居中窄栏
+
+- [x] T7-1 消息区视觉：用户消息右对齐白底气泡（圆角 14px 右下 4px）、agent 区人格 emoji 头像 + 无气泡正文、日期分隔胶囊（跳过，见决策记录）
+- [x] T7-2 agent steps / 工具调用卡片：规范 tool-card 结构（图标 + 工具名 + mono 能力标识 + 状态徽章，头部可折叠）——映射现有 AgentStep 渲染
+- [x] T7-3 HITL 面板：保持结构化 details 分块渲染（红调原文/绿调替换），外框接入新令牌 ⚠️ 不得破坏 48bb80b 的渲染逻辑
+- [x] T7-4 输入区 composer：圆角 14px + `--shadow-2`、引用 chip、kbd 提示行、字数统计、发送键（32×32 赭橙实心，唯一实心强调）
+- [x] T7-5 上下文长度指示器：三级胶囊语言按规范（`--ok`/`--warn`/`--danger` 别名映射）
+- [x] T7-6 保留功能全数验证：图片附件（视觉工具条件显示）、流式渲染、mermaid 懒加载 + 主题重绘、markdown 代码块黑底 + 复制按钮、渲染缓存（逻辑层零改动确认；运行时回归并入手动验收）
+- [x] T7-7 验证：build + 完整对话回归（流式/HITL/附件/快捷指令/引用笔记/上下文指示器/主题切换 mermaid 重绘；vue-tsc + vite build 已过，运行时回归并入手动验收）
+
+**阶段7 执行补充记录（2026-09-30，分 5 批执行，每批停顿汇报）：**
+- **批次A·头部（C-2）**：new-chat-tag 接全局 `chip btn-new`（+ 号改线性 SVG，disabled 态保留 title 可弹出故不用 pointer-events:none）；vault-tag 接 `chip` + 6px 纯 CSS 状态点（ready=`--ok`/notready=中性灰，替代文字圆点符），长笔记名 max-width 260px 省略；尾部 `.vault-tag.ready/.notready` 文字色规则删除（灰点+琥珀字信号混杂，收敛为「点带色、字中性」）；`.disconnected/.checking` 死样式清理
+- **批次B·消息区（T7-1）**：`.ai-card` 基座拆解——用户消息右对齐白底气泡（`--panel`+1px `--border`+`--r-lg` 右下 4px+`--shadow-1`+max-width 78%）、agent 消息无气泡阅读流（28px 人格 emoji 头像 absolute 悬挂左缘，`msg-assistant` 左 padding 40px）、system 卡 ok 色 color-mix 浅底虚线；操作组转 hover/focus-within 浮现 icon-btn（复制/保存到当前笔记/另存为新笔记，title 保留功能语义）；消息附件 chip 令牌化。**关键教训**：样式表尾部藏有 T0 遗留 `:root[data-theme="light"] .ai-card/.user-card` 特判块（源码靠后+特异性更高），压过新样式导致「气泡不白/agent 灰气泡」，已删除并留注释防回填
+- **批次C·Agent steps 工具卡（T7-2）**：面板重绘规范 tool-card（`--panel` 底+`--r-md`+`--shadow-1`，头部=22px 强调浅底终端图标+标题 600+mono `N steps` 标识+CSS 旋转箭头折叠指示）；步骤行 mono 行语言，emoji 图标→role 角色标签（思考/工具/结果/正文/确认/回复/错误，工具=accent、结果/回复=ok-soft、确认=warn、错误=danger），行文本默认中性仅错误/确认强调；`getStepIcon` 删除→`getStepRoleLabel`；`toggleAgentSteps`/`_stepsExpanded`/reasoning `<details>`/真流式 reasoning_delta 路径零改动
+- **批次D·输入区（T7-4/T7-5/C-4）**：composer 三段式（引用 chip 行→透明 textarea→操作条），`--r-lg`+`--shadow-2`+focus-within 描边加深（旧「左侧 3px 强调条+`--input-bg`」方案废弃）；发送键 32×32 accent 实心圆角 9px+`rgba(var(--accent-rgb),.35)` 阴影，纸飞机→上箭头；kbd 提示 `/` 快捷指令 · `#` 引用笔记（`--kbd-bg` 键帽）；字数统计 mono + min-width 防位移；合规条三 item（文档/图片条件显示/本地存储，emoji→线性 SVG）居中弱化排版；上下文胶囊移操作条行尾，warning 级从旧 accent 改 `--danger` 点+脉动+描边（避免与赭橙强调语义混淆）；旧 `.input-row` 外壳/`.attachment-btn` 旧块/空壳 `.attachment-btn--image`/亮色特判十条删除；`document.querySelector('.input-field')` JS 引用靠保留类名兼容
+- **批次E·HITL+周边（T7-3）**：hitl-panel 外框令牌化（danger 描边 color-mix 25%+`--r-lg`+`--shadow-3`，🔒→warn 色线性盾形 SVG，reject 按钮 hover 同步 color-mix 化）；details 分块渲染逻辑（48bb80b）零改动；progress-indicator 基础样式令牌化（`--panel`+999px+`--shadow-3`，stop-btn hover danger color-mix）+ 亮色特判五条删除（含一条 `::root` 双冒号笔误的从未生效规则）；note-sidebar 选中项 indigo rgba→accent-soft+color-mix；model-dropdown/suggestions-popup/modal/toast 四弹层阴影接 `--shadow-3`、radius 接 `--r-md`/`--r-lg`，modal 标题 `--accent`→`--text`、btn-confirm 文字 `--bg`→`#fff`（对齐全局家族语言）
+- **别名精确等值替换（零视觉变化）**：`--muted`→`--text-2`（注意映射目标是 text-2 非 text-3）、`--line`→`--border`、`--bg-hover`/`--hover-bg`→`--hover`、`--bg-tertiary`→`--panel-2`、`--text-tertiary`→`--text-3`、`--card-bg`→`--panel`、`--card-border`→`--border`、`--input-bg`→`--chip-bg`、`--input-border`→`--border`、`--accent-glow`→`--accent-soft`、`--success`→`--ok`、`--error`→`--danger`、`--warning`→`--warn`；legacy `--radius-*` 为独立常量（xs3/sm4/md6/lg12/xl16）非别名，为不动视觉本轮不迁移，留阶段8统一评审
+- **验证**：vue-tsc 无错误 + vite build 通过（26.55s）；产物 CSS 抽查通过（agent-steps-panel/ctx-chip/composer-foot/hitl-panel/msg-assistant/vault-tag 全部编译存活；indigo/蓝灰/绿三组旧 rgba 零残留；剩余 accent-glow 2 处 = style.css 全局别名定义 + 其他未迁移组件，归阶段8）；流式/HITL/附件/快捷指令/引用笔记/上下文指示器/主题切换 mermaid 重绘运行时回归并入手动统一验收
+- **留阶段8**：头部 profile/model-info 区与 markdown 区残留的 legacy `--radius-*` 常量、`.cg-*` 组件 accent-glow 引用、ChatWindow 本地 `.modal` 是否迁全局 modal 家族（本轮仅令牌化）
 
 **存档点：`refactor(ui): 阶段7-对话窗口`**
 
@@ -198,7 +217,7 @@
 | 4 工具视图批量 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段4-工具视图批量` |
 | 5 记忆视图 | ✅ 已完成（2026-09-29） | `refactor(ui): 阶段5-记忆视图` |
 | 6 设置视图 | ✅ 已完成（2026-09-30） | `refactor(ui): 阶段6-设置视图` |
-| 7 对话窗口 | ⬜ 未开始 | — |
+| 7 对话窗口 | ✅ 代码完成（2026-09-30，运行时手动回归待验收） | `refactor(ui): 阶段7-对话窗口` |
 | 8 收尾清理 | ⬜ 未开始 | — |
 
 ## 4. 风险与回滚
