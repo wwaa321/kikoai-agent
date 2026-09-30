@@ -728,8 +728,8 @@ async function kbScanNotes() {
 
 <template>
   <div class="settings-page">
-    <div class="settings-topbar">
-      <h2>设置</h2>
+    <!-- 设置页顶部 tab：独立于侧栏的下划线导航（persona demo 语言） -->
+    <nav class="settings-topbar">
       <div class="tabs">
         <div 
           class="tab-item" 
@@ -774,45 +774,65 @@ async function kbScanNotes() {
           工具箱
         </div>
       </div>
-    </div>
+    </nav>
 
     <div class="settings-content">
       <!-- Tab 1: Personality Profiles -->
       <section v-if="activeTab === 'profiles'" class="settings-section">
+        <!-- 页头：标题 + 副标题 + 主行动（demo page-header 语言） -->
         <header>
-          <h3>人格配置</h3>
-          <button class="btn-primary" @click="openNewProfileForm">+ 新建方案</button>
+          <div class="page-header-text">
+            <h3>人格配置</h3>
+            <p class="page-sub">每个人格方案定义了 AI 的系统提示词和行为参数，切换方案即可改变 AI 的"人格"风格。</p>
+          </div>
+          <button class="btn-primary" @click="openNewProfileForm">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+            新建方案
+          </button>
         </header>
 
-        <p class="hint" style="margin-top: -16px; margin-bottom: 20px;">
-          每个人格方案定义了 AI 的系统提示词和行为参数，切换方案即可改变 AI 的"人格"风格。
-        </p>
-
         <div class="profiles-list">
-          <div 
-            v-for="p in profiles" 
-            :key="p.id" 
-            class="profile-card"
+          <div
+            v-for="p in profiles"
+            :key="p.id"
+            class="profile-card card card-hover"
             :class="{ active: p.is_active }"
           >
+            <!-- 使用中角标：卡片右上缘悬浮胶囊（demo in-use-flag 语言） -->
+            <span v-if="p.is_active" class="in-use-flag">
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5"><path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              使用中
+            </span>
             <div class="profile-card-header">
               <span class="profile-avatar">{{ p.avatar || '🤖' }}</span>
               <div class="profile-info">
                 <h4>{{ p.name }}</h4>
                 <p class="profile-desc">{{ p.description || '暂无描述' }}</p>
               </div>
-              <span v-if="p.is_active" class="profile-active-badge">使用中 ✓</span>
             </div>
+            <!-- 参数标签：mono 语言（demo p-params） -->
             <div class="profile-card-meta">
               <span class="meta-item">T: {{ p.temperature }}</span>
               <span class="meta-item">M: {{ p.max_tokens === 0 ? '不限' : p.max_tokens }}</span>
               <span v-if="p.is_builtin" class="meta-item builtin-tag">内置</span>
             </div>
             <div class="profile-card-actions">
-              <button v-if="!p.is_active" class="btn-use" @click="activateProfile(p.id)">使用</button>
-              <button @click="openEditProfileForm(p)">编辑</button>
-              <button @click="duplicateProfile(p.id)">复制</button>
-              <button v-if="!p.is_builtin" class="text-danger" @click="deleteProfile(p.id)">删除</button>
+              <!-- 操作组：hover 浮现的图标按钮（demo p-actions） -->
+              <div class="p-actions">
+                <button class="icon-btn" title="编辑" @click="openEditProfileForm(p)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg>
+                </button>
+                <button class="icon-btn" title="复制" @click="duplicateProfile(p.id)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+                <button v-if="!p.is_builtin" class="icon-btn danger" title="删除" @click="deleteProfile(p.id)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+              <span class="p-spacer"></span>
+              <!-- 右侧：使用中显示生效文字，未启用显示「使用」chip -->
+              <span v-if="p.is_active" class="active-note">当前生效</span>
+              <button v-else class="chip chip-sm" @click="activateProfile(p.id)">使用</button>
             </div>
           </div>
         </div>
@@ -826,13 +846,18 @@ async function kbScanNotes() {
         </header>
 
         <div class="providers-list">
-          <div v-for="p in providers" :key="p.id" class="provider-card" :class="{ active: p.is_active }">
+          <div v-for="p in providers" :key="p.id" class="provider-card card card-hover" :class="{ active: p.is_active }">
             <div class="card-header">
               <span class="badge">{{ p.type }}</span>
               <h4>{{ p.name }}</h4>
+              <!-- 操作组：hover 浮现的图标按钮 -->
               <div class="actions">
-                <button @click="editProvider(p)">编辑</button>
-                <button @click="deleteProvider(p.id)" class="text-danger">删除</button>
+                <button class="icon-btn" title="编辑" @click="editProvider(p)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg>
+                </button>
+                <button class="icon-btn danger" title="删除" @click="deleteProvider(p.id)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-9 0l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
               </div>
             </div>
             <div class="card-body">
@@ -865,24 +890,24 @@ async function kbScanNotes() {
           <span v-if="vaultReady" class="note-count">{{ vaultNoteCount }} 篇笔记</span>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>仓库目录</label>
           <div class="path-selector">
-            <input v-model="vaultPath" placeholder="选择笔记仓库目录..." readonly>
-            <button class="btn-secondary" @click="selectVaultDirectory">选择目录</button>
+            <input v-model="vaultPath" class="form-input" placeholder="选择笔记仓库目录..." readonly>
+            <button class="btn-cancel" @click="selectVaultDirectory">选择目录</button>
           </div>
           <p class="hint">选择包含 Markdown 笔记的本地目录作为仓库。支持 Obsidian Vault 目录。</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>默认保存文件夹 (Kiko Folder)</label>
-          <input v-model="kikoFolder" placeholder="例如: KikoAI">
+          <input v-model="kikoFolder" class="form-input" placeholder="例如: KikoAI">
           <p class="hint">AI 创建的新笔记将保存到此子目录下。</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>附件目录名 (Attachments Folder)</label>
-          <input v-model="vaultAttachmentsFolder" placeholder="attachments">
+          <input v-model="vaultAttachmentsFolder" class="form-input" placeholder="attachments">
           <p class="hint">笔记中插入的图片将统一存放在仓库根目录下的此子目录。默认 attachments。兼容 Obsidian。</p>
         </div>
       </section>
@@ -902,18 +927,18 @@ async function kbScanNotes() {
           <span v-if="workspaceReady" class="note-count">{{ workspaceFileCount }} 个文件</span>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>工作空间目录</label>
           <div class="path-selector">
-            <input v-model="workspacePath" placeholder="选择工作空间目录..." readonly>
-            <button class="btn-secondary" @click="selectWorkspaceDirectory">选择目录</button>
+            <input v-model="workspacePath" class="form-input" placeholder="选择工作空间目录..." readonly>
+            <button class="btn-cancel" @click="selectWorkspaceDirectory">选择目录</button>
           </div>
           <p class="hint">Agent 下载和保存的文件将存放在此目录下。建议与笔记仓库目录分开使用。</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>子目录组织方式</label>
-          <select v-model="workspaceSubdirPolicy">
+          <select v-model="workspaceSubdirPolicy" class="form-select">
             <option value="by_type">按文件类型（images/documents/audio/other）</option>
             <option value="by_date">按日期（年月归档）</option>
             <option value="flat">平铺（不分子目录）</option>
@@ -921,15 +946,15 @@ async function kbScanNotes() {
           <p class="hint">控制保存文件时的目录组织方式。</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>单文件大小上限 (MB)</label>
-          <input type="number" v-model.number="workspaceMaxFileSize" min="1" max="500" placeholder="50">
+          <input type="number" v-model.number="workspaceMaxFileSize" class="form-input" min="1" max="500" placeholder="50">
           <p class="hint">超过此大小的文件将被拒绝保存。默认 50MB。</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>下载超时 (秒)</label>
-          <input type="number" v-model.number="workspaceDownloadTimeout" min="5" max="300" placeholder="30">
+          <input type="number" v-model.number="workspaceDownloadTimeout" class="form-input" min="5" max="300" placeholder="30">
           <p class="hint">从 URL 下载文件的超时时间。默认 30 秒。</p>
         </div>
       </section>
@@ -939,7 +964,7 @@ async function kbScanNotes() {
         <header>
           <h3>知识库配置</h3>
           <div class="header-actions">
-            <button class="btn-secondary" @click="kbFetchFolders" :disabled="kbIsLoading">
+            <button class="btn-cancel" @click="kbFetchFolders" :disabled="kbIsLoading">
               {{ kbIsLoading ? '获取中...' : '获取文件夹' }}
             </button>
             <button class="btn-primary" @click="kbScanNotes" :disabled="kbIsScanning || kbFolders.filter(f => f.is_selected).length === 0">
@@ -949,54 +974,58 @@ async function kbScanNotes() {
         </header>
 
         <div class="kb-stats">
-          <div class="stat-item">
+          <div class="stat-item card">
             <span class="stat-value">{{ kbStats.folderCount }}</span>
             <span class="stat-label">已选目录</span>
           </div>
-          <div class="stat-item">
+          <div class="stat-item card">
             <span class="stat-value">{{ kbStats.noteCount }}</span>
             <span class="stat-label">笔记总数</span>
           </div>
-          <div class="stat-item">
+          <div class="stat-item card">
             <span class="stat-value">{{ kbStats.indexedCount }}</span>
             <span class="stat-label">已索引</span>
           </div>
-          <div class="stat-item">
+          <div class="stat-item card">
             <span class="stat-value">{{ kbStats.totalWords.toLocaleString() }}</span>
             <span class="stat-label">总字数</span>
           </div>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>选择知识库目录</label>
           <p class="hint">选择要纳入知识库的文件夹，只有选中的目录中的笔记才会被索引。</p>
-          
+
           <div class="folder-list" v-if="kbAvailableFolders.length > 0">
-            <div 
-              v-for="folder in kbAvailableFolders" 
+            <div
+              v-for="folder in kbAvailableFolders"
               :key="folder"
               class="folder-item"
               :class="{ selected: isFolderSelected(folder) }"
               @click="toggleFolderSelection(folder)"
             >
-              <span class="folder-checkbox">{{ isFolderSelected(folder) ? '☑' : '☐' }}</span>
-              <span class="folder-icon">📁</span>
+              <!-- 纯 CSS 勾选框：选中态由 accent 填充 + 白勾表示 -->
+              <span class="folder-checkbox" :class="{ checked: isFolderSelected(folder) }"></span>
+              <svg class="folder-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" stroke-linejoin="round"/></svg>
               <span class="folder-name">{{ folder }}</span>
             </div>
           </div>
-          <div v-else class="empty-folders">
-            <p>点击「获取文件夹」从笔记仓库加载目录列表</p>
+          <!-- 空状态：全局结构类（脸标 + 主文案 + 引导文案） -->
+          <div v-else class="empty-state">
+            <span class="face">·︿·</span>
+            <span class="title">还没有可选目录</span>
+            <span class="hint">点击「获取文件夹」从笔记仓库加载目录列表</span>
           </div>
         </div>
 
-        <div class="form-group" v-if="kbFolders.filter(f => f.is_selected).length > 0">
+        <div class="form-field" v-if="kbFolders.filter(f => f.is_selected).length > 0">
           <label>已选择的目录</label>
           <div class="selected-folders">
             <div v-for="folder in kbFolders.filter(f => f.is_selected)" :key="folder.id" class="selected-folder-item">
-              <span class="folder-icon">📁</span>
+              <svg class="folder-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" stroke-linejoin="round"/></svg>
               <span class="folder-name">{{ folder.path }}</span>
               <span class="folder-stats">{{ folder.note_count }} 篇笔记</span>
-              <button class="btn-remove" @click="toggleFolderSelection(folder.path)">×</button>
+              <button class="icon-btn danger" title="移除" @click="toggleFolderSelection(folder.path)">×</button>
             </div>
           </div>
         </div>
@@ -1016,14 +1045,14 @@ async function kbScanNotes() {
 
     <!-- Profile Modal -->
     <div v-if="showProfileForm" class="modal-overlay">
-      <div class="modal profile-modal">
+      <div class="modal-card profile-modal">
         <h3>{{ editingProfile ? '编辑人格方案' : '新建人格方案' }}</h3>
-        
-        <div class="form-group">
+
+        <div class="form-field">
           <label>头像标识</label>
           <div class="avatar-picker">
-            <span 
-              v-for="emoji in ['🤖', '✨', '🔧', '🌸', '📚', '💎', '🎨', '🧙', '🐱', '🎭', '🌟', '🦊']" 
+            <span
+              v-for="emoji in ['🤖', '✨', '🔧', '🌸', '📚', '💎', '🎨', '🧙', '🐱', '🎭', '🌟', '🦊']"
               :key="emoji"
               class="avatar-option"
               :class="{ selected: profileForm.avatar === emoji }"
@@ -1032,33 +1061,34 @@ async function kbScanNotes() {
           </div>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>方案名称</label>
-          <input v-model="profileForm.name" placeholder="例如: 温柔陪伴">
+          <input v-model="profileForm.name" class="form-input" placeholder="例如: 温柔陪伴">
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>方案描述</label>
-          <input v-model="profileForm.description" placeholder="简短描述这个人格的特点">
+          <input v-model="profileForm.description" class="form-input" placeholder="简短描述这个人格的特点">
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>System Prompt (系统提示词)</label>
-          <textarea 
-            v-model="profileForm.system_prompt" 
-            rows="5" 
+          <textarea
+            v-model="profileForm.system_prompt"
+            class="form-textarea"
+            rows="5"
             placeholder="你是一个乐于助人的 AI 助手..."
           ></textarea>
           <p class="hint">这是决定 AI 人格的核心配置，将作为第一条消息发送给 AI。</p>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>Temperature (随机性): {{ profileForm.temperature }}</label>
-          <input 
-            type="range" 
-            v-model.number="profileForm.temperature" 
-            min="0" 
-            max="2" 
+          <input
+            type="range"
+            v-model.number="profileForm.temperature"
+            min="0"
+            max="2"
             step="0.1"
           >
           <div class="range-labels">
@@ -1067,7 +1097,7 @@ async function kbScanNotes() {
           </div>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>Max Tokens (最大回复长度): {{ unlimitedTokens ? '不限制' : profileForm.max_tokens }}</label>
           <label class="checkbox-label">
             <input
@@ -1086,77 +1116,77 @@ async function kbScanNotes() {
           >
           <p class="hint">不限制时由模型与服务商决定输出上限；部分服务商默认上限较小，若回复过短可取消勾选并手动设置。建议手动设置 1024~4096。</p>
         </div>
-        
+
         <div class="modal-actions">
-          <button @click="showProfileForm = false">取消</button>
-          <button class="btn-primary" @click="saveProfile">保存方案</button>
+          <button class="btn-cancel" @click="showProfileForm = false">取消</button>
+          <button class="btn-save" @click="saveProfile">保存方案</button>
         </div>
       </div>
     </div>
 
     <!-- Provider Modal -->
     <div v-if="showForm" class="modal-overlay">
-      <div class="modal">
+      <div class="modal-card provider-modal">
         <h3>{{ editingId ? '编辑服务商' : '添加服务商' }}</h3>
-        
+
         <div v-if="!editingId" class="mode-toggle">
-          <button 
-            :class="{ active: addMode === 'preset' }" 
+          <button
+            :class="{ active: addMode === 'preset' }"
             @click="addMode = 'preset'; onPresetChange()"
           >预置服务商</button>
-          <button 
-            :class="{ active: addMode === 'custom' }" 
+          <button
+            :class="{ active: addMode === 'custom' }"
             @click="addMode = 'custom'; form.name=''; form.base_url=''; form.models='[]'; form.api_key=''; modelList=[]; newModel=''"
           >自定义</button>
         </div>
 
-        <div v-if="!editingId && addMode === 'preset'" class="form-group">
+        <div v-if="!editingId && addMode === 'preset'" class="form-field">
           <label>选择服务商</label>
-          <select v-model="selectedPresetIndex" @change="onPresetChange">
+          <select v-model="selectedPresetIndex" class="form-select" @change="onPresetChange">
             <option v-for="(p, index) in PRESET_PROVIDERS" :key="p.name + '-' + index" :value="index">
               {{ p.label }}
             </option>
           </select>
         </div>
 
-        <div class="form-group">
+        <div class="form-field">
           <label>名称</label>
-          <input v-model="form.name" placeholder="例如: OpenAI, DeepSeek" :readonly="!editingId && addMode === 'preset'">
+          <input v-model="form.name" class="form-input" placeholder="例如: OpenAI, DeepSeek" :readonly="!editingId && addMode === 'preset'">
         </div>
-        
-        <div class="form-group" v-if="editingId || addMode === 'custom'">
+
+        <div class="form-field" v-if="editingId || addMode === 'custom'">
           <label>类型</label>
-          <select v-model="form.type">
+          <select v-model="form.type" class="form-select">
             <option value="openai">OpenAI Compatible</option>
           </select>
         </div>
-        
-        <div class="form-group">
+
+        <div class="form-field">
           <label>Base URL</label>
-          <input v-model="form.base_url" placeholder="https://api.openai.com/v1" :readonly="!editingId && addMode === 'preset'">
+          <input v-model="form.base_url" class="form-input" placeholder="https://api.openai.com/v1" :readonly="!editingId && addMode === 'preset'">
         </div>
-        
-        <div class="form-group">
+
+        <div class="form-field">
           <label>API Key</label>
-          <input v-model="form.api_key" type="password" placeholder="sk-...">
+          <input v-model="form.api_key" class="form-input" type="password" placeholder="sk-...">
         </div>
-        
-        <div class="form-group">
+
+        <div class="form-field">
           <label>
             支持模型
-            <span 
-              v-if="canAutoFetch()" 
-              @click="fetchModels(false)" 
+            <span
+              v-if="canAutoFetch()"
+              @click="fetchModels(false)"
               class="refresh-link"
             >
-              🔄 自动获取
+              自动获取
             </span>
           </label>
           <div class="model-tags-container">
             <div class="model-tags">
-              <span 
-                v-for="model in modelList" 
-                :key="model" 
+              <span
+                v-for="model in modelList"
+                :key="model"
                 class="model-tag"
               >
                 {{ model }}
@@ -1164,33 +1194,33 @@ async function kbScanNotes() {
               </span>
             </div>
             <div class="model-input-row">
-              <input 
-                v-model="newModel" 
-                placeholder="输入模型名称" 
+              <input
+                v-model="newModel"
+                placeholder="输入模型名称"
                 @keyup.enter="addModel"
-                class="model-input"
+                class="form-input model-input"
               >
               <button class="btn-add-model" @click="addModel">+ 添加</button>
             </div>
           </div>
           <p class="hint">输入模型名称后按 Enter 或点击添加按钮。点击标签上的 × 可删除模型。</p>
         </div>
-        
+
         <div class="modal-actions">
-          <button @click="showForm = false">取消</button>
-          <button class="btn-primary" @click="saveProvider">保存</button>
+          <button class="btn-cancel" @click="showForm = false">取消</button>
+          <button class="btn-save" @click="saveProvider">保存</button>
         </div>
       </div>
     </div>
 
-    <!-- 确认对话框 -->
-    <div v-if="showConfirm" class="confirm-overlay" @click.self="handleConfirm(false)">
-      <div class="confirm-dialog">
+    <!-- 确认对话框：全局模态家族（窄卡 + 危险确认按钮） -->
+    <div v-if="showConfirm" class="modal-overlay" @click.self="handleConfirm(false)">
+      <div class="modal-card modal-sm confirm-dialog">
         <h4>{{ confirmTitle }}</h4>
         <p>{{ confirmMessage }}</p>
-        <div class="confirm-actions">
-          <button class="confirm-btn cancel" @click="handleConfirm(false)">取消</button>
-          <button class="confirm-btn confirm" @click="handleConfirm(true)">确定</button>
+        <div class="modal-actions">
+          <button class="btn-cancel" @click="handleConfirm(false)">取消</button>
+          <button class="btn-danger" @click="handleConfirm(true)">确定</button>
         </div>
       </div>
     </div>
@@ -1203,60 +1233,39 @@ async function kbScanNotes() {
 </template>
 
 <style scoped>
+/* ========== 页面骨架 ========== */
 .settings-page {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--glass-bg);
+  background: var(--bg);
   color: var(--text);
   overflow: hidden;
-  padding-top: 48px;
+  /* 顶部 38px 为浮层 TitleBar 让位（与 History/Knowledge 同惯例），左右由 App main-content 提供 */
+  padding-top: 38px;
 }
 
+/* ========== 顶部 tabs：demo s-tab 下划线语言 ========== */
 .settings-topbar {
-  width: 100%;
-  height: 64px;
-  background: rgba(255, 255, 255, 0.015);
-  border-bottom: 1px solid var(--line);
-  padding: 0 28px;
+  flex: none;
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 30px;
-  flex-shrink: 0;
-}
-
-.settings-topbar h2,
-.tabs {
-  -webkit-app-region: no-drag;
-}
-
-.settings-topbar h2 {
-  font-size: var(--fs-md);
-  font-weight: 500;
-  margin: 0;
-  color: var(--text);
-  margin-right: 20px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .tabs {
   display: flex;
-  flex-direction: row;
   gap: 4px;
-  height: 100%;
 }
 
 .tab-item {
-  padding: 0 18px;
-  display: flex;
-  align-items: center;
+  padding: 11px 13px;
+  font-size: 13px;
+  color: var(--text-2);
   cursor: pointer;
-  color: var(--muted);
-  transition: all 0.25s ease;
-  font-size: var(--fs-base);
-  height: 100%;
   border-bottom: 2px solid transparent;
-  letter-spacing: 0.3px;
+  margin-bottom: -1px;
+  transition: color 0.12s;
+  white-space: nowrap;
 }
 
 .tab-item:hover {
@@ -1265,216 +1274,133 @@ async function kbScanNotes() {
 
 .tab-item.active {
   color: var(--text);
-  border-bottom: 2px solid var(--accent);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
 }
 
 .settings-content {
   flex: 1;
-  padding: 36px 48px;
+  padding: 4px 0 24px;
   overflow-y: auto;
 }
 
+/* 内容列收窄居中（demo persona-col 语言） */
 .settings-section {
-  max-width: 100%;
+  max-width: 960px;
   margin: 0 auto;
 }
 
+/* ========== 节页头（KnowledgeView 同款：20px 顶距 + 底部分隔线） ========== */
 header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 28px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 16px;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
 }
 
 h3 {
   margin: 0;
-  font-size: var(--fs-xl);
-  font-weight: 500;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-.form-group {
-  margin-bottom: 22px;
+.page-header-text {
+  min-width: 0;
 }
 
-.form-group label {
-  display: block;
-  margin-bottom: 10px;
-  color: var(--muted);
-  font-size: var(--fs-base);
-  letter-spacing: 0.3px;
+.page-sub {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+  line-height: 1.6;
+  max-width: 520px;
 }
 
-.form-group input,
-.form-group select,
-.form-group textarea {
-  width: 100%;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-lg);
-  padding: 12px 14px;
-  color: var(--text);
-  font-size: var(--fs-md);
-  box-sizing: border-box;
-  transition: all 0.2s ease;
-}
-
-/* Range 滑块样式 */
-.form-group input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-xs);
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  outline: none;
-}
-
-/* 不限制回复长度复选框：横向排列，与滑块上下间距 */
-.form-group .checkbox-label {
+.header-actions {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-secondary, rgba(255, 255, 255, 0.6));
-  cursor: pointer;
-  user-select: none;
-  margin-bottom: 4px;
+  gap: 10px;
 }
 
-.form-group .checkbox-label input[type="checkbox"] {
-  /* 覆盖通用 input 样式，还原原生 checkbox 外观 */
-  width: auto;
-  margin: 0;
-  padding: 0;
-  background: none;
-  border: none;
-  border-radius: 0;
-  cursor: pointer;
-  accent-color: var(--accent);
-}
-
-/* 滑块禁用态（勾选"不限制"时置灰） */
-.form-group input[type="range"]:disabled {
-  opacity: 0.35;
+/* 次级按钮挂全局 .btn-cancel，这里只补禁用态 */
+.btn-cancel:disabled {
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
-.form-group input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--accent);
-  cursor: pointer;
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 0 8px var(--accent-glow);
-  transition: transform 0.15s ease;
-}
-
-.form-group input[type="range"]::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
-}
-
-.form-group input[type="range"]::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--accent);
-  cursor: pointer;
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 0 8px var(--accent-glow);
-}
-
-.form-group input[type="range"]::-moz-range-track {
-  height: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-xs);
-  border: none;
-}
-
-.form-group input:focus:not([type="range"]),
-.form-group textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.form-group select option {
-  background-color: var(--panel);
-  color: var(--text);
-}
-
 .hint {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+  margin: 8px 0 0;
   line-height: 1.5;
 }
 
-.btn-primary {
-  background: var(--accent);
-  color: var(--bg);
-  border: none;
-  padding: 10px 22px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  transition: all 0.2s ease;
-}
-
-.btn-primary:hover {
-  opacity: 0.9;
-  transform: translateY(-1px);
-}
-
+/* ========== Tab 1: 人格卡片（demo persona-card 语言） ========== */
+/* 卡片底座由全局 .card/.card-hover 提供，这里只留布局与选中态 */
 .profiles-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1100px) {
+  .profiles-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .profile-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  transition: all 0.25s ease;
+  position: relative;
+  padding: 14px 15px;
 }
 
-.profile-card:hover {
-  background: var(--hover-bg);
-}
-
+/* 使用中：accent 描边 + 暖底（与全局 .card-selected 同语言） */
 .profile-card.active {
   border-color: var(--accent);
-  background: var(--accent-glow);
-  box-shadow: 0 0 0 1px var(--accent), inset 0 0 12px var(--accent-glow);
+  background: var(--accent-soft);
+}
+
+/* 使用中角标：右上缘悬浮胶囊 */
+.in-use-flag {
+  position: absolute;
+  top: -8px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--accent);
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 99px;
+  box-shadow: 0 1px 3px rgba(var(--accent-rgb), 0.35);
 }
 
 .profile-card-header {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 12px;
+  gap: 10px;
 }
 
+/* 头像容器：圆角方块中性浅底（emoji 为产品数据，容器语言统一） */
 .profile-avatar {
-  font-size: var(--fs-3xl);
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: var(--radius-lg);
-  flex-shrink: 0;
+  font-size: 17px;
+  background: var(--neutral-soft);
+}
+
+.profile-card.active .profile-avatar {
+  background: var(--accent-soft);
 }
 
 .profile-info {
@@ -1484,214 +1410,137 @@ h3 {
 
 .profile-info h4 {
   margin: 0;
-  font-size: var(--fs-md);
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .profile-desc {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin: 4px 0 0;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.profile-active-badge {
-  background: var(--accent);
-  color: var(--bg);
-  padding: 4px 12px;
-  border-radius: var(--radius-full);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
+/* 参数 mono 标签（demo p-params） */
 .profile-card-meta {
   display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: 6px;
+  margin-top: 11px;
   flex-wrap: wrap;
 }
 
 .meta-item {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  background: rgba(255, 255, 255, 0.04);
-  padding: 3px 10px;
-  border-radius: var(--radius-md);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--chip-bg);
+  border: 1px solid var(--border-soft);
+  padding: 2px 7px;
+  border-radius: 5px;
 }
 
 .meta-item.builtin-tag {
   color: var(--accent);
-  background: rgba(214, 208, 196, 0.08);
+  background: var(--accent-soft);
+  border-color: transparent;
 }
 
+/* 卡片页脚：hover 浮现操作组 + 右侧使用状态 */
 .profile-card-actions {
   display: flex;
-  gap: 8px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  align-items: center;
+  margin-top: 12px;
 }
 
-.profile-card-actions button {
-  background: none;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  color: var(--muted);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  padding: 6px 14px;
-  border-radius: var(--radius-md);
-  transition: all 0.2s;
+.p-actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
 }
 
-.profile-card-actions button:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
+/* hover 或键盘聚焦时浮现，保证可达性 */
+.profile-card:hover .p-actions,
+.profile-card:focus-within .p-actions {
+  opacity: 1;
 }
 
-.profile-card-actions .btn-use {
-  background: var(--accent);
-  color: var(--bg);
-  border-color: var(--accent);
+.p-spacer {
+  flex: 1;
+}
+
+.active-note {
+  font-size: 11.5px;
+  color: var(--accent);
   font-weight: 500;
 }
 
-.profile-card-actions .btn-use:hover {
-  opacity: 0.9;
-}
-
-.profile-card-actions .text-danger:hover {
-  color: var(--error) !important;
-  border-color: var(--error);
-}
-
-.profile-modal {
-  width: 500px;
-  max-height: 85vh;
-  overflow-y: auto;
-}
-
-.avatar-picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.avatar-option {
-  font-size: var(--fs-2xl);
-  width: 40px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.04);
-  border: 2px solid transparent;
-  transition: all 0.2s;
-}
-
-.avatar-option:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.avatar-option.selected {
-  border-color: var(--accent);
-  background: var(--accent-glow);
-}
-
-.range-labels {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-top: 4px;
-}
-
+/* ========== Tab 2: 服务商卡片 ========== */
 .providers-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
 }
 
 .provider-card {
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  transition: all 0.25s ease;
-}
-
-.provider-card:hover {
-  background: var(--hover-bg);
+  padding: 16px;
 }
 
 .provider-card.active {
   border-color: var(--accent);
-  background: var(--accent-glow);
-  box-shadow: 0 0 0 1px var(--accent), inset 0 0 12px var(--accent-glow);
+  background: var(--accent-soft);
 }
 
 .card-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 14px;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
 .card-header h4 {
   margin: 0;
   flex: 1;
-  margin-left: 10px;
-  font-weight: 500;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
-.badge {
-  background: rgba(255, 255, 255, 0.06);
-  padding: 3px 8px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+/* 操作组：hover 浮现的图标按钮（全局 .icon-btn 接管按钮本体） */
+.actions {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
 }
 
-.actions button {
-  background: none;
-  border: none;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  margin-left: 8px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  transition: all 0.2s;
-}
-
-.actions button:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.text-danger:hover {
-  color: var(--error) !important;
+.provider-card:hover .actions,
+.provider-card:focus-within .actions {
+  opacity: 1;
 }
 
 .card-body p {
-  font-size: var(--fs-base);
-  color: var(--muted);
-  word-break: break-all;
   margin: 6px 0;
+  font-size: 12px;
+  color: var(--text-2);
   line-height: 1.5;
+  word-break: break-all;
+}
+
+.card-body strong {
+  color: var(--text-3);
+  font-weight: 500;
 }
 
 .card-footer {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
 }
 
+/* 启用开关：label.switch input 结构保留（阶段1隔离决策），仅滑块令牌化 */
 .switch {
   display: flex;
   align-items: center;
@@ -1703,611 +1552,77 @@ h3 {
 }
 
 .slider {
-  width: 38px;
-  height: 22px;
-  background-color: var(--input-border);
-  border-radius: var(--radius-full);
+  width: 32px;
+  height: 18px;
+  background: var(--track-off);
+  border-radius: 99px;
   position: relative;
-  transition: 0.3s ease;
-  margin-right: 12px;
+  transition: background 0.15s;
+  margin-right: 10px;
+  flex: none;
 }
 
-.slider:before {
+.slider::before {
   content: "";
   position: absolute;
-  height: 16px;
-  width: 16px;
-  left: 3px;
-  bottom: 3px;
-  background-color: var(--muted);
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
   border-radius: 50%;
-  transition: 0.3s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+  transition: transform 0.15s;
 }
 
-input:checked + .slider {
-  background-color: var(--accent);
-}
-
-input:checked + .slider:before {
-  transform: translateX(16px);
-  background-color: var(--bg);
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-  backdrop-filter: blur(8px);
-}
-
-.modal {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  padding: 32px;
-  border-radius: var(--radius-xl);
-  width: 450px;
-  color: var(--text);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
-}
-
-.modal h3 {
-  margin-top: 0;
-  margin-bottom: 20px;
-  font-weight: 500;
-}
-
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 25px;
-}
-
-.modal-actions button {
-  padding: 10px 18px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-base);
-  transition: all 0.2s;
-}
-
-.modal-actions .btn-primary {
+.switch input:checked + .slider {
   background: var(--accent);
-  border: none;
-  color: var(--bg);
-  font-weight: 500;
 }
 
-.mode-toggle {
-  display: flex;
-  margin-bottom: 20px;
-  background: rgba(255, 255, 255, 0.03);
-  padding: 4px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
+.switch input:checked + .slider::before {
+  transform: translateX(14px);
 }
 
-.mode-toggle button {
-  flex: 1;
-  background: transparent;
-  border: none;
-  color: var(--muted);
-  padding: 10px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: all 0.2s;
-  font-size: var(--fs-base);
+.label-text {
+  font-size: 12px;
+  color: var(--text-2);
 }
 
-.mode-toggle button:hover {
-  color: var(--text);
-}
-
-.mode-toggle button.active {
-  background: var(--accent);
-  color: var(--bg);
-  font-weight: 500;
-}
-
-.refresh-link {
-  margin-left: 10px;
-  font-size: var(--fs-sm);
-  color: var(--accent);
-  cursor: pointer;
-  transition: opacity 0.2s;
-}
-
-.refresh-link:hover {
-  opacity: 0.8;
-}
-
-.model-tags-container {
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-lg);
-  padding: 12px;
-}
-
-.model-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-  min-height: 10px;
-}
-
-.model-tag {
-  display: inline-flex;
-  align-items: center;
-  background: var(--accent-glow);
-  border: 1px solid rgba(214, 208, 196, 0.2);
-  border-radius: var(--radius-full);
-  padding: 5px 12px;
-  font-size: var(--fs-sm);
-  color: var(--text);
-  transition: all 0.2s;
-}
-
-.model-tag:hover {
-  background: rgba(214, 208, 196, 0.2);
-}
-
-.tag-remove {
-  background: none;
-  border: none;
-  color: var(--muted);
-  margin-left: 8px;
-  padding: 0;
-  font-size: var(--fs-lg);
-  cursor: pointer;
-  line-height: 1;
-  transition: color 0.2s;
-}
-
-.tag-remove:hover {
-  color: var(--error);
-}
-
-.model-input-row {
-  display: flex;
-  gap: 10px;
-}
-
-.model-input {
-  flex: 1;
-  background: rgba(0, 0, 0, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: var(--radius-md);
-  padding: 10px 14px;
-  color: var(--text);
-  font-size: var(--fs-base);
-}
-
-.model-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.btn-add-model {
-  background: var(--accent-glow);
-  border: 1px solid rgba(214, 208, 196, 0.2);
-  border-radius: var(--radius-md);
-  padding: 10px 18px;
-  color: var(--text);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  transition: all 0.2s;
-}
-
-.btn-add-model:hover {
-  background: rgba(214, 208, 196, 0.2);
-}
-
-.settings-footer {
-  max-width: 100%;
-  margin: 40px auto 0;
-  padding: 20px 0;
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.settings-footer .version {
-  font-size: var(--fs-base);
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.settings-footer .copyright {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-.header-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.btn-secondary {
-  background: transparent;
-  border: 1px solid var(--input-border);
-  color: var(--text);
-  padding: 10px 20px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  transition: all 0.2s;
-}
-
-.btn-secondary:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.btn-secondary:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.kb-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 25px;
-}
-
-.stat-item {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  border-radius: var(--radius-lg);
-  padding: 18px;
-  text-align: center;
-}
-
-.stat-value {
-  display: block;
-  font-size: var(--fs-2xl);
-  font-weight: 500;
-  color: var(--accent);
-  margin-bottom: 6px;
-}
-
-.stat-label {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.folder-list {
-  max-height: 300px;
-  overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: rgba(0, 0, 0, 0.1);
-}
-
-.folder-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  cursor: pointer;
-  transition: all 0.2s;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-}
-
-.folder-item:last-child {
-  border-bottom: none;
-}
-
-.folder-item:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.folder-item.selected {
-  background: var(--accent-glow);
-}
-
-.folder-checkbox {
-  font-size: var(--fs-lg);
-  color: var(--muted);
-}
-
-.folder-item.selected .folder-checkbox {
-  color: var(--accent);
-}
-
-.folder-icon {
-  font-size: var(--fs-lg);
-}
-
-.folder-name {
-  flex: 1;
-  font-size: var(--fs-base);
-  color: var(--text);
-}
-
-.empty-folders {
-  padding: 40px;
-  text-align: center;
-  color: var(--muted);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-lg);
-}
-
-.selected-folders {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.selected-folder-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--accent-glow);
-  border: 1px solid rgba(214, 208, 196, 0.15);
-  border-radius: var(--radius-lg);
-}
-
-.selected-folder-item .folder-name {
-  flex: 1;
-}
-
-.folder-stats {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-.btn-remove {
-  background: none;
-  border: none;
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  cursor: pointer;
-  padding: 0 5px;
-  transition: color 0.2s;
-}
-
-.btn-remove:hover {
-  color: var(--error);
-}
-
-:root[data-theme="light"] .settings-topbar {
-  background: rgba(0, 0, 0, 0.01);
-}
-
-:root[data-theme="light"] .tab-item.active {
-  border-bottom: 2px solid var(--accent);
-}
-
-:root[data-theme="light"] .provider-card {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .provider-card:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .profile-card {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .profile-card:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .slider {
-  background-color: rgba(0, 0, 0, 0.1);
-}
-
-:root[data-theme="light"] .stat-item {
-  background: rgba(0, 0, 0, 0.02);
-  border: 1px solid rgba(0, 0, 0, 0.03);
-}
-
-:root[data-theme="light"] .form-group input[type="range"] {
-  background: rgba(0, 0, 0, 0.08);
-}
-
-:root[data-theme="light"] .form-group input[type="range"]::-webkit-slider-thumb {
-  border-color: rgba(0, 0, 0, 0.1);
-}
-
-:root[data-theme="light"] .form-group input[type="range"]::-moz-range-thumb {
-  border-color: rgba(0, 0, 0, 0.1);
-}
-
-:root[data-theme="light"] .form-group input[type="range"]::-moz-range-track {
-  background: rgba(0, 0, 0, 0.08);
-}
-
-.confirm-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-overlay);
-  animation: fadeIn 0.2s ease;
-}
-
-.confirm-dialog {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  padding: 24px;
-  min-width: 320px;
-  max-width: 400px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
-  animation: scaleIn 0.2s ease;
-}
-
-.confirm-dialog h4 {
-  margin: 0 0 12px;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.confirm-dialog p {
-  margin: 0 0 24px;
-  font-size: var(--fs-base);
-  color: var(--muted);
-  line-height: 1.6;
-}
-
-.confirm-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-}
-
-.confirm-btn {
-  padding: 10px 20px;
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  border: none;
-}
-
-.confirm-btn.cancel {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--muted);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.confirm-btn.cancel:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
-}
-
-.confirm-btn.confirm {
-  background: var(--accent);
-  color: #fff;
-}
-
-.confirm-btn.confirm:hover {
-  filter: brightness(1.1);
-}
-
-.toast {
-  position: fixed;
-  bottom: 30px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  padding: 14px 24px;
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-md);
-  color: var(--text);
-  z-index: var(--z-toast);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
-  animation: slideUp 0.3s ease;
-}
-
-.toast.success {
-  border-left: 3px solid var(--success);
-}
-
-.toast.error {
-  border-left: 3px solid var(--error);
-}
-
-.toast.info {
-  border-left: 3px solid var(--info);
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
-}
-
-/* 笔记仓库状态指示器 */
+/* ========== 状态指示条（vault/workspace 就绪状态） ========== */
 .vault-status {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  margin-bottom: 16px;
-  font-size: var(--fs-base);
+  padding: 9px 14px;
+  border-radius: var(--r-sm);
+  margin-bottom: 18px;
+  font-size: 12.5px;
 }
 
+/* 功能语义浅底：color-mix 随主题自适应 */
 .vault-status.ready {
-  background: rgba(46, 204, 113, 0.1);
-  color: var(--success);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--ok);
 }
 
 .vault-status.notready {
-  background: rgba(241, 196, 15, 0.1);
-  color: var(--warning);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
 }
 
 .vault-status .status-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  display: inline-block;
-}
-
-.vault-status.ready .status-dot {
-  background: var(--success);
-}
-
-.vault-status.notready .status-dot {
-  background: var(--warning);
+  background: currentColor;
+  flex: none;
 }
 
 .vault-status .note-count {
   margin-left: auto;
-  font-size: var(--fs-sm);
-  opacity: 0.8;
+  font-size: 11.5px;
+  font-family: var(--mono);
+  opacity: 0.85;
 }
 
 /* 目录选择器 */
@@ -2316,7 +1631,480 @@ input:checked + .slider:before {
   gap: 8px;
 }
 
-.path-selector input {
+.path-selector .form-input {
   flex: 1;
+}
+
+/* ========== 模态 ========== */
+/* 遮罩/面板/动作区/表单由全局 modal 家族与 form 家族接管；这里只留尺寸与内部细节 */
+.profile-modal {
+  width: 500px;
+}
+
+.provider-modal {
+  width: 460px;
+}
+
+/* 超高表单模态限高滚动 */
+.profile-modal,
+.provider-modal {
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.modal-card h3 {
+  margin: 0 0 18px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* 模态动作区：全局 margin-top 偏小，补齐与表单的间距 */
+.modal-actions {
+  margin-top: 20px;
+}
+
+/* 分段切换（预置/自定义）：中性语言，选中白底浮起 */
+.mode-toggle {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 18px;
+  padding: 3px;
+  background: var(--neutral-soft);
+  border-radius: 8px;
+}
+
+.mode-toggle button {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--text-2);
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.mode-toggle button:hover {
+  color: var(--text);
+}
+
+.mode-toggle button.active {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--shadow-1);
+}
+
+/* 自动获取链接 */
+.refresh-link {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.12s;
+}
+
+.refresh-link:hover {
+  opacity: 0.8;
+}
+
+/* 模型标签 */
+.model-tags-container {
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  min-height: 10px;
+}
+
+.model-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: 99px;
+  padding: 3px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+  transition: border-color 0.12s;
+}
+
+.model-tag:hover {
+  border-color: var(--text-3);
+}
+
+.tag-remove {
+  background: none;
+  border: none;
+  color: var(--text-3);
+  margin-left: 2px;
+  padding: 0;
+  font-size: 13px;
+  cursor: pointer;
+  line-height: 1;
+  transition: color 0.12s;
+}
+
+.tag-remove:hover {
+  color: var(--danger);
+}
+
+.model-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.model-input {
+  flex: 1;
+}
+
+.btn-add-model {
+  height: 38px;
+  padding: 0 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-family: inherit;
+  transition: border-color 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+
+.btn-add-model:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 头像选择器：圆角方块 + 选中 accent 描边 */
+.avatar-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.avatar-option {
+  font-size: 17px;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  cursor: pointer;
+  background: var(--neutral-soft);
+  border: 1.5px solid transparent;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.avatar-option:hover {
+  background: var(--hover);
+}
+
+.avatar-option.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.range-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-3);
+  margin-top: 4px;
+}
+
+/* ========== Range 滑块与复选框特判 ========== */
+/* 全局 form-input 只作用于文本/选择框，range 需重绘原生轨道 */
+.form-field input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: var(--track-off);
+  border-radius: 99px;
+  border: none;
+  padding: 0;
+  margin: 10px 0 4px;
+  cursor: pointer;
+  outline: none;
+}
+
+/* 滑块禁用态（勾选"不限制"时置灰） */
+.form-field input[type="range"]:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.form-field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #fff;
+  box-shadow: var(--shadow-1);
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.form-field input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.form-field input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #fff;
+  box-shadow: var(--shadow-1);
+  cursor: pointer;
+}
+
+.form-field input[type="range"]::-moz-range-track {
+  height: 6px;
+  background: var(--track-off);
+  border-radius: 99px;
+  border: none;
+}
+
+/* checkbox：还原原生外观并 accent 着色（不挂 form-input 类） */
+.form-field .checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 4px;
+}
+
+.form-field .checkbox-label input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ========== 页脚版本信息（demo version-foot 语言） ========== */
+.settings-footer {
+  margin: 36px 0 0;
+  padding: 16px 0 4px;
+  border-top: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings-footer .version {
+  font-size: 11.5px;
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.settings-footer .copyright {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* ========== Tab 5: 知识库 ========== */
+.kb-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+/* 统计卡底座由全局 .card 提供 */
+.stat-item {
+  padding: 16px;
+  text-align: center;
+}
+
+/* 19px mono 大数字（与 Memory/Knowledge 统计卡同语言） */
+.stat-value {
+  display: block;
+  font-size: 19px;
+  font-weight: 600;
+  font-family: var(--mono);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin-bottom: 4px;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* 目录列表 */
+.folder-list {
+  margin-top: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+.folder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 0.12s;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.folder-item:last-child {
+  border-bottom: none;
+}
+
+.folder-item:hover {
+  background: var(--hover);
+}
+
+.folder-item.selected {
+  background: var(--accent-soft);
+}
+
+/* 纯 CSS 勾选框：14px 方框，选中 accent 填充 + 白勾（替代 ☑/☐ emoji） */
+.folder-checkbox {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1.5px solid var(--text-3);
+  border-radius: 4px;
+  position: relative;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.folder-checkbox.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 白勾：旋转描边法绘制 */
+.folder-checkbox.checked::after {
+  content: "";
+  position: absolute;
+  left: 3.5px;
+  top: 0.5px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.folder-icon {
+  color: var(--text-3);
+  flex: none;
+}
+
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* 空状态由全局 .empty-state 结构类接管，无需本地样式 */
+
+.selected-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* 已选目录行：选中语言（accent 描边 + 暖底） */
+.selected-folder-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--r-md);
+}
+
+.selected-folder-item .folder-name {
+  flex: 1;
+}
+
+.folder-stats {
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+
+/* 移除按钮挂全局 .icon-btn.danger，无需本地样式 */
+
+/* ========== 确认对话框（全局 modal 家族接管容器，仅留文案细节） ========== */
+.confirm-dialog h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.confirm-dialog p {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+/* ========== Toast 通知 ========== */
+.toast {
+  position: fixed;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  padding: 12px 20px;
+  border-radius: var(--r-md);
+  font-size: 12.5px;
+  color: var(--text);
+  z-index: var(--z-toast);
+  box-shadow: var(--shadow-2);
+  animation: toastUp 0.25s ease;
+}
+
+/* 语义色左侧条：随主题令牌自动切换 */
+.toast.success { border-left: 3px solid var(--ok); }
+.toast.error { border-left: 3px solid var(--danger); }
+.toast.info { border-left: 3px solid var(--info); }
+
+@keyframes toastUp {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 </style>

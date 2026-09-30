@@ -142,8 +142,21 @@
 
 ### 阶段 6 · 设置视图
 
-- [ ] T6-1 [Settings.vue](file:///d:/project/kikoai_plus/src/components/Settings.vue)（2071 行，参考 persona demo：人格卡片 3 列网格、使用中角标、chip-sm"使用"按钮）
-- [ ] T6-2 验证：build + 设置项全功能回归（模型配置/视觉工具/主题等）
+- [x] T6-1 [Settings.vue](file:///d:/project/kikoai_plus/src/components/Settings.vue)（2071 行，参考 persona demo：人格卡片 3 列网格、使用中角标、chip-sm"使用"按钮）
+- [x] T6-2 验证：build + 设置项全功能回归（模型配置/视觉工具/主题等）
+
+**阶段6 执行补充记录（2026-09-30）：**
+- **script 层零改动**（L1-727）：toast/confirm/profiles/providers/vault/workspace/kb 六块业务逻辑原样保留，纯视觉改造
+- 布局骨架：`padding-top: 38px`（TitleBar 让位惯例）+ `--bg` 纯色底；顶部 tab 改 `nav.settings-topbar` 下划线语言（删原 h2「设置」页题），tab-item active = 600 字重 + 2px accent 下划线（margin-bottom -1px 压边线，demo s-tab 语言）；`settings-section` max-width 960px 居中（demo persona-col 列宽语言）
+- persona demo 语言落地：人格卡 3 列网格（`repeat(3,minmax(0,1fr))`，≤1100px 降 2 列）、`in-use-flag` 使用中角标（absolute 右上缘 -8px 悬浮胶囊 + check SVG + accent-rgb 阴影）、`p-actions` hover 浮现操作组（`:hover` + `:focus-within` 双条件兜底可达性）、`p-params` mono 参数标签、卡右下「当前生效」accent 文字 / `chip chip-sm`「使用」按钮（原 header 内实心「使用中 ✓」徽章废弃）
+- **hover 浮现可达性兜底**：p-actions 与 provider-card 操作组均挂 `:hover, :focus-within` 双选择器，键盘 Tab 聚焦时操作组同样可见
+- 服务商卡 280px 网格 + card-hover 语言、models JSON 串显示维持原样（功能零变更）仅调样式（12px text-2 + strong text-3）
+- **纯 CSS 指示器替换 emoji**（用户无 emoji UI 偏好）：☑/☐ → 14px CSS 方框勾选（accent 填充 + ::after 白勾旋转描边法，folder-checkbox）、📁 → 线性 SVG 文件夹图标、🔄 删除留纯文字 refresh-link、⏱/⏳ 等随块清理
+- 表单全家桶接管：vault/workspace/provider/profile 模态的 form-group→form-field、input/select/textarea→form-input/form-select/form-textarea，页面次级按钮 btn-secondary→btn-cancel（全局无 btn-secondary，btn-cancel 承接 + 本地仅留 `:disabled` 态）
+- 确认对话框接全局 `modal-overlay` + `modal-card modal-sm confirm-dialog`（fadeIn/scaleIn keyframes 删除，全局 kikoFadeIn/kikoModalIn 接管；本地仅留 h4/p 文案细节）；确认框 z 1000 低于 toast z 3000 无层叠冲突
+- switch 滑块令牌化（label.switch input 结构保留——阶段 1 隔离决策，32×18 + track-off/accent/#fff）；range 滑块特判（track --track-off、thumb 16px accent + 2px #fff 描边 + shadow-1、disabled 0.35）；mode-toggle 中性浅底 + active 白底浮起；btn-add-model 38px 描边 hover accent
+- **删除全部 11 个 `:root[data-theme="light"]` 特判块**（暗色适配由令牌自动完成）；旧 vault-status/path-selector 末尾重复块与旧 toast/keyframes 全部清理（vault-status 迁移至块 B：color-mix ok/warn 10% 语义浅底 + 7px currentColor 状态点 + mono note-count）
+- 验证：vue-tsc 无错误 + vite build 通过（25.04s）；产物 CSS 抽查 14 项关键类编译正确（tab-item.active 下划线三件套、profiles-list 3 列 + 媒体查询降列、in-use-flag/p-actions、confirm-dialog、toast + toastUp、modal-overlay、empty-state、folder-checkbox、mode-toggle、vault-status 等）；**Settings 编译产物 119 条规则旧令牌零残留**（源码硬编码仅剩 #fff 滑块/白勾/accent-rgb 阴影，均属设计规格允许）；设置项运行时功能回归按既定测试策略并入手动统一验收，不阻塞存档
 
 **存档点：`refactor(ui): 阶段6-设置视图`**
 
@@ -184,7 +197,7 @@
 | 3 次级视图 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段3-次级视图` |
 | 4 工具视图批量 | ✅ 已完成（2026-09-28） | `refactor(ui): 阶段4-工具视图批量` |
 | 5 记忆视图 | ✅ 已完成（2026-09-29） | `refactor(ui): 阶段5-记忆视图` |
-| 6 设置视图 | ⬜ 未开始 | — |
+| 6 设置视图 | ✅ 已完成（2026-09-30） | `refactor(ui): 阶段6-设置视图` |
 | 7 对话窗口 | ⬜ 未开始 | — |
 | 8 收尾清理 | ⬜ 未开始 | — |
 
