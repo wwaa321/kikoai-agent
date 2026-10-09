@@ -17,7 +17,7 @@ import {
   MCP_IPC_CHANNELS,
   normalizeServerName,
 } from './mcp-types';
-import { saveMcpServer, getMcpServerByName, setMcpToolOverride } from './mcp-db';
+import { saveMcpServer, getMcpServerByName, setMcpToolOverride, getConversationMountedServers, setConversationMountedServers } from './mcp-db';
 import {
   connectServer,
   removeServer,
@@ -192,4 +192,38 @@ export function registerMcpHandlers(database: sqlite3.Database): void {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
+
+  // T1.6a：读取对话的会话级挂载列表（ChatWindow 切换对话时恢复勾选态）
+  ipcMain.handle(MCP_IPC_CHANNELS.GET_MOUNTED, async (_event, conversationId: string) => {
+    try {
+      if (!conversationId || typeof conversationId !== 'string') {
+        return { success: false, error: '参数无效：缺少对话 id' };
+      }
+      const servers = await getConversationMountedServers(database, conversationId);
+      return { success: true, servers };
+    } catch (err) {
+      console.error('[MCP] 读取对话挂载列表失败:', err);
+      return { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+
+  // T1.6a：写入对话的会话级挂载列表（用户在 ChatWindow 选择器中勾选/取消）
+  ipcMain.handle(
+    MCP_IPC_CHANNELS.SET_MOUNTED,
+    async (_event, conversationId: string, serverNames: string[]) => {
+      try {
+        if (!conversationId || typeof conversationId !== 'string') {
+          return { success: false, error: '参数无效：缺少对话 id' };
+        }
+        if (!Array.isArray(serverNames)) {
+          return { success: false, error: '参数无效：挂载列表必须是数组' };
+        }
+        await setConversationMountedServers(database, conversationId, serverNames);
+        return { success: true };
+      } catch (err) {
+        console.error('[MCP] 写入对话挂载列表失败:', err);
+        return { success: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+  );
 }

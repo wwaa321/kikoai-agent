@@ -30,8 +30,8 @@ contextBridge.exposeInMainWorld('electron', {
     query: (sql: string, params?: any[]) => ipcRenderer.invoke('db-query', sql, params),
   },
   llm: {
-    chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => 
-      ipcRenderer.invoke('llm-chat-stream', { providerId, messages, model, agentMode }),
+    chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean, conversationId?: string) =>
+      ipcRenderer.invoke('llm-chat-stream', { providerId, messages, model, agentMode, conversationId }),
     onChunk: (callback: (chunk: string) => void) => 
       ipcRenderer.on('llm-chunk', (_event, chunk) => callback(chunk)),
     onDone: (callback: () => void) =>
@@ -228,6 +228,12 @@ contextBridge.exposeInMainWorld('electron', {
     /** 手动测试连接（断开重连语义） */
     testConnection: (serverId: string) =>
       ipcRenderer.invoke('mcp:test-connection', serverId),
+    /** T1.6a：读取对话的会话级 MCP 挂载列表（切换对话时恢复勾选态） */
+    getMountedServers: (conversationId: string) =>
+      ipcRenderer.invoke('mcp:get-mounted', conversationId),
+    /** T1.6a：写入对话的会话级 MCP 挂载列表（选择器勾选/取消，下一轮对话生效） */
+    setMountedServers: (conversationId: string, serverNames: string[]) =>
+      ipcRenderer.invoke('mcp:set-mounted', conversationId, serverNames),
     /** 订阅服务器状态变化广播，返回退订函数（组件卸载时调用防监听器泄漏） */
     onStatusChanged: (callback: (payload: McpStatusChangedPayload) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: McpStatusChangedPayload) => callback(payload);

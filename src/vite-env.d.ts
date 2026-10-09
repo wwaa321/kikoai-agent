@@ -123,7 +123,7 @@ declare global {
         query: (sql: string, params?: any[]) => Promise<any>;
       };
       llm: {
-        chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; error?: string }>;
+        chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean, conversationId?: string) => Promise<{ success: boolean; error?: string }>;
         onChunk: (callback: (chunk: string) => void) => void;
         onDone: (callback: () => void) => void;
         onAgentStatus: (callback: (status: AgentStepStatus) => void) => void;
@@ -245,6 +245,10 @@ declare global {
         toggleTool: (serverId: string, toolName: string, enabled: boolean) => Promise<{ success: boolean; error?: string }>;
         /** 手动测试连接（断开重连语义） */
         testConnection: (serverId: string) => Promise<{ success: boolean; testResult?: McpTestResult; error?: string }>;
+        /** T1.6a：读取对话的会话级 MCP 挂载列表（切换对话时恢复勾选态） */
+        getMountedServers: (conversationId: string) => Promise<{ success: boolean; servers?: string[]; error?: string }>;
+        /** T1.6a：写入对话的会话级 MCP 挂载列表（选择器勾选/取消，下一轮对话生效） */
+        setMountedServers: (conversationId: string, serverNames: string[]) => Promise<{ success: boolean; error?: string }>;
         /** 订阅服务器状态变化广播，返回退订函数（组件卸载时调用防监听器泄漏） */
         onStatusChanged: (callback: (payload: McpStatusChangedPayload) => void) => () => void;
       };

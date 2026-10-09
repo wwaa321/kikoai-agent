@@ -7,6 +7,8 @@ import { dynamicToolRegistry } from './toolbox-service';
 import { getMemoryService } from './memory-service';
 import type { BrowserWindowManager } from './browser/browser-window-manager';
 import { isCapabilityRegistrationIntent, CAPABILITY_REGISTRATION_KNOWLEDGE, consumeCapabilityExecutionKnowledge } from './extension-tools/capability-agent-knowledge';
+// T1.6a：会话级 MCP 挂载过滤（conversations.mcp_mounted，设计方案 §8 T1.6）
+import { getConversationMountedServers } from './mcp/mcp-db';
 import { HITLType, HITL_DEFAULT_TIMEOUT } from './hitl-types';
 import type { HITLRequest, HITLResponse, HITLDeclaration, HITLDetailBlock, HITLDetailDeclaration } from './hitl-types';
 
@@ -339,7 +341,7 @@ export class LLMService {
     });
 
     // 流式聊天（支持普通模式和 Agent 模式）
-    ipcMain.handle('llm-chat-stream', async (event, { providerId, messages, model, agentMode }) => {
+    ipcMain.handle('llm-chat-stream', async (event, { providerId, messages, model, agentMode, conversationId }) => {
       // 为本次请求创建 AbortController，支持用户中断
       currentAbortController = new AbortController();
       const abortSignal = currentAbortController.signal;
@@ -410,8 +412,8 @@ export class LLMService {
         }
 
         if (agentMode) {
-          // Agent 模式：使用自研 Agent Loop
-          await this.runAgentLoop(client, finalModel || 'gpt-4o-mini', finalMessages, settings, event.sender, abortSignal);
+          // Agent 模式：使用自研 Agent Loop（conversationId 用于 T1.6a 会话级 MCP 挂载过滤）
+          await this.runAgentLoop(client, finalModel || 'gpt-4o-mini', finalMessages, settings, event.sender, abortSignal, conversationId);
           return { success: true };
         } else {
           // 普通模式：直接流式输出
@@ -480,7 +482,7 @@ export class LLMService {
     });
 
     // 一次性聊天（非流式，用于插件内部调用）
-    ipcMain.handle('llm-chat-once', async (_event, { providerId, messages, model, agentMode }) => {
+    ipcMain.handle('llm-chat-once', async (_event, { providerId, messages, model, agentMode, conversationId }) => {
       try {
         const provider = await this.getProvider(providerId);
         if (!provider) {
@@ -541,8 +543,9 @@ export class LLMService {
         }
 
         if (agentMode) {
-          // Agent 模式一次性调用（不发送 IPC 事件，直接返回最终结果）
-          const result = await this.runAgentLoopOnce(client, finalModel || 'gpt-4o-mini', finalMessages, settings);
+          // Agent 模式一次性调用（不发送 IPC 事件，直接返回最终结果；
+          // conversationId 用于 T1.6a 会话级 MCP 挂载过滤，插件调用未传时不过滤）
+          const result = await this.runAgentLoopOnce(client, finalModel || 'gpt-4o-mini', finalMessages, settings, conversationId);
           return { success: true, content: result };
         } else {
           // 普通聊天一次性调用：max_tokens=0 表示不限制（不传该字段）
@@ -562,9 +565,43 @@ export class LLMService {
   }
 
   /**
+   * T1.6a：获取注入 LLM 的工具定义（含会话级 MCP 挂载过滤）
+   *
+   * 过滤规则（设计方案 §8 T1.6）：
+   * - 非 MCP 工具（无 mcp_ 前缀）不受影响，始终注入
+   * - MCP 工具仅当其所属服务器在当前对话的挂载列表（conversations.mcp_mounted）中才注入；
+   *   新对话默认不挂载 → MCP 工具全部过滤，上下文最省
+   * - 未传 conversationId（插件等旧调用方）→ 不过滤，保持原有全量行为
+   * - 前缀匹配 mcp_{server}_：server 名可含下划线，不能按 _ 切分，逐服务器前缀比对
+   * - 挂载了但服务器已禁用/删除 → 注册表中本无其工具，过滤后自然不存在，无需特判
+   * - 挂载列表读库失败 → 降级为全量注入（可用性优先，不让 MCP 过滤故障阻断对话）
+   */
+  private async getAgentToolDefinitions(conversationId?: string): Promise<any[]> {
+    const all = dynamicToolRegistry.getAvailableToolDefinitions();
+    if (!conversationId) return all;
+
+    let mounted: string[] = [];
+    try {
+      mounted = await getConversationMountedServers(this.db, conversationId);
+    } catch (err) {
+      console.error('[LLM] 读取对话 MCP 挂载列表失败，降级为全量注入:', err);
+      return all;
+    }
+    if (mounted.length === 0) {
+      // 未挂载任何服务器：过滤掉全部 MCP 工具（非 MCP 工具保留）
+      return all.filter((def) => !(def.function?.name || '').startsWith('mcp_'));
+    }
+    return all.filter((def) => {
+      const name: string = def.function?.name || '';
+      if (!name.startsWith('mcp_')) return true;
+      return mounted.some((server) => name.startsWith(`mcp_${server}_`));
+    });
+  }
+
+  /**
    * 自研 Agent Loop —— 核心实现
    * 替代 OpenAI beta.runTools，兼容所有 OpenAI 兼容 API
-   * 
+   *
    * 流程：
    * 1. 发送消息 + 工具定义给 LLM
    * 2. 如果 LLM 返回 tool_calls → 执行工具，将结果加入消息历史，继续循环
@@ -577,10 +614,12 @@ export class LLMService {
     messages: any[],
     settings: { temperature?: number; max_tokens?: number },
     sender: Electron.WebContents,
-    abortSignal: AbortSignal
+    abortSignal: AbortSignal,
+    conversationId?: string
   ): Promise<void> {
-    // 构建工具定义列表（OpenAI 标准 tools 格式）
-    const toolDefinitions = dynamicToolRegistry.getAvailableToolDefinitions();
+    // 构建工具定义列表（OpenAI 标准 tools 格式）；
+    // T1.6a：传入 conversationId 时按会话级挂载列表过滤 MCP 工具
+    const toolDefinitions = await this.getAgentToolDefinitions(conversationId);
 
     // Agent system prompt 补充
     let agentSystemSuffix = `\n\n你是一个智能助手，可以使用工具来帮助用户完成任务。当需要获取信息或执行操作时，请主动使用合适的工具。请用中文回答。
@@ -1113,9 +1152,11 @@ export class LLMService {
     client: OpenAI,
     model: string,
     messages: any[],
-    settings: { temperature?: number; max_tokens?: number }
+    settings: { temperature?: number; max_tokens?: number },
+    conversationId?: string
   ): Promise<string> {
-    const toolDefinitions = dynamicToolRegistry.getAvailableToolDefinitions();
+    // T1.6a：传入 conversationId 时按会话级挂载列表过滤 MCP 工具（插件调用未传时全量）
+    const toolDefinitions = await this.getAgentToolDefinitions(conversationId);
 
     const agentSystemSuffix = `\n\n你是一个智能助手，可以使用工具来帮助用户完成任务。当需要获取信息或执行操作时，请主动使用合适的工具。请用中文回答。
 

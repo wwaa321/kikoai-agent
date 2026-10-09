@@ -341,3 +341,59 @@ export async function pruneMcpToolOverrides(
     [serverId, ...validToolNames]
   );
 }
+
+// ========== T1.6a 会话级挂载（conversations.mcp_mounted，设计方案 §8 T1.6） ==========
+
+/**
+ * 读取指定对话的 MCP 挂载列表（会话级注入白名单）
+ *
+ * @returns 规范化服务器名数组；未设置/JSON 损坏时返回空数组（默认不挂载任何 MCP 工具）
+ */
+export async function getConversationMountedServers(
+  db: sqlite3.Database,
+  conversationId: string
+): Promise<string[]> {
+  const row = await dbGet<{ mcp_mounted: string | null }>(
+    db,
+    'SELECT mcp_mounted FROM conversations WHERE id = ?',
+    [conversationId]
+  );
+  if (!row || !row.mcp_mounted) return [];
+  try {
+    const parsed = JSON.parse(row.mcp_mounted);
+    // 防御：仅接受字符串数组（历史脏数据/手改库兜底）
+    if (Array.isArray(parsed) && parsed.every((x) => typeof x === 'string')) {
+      return parsed as string[];
+    }
+    return [];
+  } catch {
+    console.warn('[MCP] 对话挂载列表 JSON 解析失败，按未挂载处理:', conversationId);
+    return [];
+  }
+}
+
+/**
+ * 写入指定对话的 MCP 挂载列表（全量替换语义）
+ *
+ * - 空数组写 NULL（保持库内语义干净：NULL = 从未设置，[] 与之等效）
+ * - 入参做防御性清洗，规则与 normalizeServerName 对齐（先小写再剔除 [^a-z0-9_]）：
+ *   正常流程 UI 传来的已是规范化名，此处仅兜底异常调用方；
+ *   服务器被删除/改名后的残留项由 llm.ts 过滤时自然失效，此处不强制校验存在性
+ */
+export async function setConversationMountedServers(
+  db: sqlite3.Database,
+  conversationId: string,
+  serverNames: string[]
+): Promise<void> {
+  const cleaned = Array.isArray(serverNames)
+    ? [...new Set(
+        serverNames.map((n) => String(n).toLowerCase().replace(/[^a-z0-9_]/g, ''))
+      )].filter(Boolean)
+    : [];
+  const value = cleaned.length > 0 ? JSON.stringify(cleaned) : null;
+  await dbRun(
+    db,
+    'UPDATE conversations SET mcp_mounted = ? WHERE id = ?',
+    [value, conversationId]
+  );
+}

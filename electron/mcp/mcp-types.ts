@@ -130,6 +130,8 @@ export const MCP_IPC_CHANNELS = {
   TOGGLE_TOOL: 'mcp:toggle-tool',            // 工具级开关切换（同步注册/注销单个工具）
   TEST_CONNECTION: 'mcp:test-connection',    // 手动测试连接（T1.5 前的临时手动入口）
   STATUS_CHANGED: 'mcp:status-changed',      // 状态广播（主进程 → 渲染进程）
+  GET_MOUNTED: 'mcp:get-mounted',            // T1.6a：读对话的会话级挂载列表
+  SET_MOUNTED: 'mcp:set-mounted',            // T1.6a：写对话的会话级挂载列表
 } as const;
 
 /**

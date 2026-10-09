@@ -1606,7 +1606,8 @@ async function executeQuickCommand(command: QuickCommand, rawInput: string) {
 
     // 使用流式 API 发送渲染后的 prompt
     const apiMessages = [{ role: 'user', content: renderedPrompt }];
-    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true);
+    // T1.6a：传会话 ID 供主进程做 MCP 挂载过滤（快捷指令在无会话场景下为 null → 全量，不劣于现状）
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, props.sessionId ?? undefined);
 
     if (!result.success) {
       messages.value.pop();
@@ -1671,7 +1672,8 @@ async function submitCommandForm() {
 
     // 使用流式 API 发送渲染后的 prompt
     const apiMessages = [{ role: 'user', content: renderedPrompt }];
-    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true);
+    // T1.6a：传会话 ID 供主进程做 MCP 挂载过滤（快捷指令在无会话场景下为 null → 全量，不劣于现状）
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, props.sessionId ?? undefined);
 
     if (!result.success) {
       messages.value.pop();
@@ -1876,7 +1878,8 @@ async function sendMessage() {
     }
 
     // Start streaming (using default active provider)
-    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true);
+    // T1.6a：传 currentId（此刻必已创建会话）供主进程做 MCP 挂载过滤
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, currentId);
     
     if (!result.success) {
       messages.value.pop();

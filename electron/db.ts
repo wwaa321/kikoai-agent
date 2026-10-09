@@ -566,8 +566,38 @@ export function initDB() {
       seedQuickCommands();
       migrateMaxTokensUnlimited();
       migrateNoteVaultDefault();
+      migrateConversationsMcpMounted();
     }
   });
+
+  /**
+   * T1.6a 列迁移：conversations 表新增 mcp_mounted 列（会话级 MCP 挂载，设计方案 §8 T1.6）
+   *
+   * - 存储 JSON 数组字符串（规范化服务器名列表），NULL/空数组 = 该对话不挂载任何 MCP 工具
+   * - 旧库升级不丢数据：ALTER TABLE ADD COLUMN 追加可空列，旧行保持 NULL
+   * - 注意：项目未开启 PRAGMA foreign_keys，此处为纯列追加不涉级联
+   */
+  function migrateConversationsMcpMounted() {
+    dbInstance.all("PRAGMA table_info(conversations)", (err, columns: any[]) => {
+      if (err) {
+        console.error('[DB] Failed to check conversations columns:', err);
+        return;
+      }
+      const columnNames = columns.map(col => col.name);
+      if (!columnNames.includes('mcp_mounted')) {
+        dbInstance.run(
+          'ALTER TABLE conversations ADD COLUMN mcp_mounted TEXT DEFAULT NULL',
+          (alterErr) => {
+            if (alterErr) {
+              console.error('[DB] Failed to add mcp_mounted column:', alterErr);
+            } else {
+              console.log('[DB] Migrated conversations table: added mcp_mounted column');
+            }
+          }
+        );
+      }
+    });
+  }
 
   /** 数据库迁移：为 capabilities 表添加缺失的列 */
   function migrateCapabilitiesTable() {

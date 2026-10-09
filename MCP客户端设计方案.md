@@ -254,7 +254,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
   - **存储**：conversations 表加 `mcp_mounted` 列（TEXT，JSON 数组，存规范化服务器名）
   - **注入过滤**：MCP 工具照常注册 registry（不改 DynamicAgentToolRegistry），llm.ts 请求入口按当前对话 mounted 集合过滤 `mcp_{server}_` 前缀工具——registry 零改动，会话隔离天然实现
   - **传参**：`llm-chat-stream`/`llm-chat-once` 增加 conversationId；主进程查库过滤
-  - **T1.6a 底座**：db 迁移 + getMounted/setMounted IPC + llm.ts 过滤 + preload/vite-env.d.ts
+  - **T1.6a 底座** ✅ 2026-10-09（db.ts 列迁移 `migrateConversationsMcpMounted`（conversations.mcp_mounted TEXT NULL，PRAGMA 检查按需 ALTER）；mcp-db 新增 getConversationMountedServers（NULL/脏数据兜底空数组）+ setConversationMountedServers（全量替换，清洗规则与 normalizeServerName 对齐：先小写再剔除 [^a-z0-9_] + 去重）；mcp-handlers 注册 mcp:get-mounted / mcp:set-mounted 两通道（含参数校验）；**llm.ts 注入过滤**：新增私有方法 getAgentToolDefinitions——非 MCP 工具恒注入、MCP 工具按 `mcp_{server}_` 前缀逐服务器比对（server 名可含下划线不可切分）、未传 conversationId 不过滤（插件兼容）、读库失败降级全量（可用性优先）；runAgentLoop/runAgentLoopOnce 签名加可选 conversationId；**llm-chat-stream/once 解构加 conversationId**；preload chatStream 加第 5 可选参；ChatWindow 三处调用点传参（主路径 currentId、快捷指令路径 props.sessionId ?? undefined）；CDD 运行时验证通过：迁移日志 + IPC 往返（初始空/清洗去重/清空回 NULL/参数校验），过滤逻辑端到端验证随 T1.6b UI 一并执行）
   - **T1.6b UI（ChatWindow）**：composer 操作条加 MCP 入口（仅存在已启用服务器时显示，参考图片上传按钮条件显示惯例）→ popover 列出已启用服务器（名称/工具数/连接状态）勾选切换 → 挂载 chips 展示在输入区；切换对话时重新加载该对话的 mounted 列表（与切对话清附件惯例一致）
   - 与 T1.3 正交叠加：挂载后 Agent 看到的也是精简定义
   - **P2 遗留（T2.5）**：Agent 元工具 `mcp_toolbox` 自动挂载作为补充兜底（用户未手动选择时 Agent 自主发现能力，共享同一 mounted 存储），待手动挂载实际使用反馈后再评估
