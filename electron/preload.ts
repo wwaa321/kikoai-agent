@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
+// MCP 模块类型（type-only import，编译期擦除，preload 运行时零业务依赖）
+import type { McpServerSaveInput, McpStatusChangedPayload } from './mcp/mcp-types';
 
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
@@ -203,6 +205,37 @@ contextBridge.exposeInMainWorld('electron', {
     /** 一键清理安全缓存，返回实际释放的字节数 */
     cleanup: () =>
       ipcRenderer.invoke('cache:cleanup'),
+  },
+  mcp: {
+    /** 保存服务器配置（新建/编辑），保存成功立即测试连接（D6） */
+    saveServer: (input: McpServerSaveInput) =>
+      ipcRenderer.invoke('mcp:save-server', input),
+    /** 删除服务器（断开连接 + 注销工具 + 级联删除配置与工具开关） */
+    deleteServer: (serverId: string) =>
+      ipcRenderer.invoke('mcp:delete-server', serverId),
+    /** 服务器级启停：启用立即连接注册，禁用立即断开注销 */
+    toggleServer: (serverId: string, enabled: boolean) =>
+      ipcRenderer.invoke('mcp:toggle-server', serverId, enabled),
+    /** 服务器卡片列表（配置摘要 + 实时连接状态） */
+    listServers: () =>
+      ipcRenderer.invoke('mcp:list-servers'),
+    /** 指定服务器的工具清单（未连接返回空数组） */
+    listTools: (serverId: string) =>
+      ipcRenderer.invoke('mcp:list-tools', serverId),
+    /** 工具级开关（即时同步 Agent 注册表，禁用即对 Agent 不可见） */
+    toggleTool: (serverId: string, toolName: string, enabled: boolean) =>
+      ipcRenderer.invoke('mcp:toggle-tool', serverId, toolName, enabled),
+    /** 手动测试连接（断开重连语义） */
+    testConnection: (serverId: string) =>
+      ipcRenderer.invoke('mcp:test-connection', serverId),
+    /** 订阅服务器状态变化广播，返回退订函数（组件卸载时调用防监听器泄漏） */
+    onStatusChanged: (callback: (payload: McpStatusChangedPayload) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: McpStatusChangedPayload) => callback(payload);
+      ipcRenderer.on('mcp:status-changed', listener);
+      return () => {
+        ipcRenderer.removeListener('mcp:status-changed', listener);
+      };
+    },
   },
   config: {
     /** 获取引导/配置状态聚合（服务商可用性、仓库/工作空间就绪度、建议路径等） */

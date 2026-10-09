@@ -33,6 +33,86 @@ interface AgentStepStatus {
   approved?: boolean;
 }
 
+// ========== MCP 客户端渲染侧类型（与 electron/mcp/mcp-types.ts 双份定义，遵循 task-workspace 惯例） ==========
+
+/** MCP 传输类型 */
+type McpTransport = 'http' | 'sse' | 'stdio';
+
+/** MCP 连接状态机 */
+type McpConnectionStatus = 'connected' | 'disconnected' | 'error' | 'connecting';
+
+/** MCP 服务器配置（编辑表单 / 保存入参） */
+interface McpServerSaveInput {
+  id?: string;
+  name: string;
+  transport: McpTransport;
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled?: boolean;
+}
+
+/** 保存后回读的完整配置（含只读字段；nullable 与主进程 McpServerConfig 对齐） */
+interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  url: string | null;
+  headers: Record<string, string> | null;
+  command: string | null;
+  args: string[] | null;
+  env: Record<string, string> | null;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 服务器卡片列表条目（配置摘要 + 实时状态） */
+interface McpServerListItem {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  url: string | null;
+  command: string | null;
+  args: string[] | null;
+  hasHeaders: boolean;
+  hasEnv: boolean;
+  enabled: boolean;
+  status: McpConnectionStatus;
+  toolCount: number;
+  lastError: string | null;
+}
+
+/** 已发现的 MCP 工具条目（工具清单展示） */
+interface McpDiscoveredTool {
+  serverId: string;
+  name: string;
+  namespacedName: string;
+  description: string;
+  inputSchema: Record<string, unknown> | null;
+  enabled: boolean;
+  isWriteOperation: boolean;
+}
+
+/** 连接测试结果 */
+interface McpTestResult {
+  success: boolean;
+  toolCount?: number;
+  tools?: McpDiscoveredTool[];
+  error?: string;
+}
+
+/** 状态变化广播负载（mcp:status-changed） */
+interface McpStatusChangedPayload {
+  id: string;
+  name: string;
+  status: McpConnectionStatus;
+  toolCount: number;
+  lastError: string | null;
+}
+
 declare global {
   interface Window {
     /** Polyfill: Buffer for gray-matter and other Node libs（main.ts 注入） */
@@ -139,6 +219,34 @@ declare global {
         getStats: () => Promise<{ success: boolean; categories?: Array<{ id: string; sizeBytes: number }>; totalBytes?: number; error?: string }>;
         /** 一键清理安全缓存，返回实际释放的字节数 */
         cleanup: () => Promise<{ success: boolean; freedBytes?: number; error?: string }>;
+      };
+      /** MCP 客户端（MCP 服务管理）IPC 命名空间 */
+      mcp: {
+        /** 保存服务器配置（新建/编辑），保存成功立即测试连接（D6） */
+        saveServer: (input: McpServerSaveInput) => Promise<{
+          success: boolean;
+          server?: McpServerConfig;
+          testResult?: McpTestResult;
+          error?: string;
+        }>;
+        /** 删除服务器（断开连接 + 注销工具 + 级联删除配置与工具开关） */
+        deleteServer: (serverId: string) => Promise<{ success: boolean; error?: string }>;
+        /** 服务器级启停：启用立即连接注册，禁用立即断开注销 */
+        toggleServer: (serverId: string, enabled: boolean) => Promise<{
+          success: boolean;
+          testResult?: McpTestResult;
+          error?: string;
+        }>;
+        /** 服务器卡片列表（配置摘要 + 实时连接状态） */
+        listServers: () => Promise<{ success: boolean; servers?: McpServerListItem[]; error?: string }>;
+        /** 指定服务器的工具清单（未连接返回空数组） */
+        listTools: (serverId: string) => Promise<{ success: boolean; tools?: McpDiscoveredTool[]; error?: string }>;
+        /** 工具级开关（即时同步 Agent 注册表，禁用即对 Agent 不可见） */
+        toggleTool: (serverId: string, toolName: string, enabled: boolean) => Promise<{ success: boolean; error?: string }>;
+        /** 手动测试连接（断开重连语义） */
+        testConnection: (serverId: string) => Promise<{ success: boolean; testResult?: McpTestResult; error?: string }>;
+        /** 订阅服务器状态变化广播，返回退订函数（组件卸载时调用防监听器泄漏） */
+        onStatusChanged: (callback: (payload: McpStatusChangedPayload) => void) => () => void;
       };
       config: {
         /** 获取引导/配置状态聚合（首启判定、待配置标记、向导建议路径） */

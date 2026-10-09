@@ -235,7 +235,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）✅ 2026-10-09（纯转换层无连接状态；HITL 判定优先协议级 readOnlyHint、名称分词启发式兜底；超 64 字符名截断 + djb2 确定性哈希后缀防撞名；结果序列化覆盖 text/image/audio/resource/resource_link/structuredContent；adaptTools 签名扩展 callFn 桥接参数，见偏移记录 #3）
 - [x] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试 ✅ 2026-10-09（7 通道全注册；save-server 校验链：transport 完备性/URL 协议/同名冲突/名称规范化，落库后 connectServer 立即测试（D6，enabled=0 也测）；JSON 解析按前端预览方案——解析规则落 McpSettings.vue（§6.3），主进程 save-server 做最终校验双层防线；附带修复：manager 的 refreshDiscovered 与注册解耦，未启用服务器保存后工具清单亦可展示）
 - [x] T0.7 `main.ts` 接入：init + handlers 注册 + will-quit 回收 ✅ 2026-10-09（whenReady 内 registerMcpHandlers(db) + void initMcpModule(db)（D11 异步不阻塞）；新增 will-quit 钩子调 shutdownMcp() 同步杀进程树防孤儿 R6）
-- [ ] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明
+- [x] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明 ✅ 2026-10-09（electron.mcp 命名空间 8 方法（7 invoke + onStatusChanged 返回退订函数防泄漏）；preload 以 type-only import 引 mcp-types（编译期擦除零运行时依赖）；vite-env.d.ts 顶层渲染侧类型双份定义（task-workspace 惯例）；electron tsc + vue-tsc 双侧通过）
 - [ ] T0.9 `McpSettings.vue`：服务器卡片列表 + JSON 导入 + 状态徽标 + 工具开关
 - [ ] T0.10 `Settings.vue` 第 8 标签页接入
 - [ ] T0.11 端到端验证：本地 stdio 服务器（Kiko Workbench mcp-adapter，产品负责人提供）+ 远程 HTTP（待产品负责人提供验证服务，飞书/腾讯文档不作为验证标准）
