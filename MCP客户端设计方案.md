@@ -249,13 +249,13 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T1.3 工具定义精简（上下文优化·方案 A，2026-10-09 与产品负责人确认）✅ 2026-10-09（mcp-tool-adapter 转换层新增 compactText + compactInputSchema：**顶层描述**空白折叠为单空格后截断 ~160 字符（词边界优先，回溯点 <60% 位置则硬截兼容纯中文，省略号结尾）；**inputSchema** 深拷贝后递归截断所有层级 description ~60 字符（含嵌套 properties/items，type/required/enum 结构信息原样保留）；**仅 adaptTools 注入 LLM 路径精简**，buildDiscoveredTools（UI 展示）保留完整描述与 schema，深拷贝隔离保证原始对象不被修改；HITL 写操作标记与命名空间不受影响；tsc 编译 + 17 用例纯函数验证全通过（长/短描述、中英文、多行折叠、三层嵌套截断、深拷贝隔离、UI 路径完整性、HITL 保留））
 - [ ] T1.4 连接日志面板（最近调用记录/错误历史，替换 last_error 单字段）
 - [ ] T1.5 手动「重新连接」按钮 + 工具清单手动刷新
-- [ ] T1.6 手动按需挂载（上下文优化·方案 C 调整版，2026-10-09 二次确认：以对话窗口内用户手动选择为主形式，替代 Agent 自动挂载）：
+- [x] T1.6 手动按需挂载（上下文优化·方案 C 调整版，2026-10-09 二次确认：以对话窗口内用户手动选择为主形式，替代 Agent 自动挂载）：
   - **挂载模型**：`enabled`（连接管理，全局）与 `mounted`（上下文注入，**会话级**）分离——启用的服务器保持连接/状态徽标/清单可见，但仅当前对话 mounted 的服务器工具注入 LLM；新对话默认不挂载任何 MCP（上下文最省）
   - **存储**：conversations 表加 `mcp_mounted` 列（TEXT，JSON 数组，存规范化服务器名）
   - **注入过滤**：MCP 工具照常注册 registry（不改 DynamicAgentToolRegistry），llm.ts 请求入口按当前对话 mounted 集合过滤 `mcp_{server}_` 前缀工具——registry 零改动，会话隔离天然实现
   - **传参**：`llm-chat-stream`/`llm-chat-once` 增加 conversationId；主进程查库过滤
   - **T1.6a 底座** ✅ 2026-10-09（db.ts 列迁移 `migrateConversationsMcpMounted`（conversations.mcp_mounted TEXT NULL，PRAGMA 检查按需 ALTER）；mcp-db 新增 getConversationMountedServers（NULL/脏数据兜底空数组）+ setConversationMountedServers（全量替换，清洗规则与 normalizeServerName 对齐：先小写再剔除 [^a-z0-9_] + 去重）；mcp-handlers 注册 mcp:get-mounted / mcp:set-mounted 两通道（含参数校验）；**llm.ts 注入过滤**：新增私有方法 getAgentToolDefinitions——非 MCP 工具恒注入、MCP 工具按 `mcp_{server}_` 前缀逐服务器比对（server 名可含下划线不可切分）、未传 conversationId 不过滤（插件兼容）、读库失败降级全量（可用性优先）；runAgentLoop/runAgentLoopOnce 签名加可选 conversationId；**llm-chat-stream/once 解构加 conversationId**；preload chatStream 加第 5 可选参；ChatWindow 三处调用点传参（主路径 currentId、快捷指令路径 props.sessionId ?? undefined）；CDD 运行时验证通过：迁移日志 + IPC 往返（初始空/清洗去重/清空回 NULL/参数校验），过滤逻辑端到端验证随 T1.6b UI 一并执行）
-  - **T1.6b UI（ChatWindow）**：composer 操作条加 MCP 入口（仅存在已启用服务器时显示，参考图片上传按钮条件显示惯例）→ popover 列出已启用服务器（名称/工具数/连接状态）勾选切换 → 挂载 chips 展示在输入区；切换对话时重新加载该对话的 mounted 列表（与切对话清附件惯例一致）
+  - **T1.6b UI（ChatWindow）** ✅ 2026-10-09（composer 操作条加 MCP 挂载入口按钮 `v-if="showMcpButton"`（存在已启用服务器时显示，插头线性图标，挂载/popover 打开时染强调色）；入口容器 .mcp-entry 相对定位锚定向上弹出的挂载 popover（标题 + 说明「勾选后该服务的工具将注入本对话上下文（下一轮生效）」+ 服务器行 = 纯 CSS 方形勾选框 + 名称 + 连接状态点(绿/琥珀/中性) + 状态文字 + 工具数，整行可点切换）；挂载 chips 展示在 composer-context 行（与引用笔记 chip 共用上下文行，dot 成功色区分 accent，chip 内 × 可移除）；watch(sessionId) 切对话重新加载挂载列表（与清附件同惯例）；onMounted 订阅 onStatusChanged 广播静默刷新列表 + onUnmounted 退订；closeDropdown 扩展外点关闭（.mcp-entry 容器判定）；**新对话草稿时序**：sessionId=null 时勾选仅本地草稿，sendMessage 创建会话后、chatStream 前落库（persistMountedServers 先标记归属再写库防 watch 并发覆盖，loadMountedSessions 归属守卫），老会话勾选即时落库；vue-tsc 通过；CDP 运行时验证全过：按钮条件显隐、popover 渲染（含真实 kiko_workbench「已连接 · 10 工具」/echo「已连接 · 1 工具」状态行）、勾选/chip 出现、chip 移除、外点关闭、toggle 闭环、IPC 往返+清洗（'Bad-Name!'→'badname'）+去重、**差分验证切对话重载**（挂载 echo 的会话 → 新对话 chip 清空 → 挂载改为 kiko_workbench → 切回会话 chip 恢复为 DB 新值，确证 watch 恢复逻辑非内存残留））
   - 与 T1.3 正交叠加：挂载后 Agent 看到的也是精简定义
   - **P2 遗留（T2.5）**：Agent 元工具 `mcp_toolbox` 自动挂载作为补充兜底（用户未手动选择时 Agent 自主发现能力，共享同一 mounted 存储），待手动挂载实际使用反馈后再评估
 

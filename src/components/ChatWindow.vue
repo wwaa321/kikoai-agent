@@ -502,6 +502,107 @@ const showImageButton = computed(() => visionToolEnabled.value);
 // 待清理的视觉图片缓存 ID（发送时填充，onDone 回调中清理）
 const pendingVisionImageIds = ref<string[]>([]);
 
+// ========== MCP 挂载选择器（T1.6b）==========
+// MCP 服务器条目类型（vite-env.d.ts 为模块声明不可跨文件引类型，组件内推断——McpSettings 先例）
+type McpServerItem = NonNullable<Awaited<ReturnType<typeof window.electron.mcp.listServers>>['servers']>[number];
+
+// 全量 MCP 服务器列表（含未启用；enabled 全局连接开关与 mounted 会话级挂载分离）
+const mcpServers = ref<McpServerItem[]>([]);
+// 当前对话已挂载（注入上下文）的服务器名列表（会话级，T1.6a 底座持久化）
+const mountedServerNames = ref<string[]>([]);
+// 挂载选择 popover 开关
+const showMcpPopover = ref(false);
+// 挂载列表当前归属的会话 ID：新会话首条消息落库前后防 watch 重载冲掉本地选择
+let mountedLoadedForSession: string | null = null;
+// MCP 状态广播退订函数（onUnmounted 时调用防监听器泄漏）
+let unsubscribeMcpStatus: (() => void) | null = null;
+
+// 仅已启用（enabled）的服务器参与挂载选择
+const mcpEnabledServers = computed(() => mcpServers.value.filter(s => s.enabled));
+// MCP 入口按钮显示条件：存在已启用的 MCP 服务器（条件显示惯例同图片按钮）
+const showMcpButton = computed(() => mcpEnabledServers.value.length > 0);
+
+/** 拉取 MCP 服务器列表（静默刷新入口按钮显隐与 popover 数据） */
+async function refreshMcpServers(): Promise<void> {
+  try {
+    const res = await window.electron.mcp.listServers();
+    if (res.success && Array.isArray(res.servers)) {
+      mcpServers.value = res.servers;
+    }
+  } catch (err) {
+    // 拉取失败静默降级（入口按钮保持原状），不打断聊天主流程
+    console.error('加载 MCP 服务器列表失败:', err);
+  }
+}
+
+/** 加载指定对话的挂载列表（切换对话 / 组件初始化时调用） */
+async function loadMountedServers(convId: string | null): Promise<void> {
+  if (!convId) {
+    // 新对话默认不挂载任何 MCP 服务（T1.6 设计决策）
+    mountedServerNames.value = [];
+    mountedLoadedForSession = null;
+    return;
+  }
+  // 归属守卫：本地态已属于目标会话（新会话首条消息刚落库）时跳过，防并发覆盖
+  if (mountedLoadedForSession === convId) return;
+  try {
+    const res = await window.electron.mcp.getMountedServers(convId);
+    if (res.success && Array.isArray(res.servers)) {
+      mountedServerNames.value = res.servers;
+      mountedLoadedForSession = convId;
+    }
+  } catch (err) {
+    console.error('加载 MCP 挂载列表失败:', err);
+  }
+}
+
+/** 将当前挂载选择落库（会话级持久化，下一轮对话注入生效） */
+async function persistMountedServers(convId: string): Promise<void> {
+  try {
+    // 先标记归属再落库：即使 watch 并发触发 loadMountedServers 也会因归属一致跳过
+    mountedLoadedForSession = convId;
+    await window.electron.mcp.setMountedServers(convId, mountedServerNames.value);
+  } catch (err) {
+    console.error('保存 MCP 挂载列表失败:', err);
+  }
+}
+
+/** 切换某服务器的挂载状态（popover 勾选行 / chip 移除按钮共用） */
+async function toggleMountedServer(name: string): Promise<void> {
+  mountedServerNames.value = mountedServerNames.value.includes(name)
+    ? mountedServerNames.value.filter(n => n !== name)
+    : [...mountedServerNames.value, name];
+  // 已有会话：立即落库；新对话（sessionId 为 null）：保留本地选择，首条消息发送时落库
+  if (props.sessionId) {
+    await persistMountedServers(props.sessionId);
+  }
+}
+
+/** MCP 挂载 popover 开关（打开时顺带刷新服务器列表，保证状态最新） */
+function toggleMcpPopover(): void {
+  showMcpPopover.value = !showMcpPopover.value;
+  if (showMcpPopover.value) {
+    refreshMcpServers();
+  }
+}
+
+/** popover 服务器行的连接状态点 class（已连接绿 / 连接中琥珀 / 其他中性） */
+function mcpStatusDotClass(s: McpServerItem): string {
+  if (s.status === 'connected') return 'ok';
+  if (s.status === 'connecting') return 'busy';
+  return 'bad';
+}
+
+/** popover 服务器行的连接状态文字 */
+function mcpStatusText(s: McpServerItem): string {
+  switch (s.status) {
+    case 'connected': return '已连接';
+    case 'connecting': return '连接中';
+    case 'error': return '连接失败';
+    default: return '未连接';
+  }
+}
+
 // HITL (Human-in-the-Loop) 状态
 const hitlRequest = ref<HITLRequest | null>(null);
 const hitlInputValue = ref('');
@@ -640,6 +741,8 @@ const toastType = ref<'success' | 'error'>('success');
 watch(() => props.sessionId, async (newId) => {
   // 切换对话时清空附件列表
   attachments.value = [];
+  // T1.6b：切换对话时重新加载该对话的 MCP 挂载列表（与附件清理同惯例）
+  loadMountedServers(newId);
   if (newId) {
     // If we are currently generating a session (just created it), 
     // skip loading from DB to avoid overwriting local state
@@ -1079,6 +1182,10 @@ function closeDropdown(e: Event) {
   if (showModelSelector.value && !target.closest('.model-info')) {
     showModelSelector.value = false;
   }
+  // T1.6b：MCP 挂载 popover 外点关闭（入口按钮与 popover 同容器 .mcp-entry）
+  if (showMcpPopover.value && !target.closest('.mcp-entry')) {
+    showMcpPopover.value = false;
+  }
 }
 
 function selectModel(model: string) {
@@ -1197,6 +1304,13 @@ onMounted(() => {
   loadActiveModelInfo();
   loadActiveProfile();
   checkVaultStatus();
+  // T1.6b：拉取 MCP 服务器列表 + 订阅状态广播（连接状态/工具数变化时刷新入口与 popover）
+  refreshMcpServers();
+  unsubscribeMcpStatus = window.electron.mcp.onStatusChanged(() => {
+    refreshMcpServers();
+  });
+  // 初始加载当前会话的挂载列表（组件挂载时 sessionId 可能已有值，如从历史列表切回）
+  loadMountedServers(props.sessionId);
   // Check periodically every 30s
   const intervalId = setInterval(checkVaultStatus, 30000);
 
@@ -1389,6 +1503,9 @@ onMounted(() => {
     window.electron.llm.removeListener('llm-chunk');
     window.electron.llm.removeListener('llm-done');
     window.electron.llm.removeListener('agent-status');
+    // T1.6b：退订 MCP 状态广播，防监听器泄漏
+    unsubscribeMcpStatus?.();
+    unsubscribeMcpStatus = null;
     // 清理主题观察器
     mermaidThemeObserver?.disconnect();
     mermaidThemeObserver = null;
@@ -1722,6 +1839,8 @@ async function sendMessage() {
   }
 
   let currentId = props.sessionId;
+  // 标记本条消息是否触发了新会话创建（T1.6b：新会话需在 chatStream 前落库 MCP 挂载草稿）
+  let createdNewSession = false;
 
   // Create session if needed
   if (!currentId) {
@@ -1730,6 +1849,7 @@ async function sendMessage() {
       const session = await window.electron.history.createSession(title);
       currentId = session.id;
       generatingSessionId.value = currentId;
+      createdNewSession = true;
       emit('session-created', session.id);
     } catch (err: any) {
       console.error(err);
@@ -1738,6 +1858,13 @@ async function sendMessage() {
     }
   } else {
     generatingSessionId.value = currentId;
+  }
+
+  // T1.6b：新会话首条消息——将本地 MCP 挂载选择落库。
+  // 必须早于 chatStream 调用（主进程按 conversationId 过滤注入），否则首轮挂载不生效；
+  // 老会话的挂载变更已在勾选时即时落库，此处无需重复写
+  if (createdNewSession) {
+    await persistMountedServers(currentId);
   }
 
   // Process Context Injection
@@ -2336,11 +2463,25 @@ function toggleAgentSteps(msg: Message) {
       <!-- 输入区 composer（阶段7 T7-4）：三段式 = 引用 chip 行 + textarea + 操作条，14px 圆角 + --shadow-2 -->
       <div v-if="!activeCommandForm" class="composer">
         <!-- 引用 chip（已确认决策项）：已选对话笔记时显示，移除复用现有 deselectConversationNote，零逻辑新增 -->
-        <div v-if="selectedNotePath" class="composer-context">
-          <span class="ctx-chip" :title="selectedNotePath">
+        <!-- T1.6b：MCP 挂载 chips 与引用 chip 共用上下文行（同为"上下文注入"语义） -->
+        <div v-if="selectedNotePath || mountedServerNames.length > 0" class="composer-context">
+          <span v-if="selectedNotePath" class="ctx-chip" :title="selectedNotePath">
             <span class="dot"></span>
             已引用 · {{ selectedNoteTitle }}
             <button class="ctx-chip-remove" @click="deselectConversationNote" title="取消引用">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </span>
+          <!-- MCP 挂载 chip：dot 用成功色与引用笔记的强调色区分 -->
+          <span
+            v-for="name in mountedServerNames"
+            :key="'mcp-' + name"
+            class="ctx-chip mcp-chip"
+            :title="`MCP 服务器已挂载：${name}（其工具已注入本对话上下文）`"
+          >
+            <span class="dot"></span>
+            MCP · {{ name }}
+            <button class="ctx-chip-remove" @click="toggleMountedServer(name)" title="取消挂载">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </span>
@@ -2369,6 +2510,40 @@ function toggleAgentSteps(msg: Message) {
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
           </button>
+          <!-- T1.6b：MCP 挂载入口——仅存在已启用 MCP 服务器时显示（条件显示惯例同图片按钮） -->
+          <div v-if="showMcpButton" class="mcp-entry">
+            <button
+              class="attachment-btn"
+              :class="{ 'mcp-active': showMcpPopover || mountedServerNames.length > 0 }"
+              @click="toggleMcpPopover"
+              title="MCP 服务挂载（选择注入本对话上下文的服务器）"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-5 5 5 5 0 0 1-5-5V7zM12 16v5"/></svg>
+            </button>
+            <!-- 挂载选择 popover：composer 位于视口底部，向上弹出 -->
+            <div v-if="showMcpPopover" class="mcp-popover">
+              <div class="mcp-popover-title">MCP 服务挂载</div>
+              <div class="mcp-popover-sub">勾选后该服务的工具将注入本对话上下文（下一轮生效）</div>
+              <div class="mcp-popover-list">
+                <button
+                  v-for="s in mcpEnabledServers"
+                  :key="s.id"
+                  class="mcp-server-row"
+                  :class="{ mounted: mountedServerNames.includes(s.name) }"
+                  @click="toggleMountedServer(s.name)"
+                >
+                  <span class="mcp-check" aria-hidden="true">
+                    <svg v-if="mountedServerNames.includes(s.name)" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                  </span>
+                  <span class="mcp-server-name" :title="s.name">{{ s.name }}</span>
+                  <span class="mcp-server-meta">
+                    <i class="mcp-dot" :class="mcpStatusDotClass(s)"></i>
+                    {{ mcpStatusText(s) }}<template v-if="s.toolCount > 0"> · {{ s.toolCount }} 工具</template>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
           <!-- kbd 快捷提示（规范 5.3 键帽语言） -->
           <span class="composer-hint"><kbd>/</kbd> 快捷指令 · <kbd>#</kbd> 引用笔记</span>
           <div class="composer-right">
@@ -3501,6 +3676,135 @@ function toggleAgentSteps(msg: Message) {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* ===== T1.6b：MCP 挂载入口 + 挂载选择 popover ===== */
+/* 入口容器：popover 的相对定位锚点（向上弹出） */
+.mcp-entry {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+
+/* 按钮强调态：popover 打开或已有挂载时染强调色 */
+.attachment-btn.mcp-active {
+  color: var(--accent);
+}
+
+/* MCP 挂载 chip：dot 用成功色，与引用笔记的强调色区分 */
+.mcp-chip .dot {
+  background: var(--success);
+}
+
+/* 挂载选择 popover：composer 位于视口底部，向上弹（model-dropdown 的反向版） */
+.mcp-popover {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 6px;
+  min-width: 250px;
+  max-width: 320px;
+  z-index: var(--z-dropdown);
+  box-shadow: var(--shadow-3);
+}
+
+.mcp-popover-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 6px 10px 2px;
+}
+
+.mcp-popover-sub {
+  font-size: 11px;
+  color: var(--text-3);
+  padding: 0 10px 7px;
+  border-bottom: 1px solid var(--border-soft);
+  line-height: 1.5;
+}
+
+.mcp-popover-list {
+  padding: 4px 2px 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* 服务器行：整行可点切换挂载 */
+.mcp-server-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  padding: 7px 8px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text);
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.12s;
+}
+
+.mcp-server-row:hover {
+  background: var(--hover);
+}
+
+/* 勾选框（纯 CSS 方形指示器，无 emoji） */
+.mcp-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: transparent;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.mcp-server-row.mounted .mcp-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.mcp-server-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+/* 行尾元信息：连接状态点 + 工具数 */
+.mcp-server-meta {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* 连接状态点：已连接绿 / 连接中琥珀 / 其他中性 */
+.mcp-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.mcp-dot.ok { background: var(--success); }
+.mcp-dot.busy { background: var(--warning); }
+.mcp-dot.bad { background: var(--text-3); opacity: 0.6; }
 
 /* kbd 快捷提示行（规范 5.3 键帽语言） */
 .composer-hint {
