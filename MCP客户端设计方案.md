@@ -236,7 +236,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试 ✅ 2026-10-09（7 通道全注册；save-server 校验链：transport 完备性/URL 协议/同名冲突/名称规范化，落库后 connectServer 立即测试（D6，enabled=0 也测）；JSON 解析按前端预览方案——解析规则落 McpSettings.vue（§6.3），主进程 save-server 做最终校验双层防线；附带修复：manager 的 refreshDiscovered 与注册解耦，未启用服务器保存后工具清单亦可展示）
 - [x] T0.7 `main.ts` 接入：init + handlers 注册 + will-quit 回收 ✅ 2026-10-09（whenReady 内 registerMcpHandlers(db) + void initMcpModule(db)（D11 异步不阻塞）；新增 will-quit 钩子调 shutdownMcp() 同步杀进程树防孤儿 R6）
 - [x] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明 ✅ 2026-10-09（electron.mcp 命名空间 8 方法（7 invoke + onStatusChanged 返回退订函数防泄漏）；preload 以 type-only import 引 mcp-types（编译期擦除零运行时依赖）；vite-env.d.ts 顶层渲染侧类型双份定义（task-workspace 惯例）；electron tsc + vue-tsc 双侧通过）
-- [ ] T0.9 `McpSettings.vue`：服务器卡片列表 + JSON 导入 + 状态徽标 + 工具开关
+- [x] T0.9 `McpSettings.vue`：服务器卡片列表 + JSON 导入 + 状态徽标 + 工具开关 ✅ 2026-10-09（独立组件遵循 ToolboxManager 先例；卡片 = 名称 + 传输徽标 + status-pill 状态徽标（订阅 onStatusChanged 广播实时刷新）+ 服务器开关 + 配置摘要 + 错误块 + 测试/编辑/删除 + 展开工具清单（逐工具开关 + 写操作标记 + >50 琥珀警告）；JSON 导入模态本地解析（mcpServers 标准格式 + 裸多服务器对象格式）→ 预览（同名标记"将跳过"）→ 逐个保存汇总反馈；编辑表单 transport 三选 chip + 按类型显隐字段 + 名称规范化预览提示；组件类型从 window.electron.mcp API 签名推断（vite-env.d.ts 模块级类型不可跨文件引用，ChatWindow L218 先例）；全 UI 复用 components.css 全局资产（card/btn-*/chip/status-pill/span.switch/form-*/modal-*）；saveMcpServer UPDATE 分支改为动态 SET 支撑敏感值不回显，见偏移记录 #4）
 - [ ] T0.10 `Settings.vue` 第 8 标签页接入
 - [ ] T0.11 端到端验证：本地 stdio 服务器（Kiko Workbench mcp-adapter，产品负责人提供）+ 远程 HTTP（待产品负责人提供验证服务，飞书/腾讯文档不作为验证标准）
 - [ ] T0.12 打包验证：electron-builder 产物中 stdio 启动、IPC、加密读写正常
@@ -268,6 +268,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 | 2026-10-09 | T0.11 | 验证标准变更：飞书/腾讯文档不作为 P0 验证标准，改用产品负责人提供的实际用例（首个：Kiko Workbench mcp-adapter，stdio 型） | 两者配置复杂、验证成本高；实际业务以本地程序 MCP 为主 | §2 增加验证标准声明；§8 T0.11 任务描述已更新；R1/R3 保留为接入飞书/npx 类服务器时的已知限制，不阻塞 P0 | 已同步文档 |
 | 2026-10-09 | T0.3 | 新增文件 `electron/mcp/mcp-db.ts`：两表 CRUD + 敏感值加密序列化 + 运行状态写回，未并入 db.ts 或 handlers | mcp-handlers 与 mcp-client-manager 均需 CRUD（公共依赖）；db.ts 仅承载建表（§6.2 接入点约定）；塞入任一既有文件均造成职责混杂 | 纯代码组织偏移，无行为变更；§6.1 表格已补充该文件行；删除操作不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），由 mcp-db.ts 手动两步清理 | 已接受，已同步文档 |
 | 2026-10-09 | T0.5 | `adaptTools` 签名扩展：`adaptTools(serverName, tools, callFn)`，新增 McpCallToolFn 桥接参数（§6.1 原签名无此参数） | adapter 需调用 MCP Client 但不得持有连接状态（职责分离 + 防与 manager 循环依赖），调用能力以函数注入；另新增 buildDiscoveredTools 供 UI 工具清单构建 | 无行为变更；execute 闭包捕获 callFn 与原始工具名，注册名/调用名解耦；§6.1 mcp-tool-adapter 行关键接口同步更新 | 已接受，已同步文档 |
+| 2026-10-09 | T0.9 | `saveMcpServer` UPDATE 分支改为动态 SET：headers/env 为 undefined 时跳过该列保持库中原值（原设计无条件覆盖） | 列表接口出于安全只回传 hasHeaders/hasEnv 布尔摘要不回显敏感值，编辑表单留空提交 headers=undefined，若无条件覆盖会把用户 token 误清空 | 三态语义：undefined=保持原值 / {}=清空 / 有值=覆盖（重新加密）；新建路径 undefined 与 {} 均落 NULL 无歧义；JSON 导入显式传值不受影响；url/command/args 保持"传什么存什么"（跨类型切换需清旧值） | 已接受 |
 
 ---
 

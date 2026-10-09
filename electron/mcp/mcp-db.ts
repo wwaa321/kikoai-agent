@@ -180,6 +180,13 @@ export async function getMcpServerByName(db: sqlite3.Database, name: string): Pr
  *   后续状态由保存即测试（D6）流程经 updateMcpServerRuntime 写回
  * - 有 id：更新配置字段；status / last_error / tool_count 等运行时字段保持原值
  *
+ * headers / env 的三态语义（编辑表单"敏感值不回显"配套，设计偏移 §9-#4）：
+ * - undefined：更新时保持库中原值（编辑表单留空 = 不改动，防误清空 token）
+ * - 空对象 {} / null：清空该字段（encodeMapForStorage 归一为 NULL）
+ * - 有内容：覆盖旧值（敏感值逐项重新加密）
+ * 新建时 undefined 与 {} 均落 NULL，无歧义。
+ * url / command / args 不做"保持原值"处理：前端跨类型切换时需用空值清掉旧字段。
+ *
  * 注意：调用方须保证 name 已通过 normalizeServerName 规范化（IPC 层职责）。
  * 唯一约束冲突（同名）由 SQLite 抛错，调用方捕获后转为用户提示。
  */
@@ -191,13 +198,19 @@ export async function saveMcpServer(db: sqlite3.Database, input: McpServerSaveIn
   const enabled = input.enabled ? 1 : 0;
 
   if (input.id) {
-    await dbRun(
-      db,
-      `UPDATE mcp_servers
-       SET name = ?, transport = ?, url = ?, headers = ?, command = ?, args = ?, env = ?, enabled = ?, updated_at = ?
-       WHERE id = ?`,
-      [input.name, input.transport, input.url ?? null, headersJson, input.command ?? null, argsJson, envJson, enabled, now, input.id]
-    );
+    // 动态 SET：headers/env 未提供（undefined）时跳过该列，保持库中原值
+    const sets = ['name = ?', 'transport = ?', 'url = ?', 'command = ?', 'args = ?', 'enabled = ?', 'updated_at = ?'];
+    const params: any[] = [input.name, input.transport, input.url ?? null, input.command ?? null, argsJson, enabled, now];
+    if (input.headers !== undefined) {
+      sets.push('headers = ?');
+      params.push(headersJson);
+    }
+    if (input.env !== undefined) {
+      sets.push('env = ?');
+      params.push(envJson);
+    }
+    params.push(input.id);
+    await dbRun(db, `UPDATE mcp_servers SET ${sets.join(', ')} WHERE id = ?`, params);
     const updated = await getMcpServerById(db, input.id);
     if (!updated) throw new Error(`更新失败：MCP 服务器不存在（id=${input.id}）`);
     return updated;
