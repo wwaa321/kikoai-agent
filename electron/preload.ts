@@ -196,6 +196,19 @@ contextBridge.exposeInMainWorld('electron', {
     listFiles: (subdir?: string, recursive?: boolean) =>
       ipcRenderer.invoke('workspace:list-files', subdir, recursive),
   },
+  cache: {
+    /** 获取缓存占用统计（分类字节数 + 总量，文案由前端维护） */
+    getStats: () =>
+      ipcRenderer.invoke('cache:get-stats'),
+    /** 一键清理安全缓存，返回实际释放的字节数 */
+    cleanup: () =>
+      ipcRenderer.invoke('cache:cleanup'),
+  },
+  config: {
+    /** 获取引导/配置状态聚合（服务商可用性、仓库/工作空间就绪度、建议路径等） */
+    getStatus: () =>
+      ipcRenderer.invoke('config:get-status'),
+  },
   emotion: {
     onEmotionUpdate: (callback: (data: { emotion: string; timestamp: number }) => void) =>
       ipcRenderer.on('emotion-update', (_event, data) => callback(data)),

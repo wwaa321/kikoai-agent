@@ -7,6 +7,8 @@ import { initKnowledgeBase } from './knowledge-base';
 import { initProfile } from './profile';
 import { registerVaultHandlers, vaultService } from './vault-service';
 import { registerWorkspaceHandlers, workspaceService } from './workspace-service';
+import { registerCacheHandlers } from './cache-manager';
+import { registerConfigStatusHandlers } from './config-status';
 // 复用 vault-image-service 的附件目录配置与路径解析能力
 import {
   setAttachmentsFolder as vaultSetAttachmentsFolder,
@@ -150,6 +152,8 @@ app.whenReady().then(async () => {
   initProfile(db);
   registerVaultHandlers();
   registerWorkspaceHandlers();
+  registerCacheHandlers();
+  registerConfigStatusHandlers();
 
   // 从数据库恢复笔记仓库配置
   try {

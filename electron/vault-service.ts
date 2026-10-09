@@ -87,6 +87,12 @@ class VaultService {
   /** 设置仓库路径（由设置页面调用） */
   setVaultPath(vaultPath: string, kikoFolder: string = 'KikoAI'): void {
     this.config = { vaultPath, kikoFolder };
+    /* 确保仓库根目录存在（引导向导的"默认建议路径"此时尚未创建；
+       与 workspace-service.setPath 的既有模式保持一致。
+       创建失败（如盘符不存在/权限不足）由调用方 handler 的 try/catch 兜底） */
+    if (!fs.existsSync(vaultPath)) {
+      fs.mkdirSync(vaultPath, { recursive: true });
+    }
   }
 
   /** 获取当前仓库路径 */

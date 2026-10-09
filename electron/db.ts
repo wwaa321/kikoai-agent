@@ -535,6 +535,7 @@ export function initDB() {
       seedPersonalityProfiles();
       seedQuickCommands();
       migrateMaxTokensUnlimited();
+      migrateNoteVaultDefault();
     }
   });
 
@@ -1007,6 +1008,42 @@ export function initDB() {
               (markErr) => { if (markErr) console.error('[DB] Failed to mark max_tokens_unlimited_v1:', markErr); }
             );
             console.log('[DB] Migrated max_tokens to unlimited (0) for all profiles');
+          }
+        );
+      }
+    );
+  }
+
+  /**
+   * 一次性迁移：note-vault（笔记仓库）工具从"默认禁用"改为"默认启用 + 可关闭"
+   * - 不改 ToolboxStore"plugins 无行 = 禁用"的缺省语义，而是保证新库必有 note-vault 行且 enabled=1
+   * - 存量用户已显式禁用的行（enabled=0）绝不能被覆盖：用 INSERT OR IGNORE，
+   *   行已存在时（无论值为何）静默跳过，保留用户的显式选择
+   * - 用 app_settings 标记位保证幂等，仅执行一次（仿 migrateMaxTokensUnlimited 模式）
+   */
+  function migrateNoteVaultDefault() {
+    dbInstance.get(
+      'SELECT value FROM app_settings WHERE key = ?',
+      ['note_vault_default_enabled_v1'],
+      (err, row) => {
+        if (err || row) return; // 已迁移或查询出错，跳过
+        // 先插行后写标：若中途崩溃，下次重跑 INSERT OR IGNORE 幂等无害
+        dbInstance.run(
+          `INSERT OR IGNORE INTO plugins (id, version, enabled, settings, installed_at)
+           VALUES ('note-vault', '', 1, '{}', ?)`,
+          [new Date().toISOString()],
+          (insertErr) => {
+            if (insertErr) {
+              console.error('[DB] Failed to seed note-vault plugin row:', insertErr);
+              return;
+            }
+            // 写入迁移标记，后续启动不再重复执行
+            dbInstance.run(
+              'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+              ['note_vault_default_enabled_v1', '1'],
+              (markErr) => { if (markErr) console.error('[DB] Failed to mark note_vault_default_enabled_v1:', markErr); }
+            );
+            console.log('[DB] note-vault plugin defaulted to enabled');
           }
         );
       }

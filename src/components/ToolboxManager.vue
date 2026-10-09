@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
 import { useUserStore } from '../store/user';
 import ActivationModal from './ActivationModal.vue';
@@ -7,6 +7,30 @@ import ActivationModal from './ActivationModal.vue';
 const toolboxStore = useToolboxStore();
 const userStore = useUserStore();
 const showActivationModal = ref(false);
+
+// ---- note-vault 待配置状态（软耦合标记）----
+// 拉取失败时 ready 兜底为 true（宁漏报勿误报）；组件随 v-if 切入重新挂载，数据必然新鲜
+const noteVaultStatus = ref<{ enabled: boolean; ready: boolean }>({ enabled: false, ready: true });
+
+/** 判断工具是否显示"待配置"小标：仅 note-vault 且已启用但仓库目录未配置 */
+function shouldShowSetupBadge(toolId: string): boolean {
+  return toolId === 'note-vault' && noteVaultStatus.value.enabled && !noteVaultStatus.value.ready;
+}
+
+onMounted(async () => {
+  try {
+    const res = await window.electron.config.getStatus();
+    if (res.success && res.data) {
+      noteVaultStatus.value = {
+        enabled: res.data.noteVaultEnabled,
+        ready: res.data.vaultReady,
+      };
+    }
+  } catch (err) {
+    // 状态获取失败保持默认（不显示标记），绝不误报
+    console.error('[ToolboxManager] 获取配置状态失败:', err);
+  }
+});
 
 const toolCategories: Record<string, string> = {
   productivity: '效率工具',
@@ -60,6 +84,14 @@ async function handleToggle(toolId: string) {
                 <div class="tool-name-row">
                   <span class="tool-name">{{ tool.name }}</span>
                   <span v-if="tool.isPremium" class="premium-badge">👑 高级</span>
+                  <!-- 待配置小标（纯 CSS 圆点胶囊）：已启用但仓库目录未配置的软提醒 -->
+                  <span
+                    v-if="shouldShowSetupBadge(tool.id)"
+                    class="setup-badge"
+                    title="已启用但尚未配置仓库目录，可在 设置 → 笔记仓库 中配置"
+                  >
+                    <span class="setup-badge-dot"></span>待配置
+                  </span>
                 </div>
                 <p class="tool-desc">{{ tool.description }}</p>
               </div>
@@ -170,6 +202,27 @@ async function handleToggle(toolId: string) {
   background: var(--warn-bg);
   color: var(--warn);
   border: 1px solid var(--warn-border);
+}
+
+/* 待配置小标：中性弱提醒（非警告非错误），圆点沿用项目 6px 状态点语言 */
+.setup-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-sm);
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
+  color: var(--text-2);
+  border: 1px solid var(--border-soft);
+}
+
+.setup-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex-shrink: 0;
 }
 
 .tool-desc {

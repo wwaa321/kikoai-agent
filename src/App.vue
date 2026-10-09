@@ -7,9 +7,10 @@ import MemoryView from './components/MemoryView.vue';
 import UserView from './components/UserView.vue';
 import KnowledgeView from './components/KnowledgeView.vue';
 import TitleBar from './components/TitleBar.vue';
+import OnboardingWizard from './components/OnboardingWizard.vue';
 import { useToolboxStore } from './toolbox/ToolboxStore';
 import { useHeartbeatStore } from './tools/heartbeat/HeartbeatStore';
-import { ref, onMounted, type Component } from 'vue';
+import { ref, onMounted, nextTick, type Component } from 'vue';
 
 import MemoView from './tools/memo/MemoView.vue';
 import TodolistView from './tools/todolist/TodolistView.vue';
@@ -45,12 +46,16 @@ const toolboxStore = useToolboxStore();
 const activePage = ref('chat');
 const currentSessionId = ref<string | null>(null);
 
-const sidebarExpanded = ref(false);
+// 侧边栏默认展开；用户主动收起后由 localStorage 记住偏好
+const sidebarExpanded = ref(true);
 
 // 核心页面 ID 列表（用于 placeholder 条件判断）
 const corePageIds = ['chat', 'history', 'memory', 'knowledge', 'settings', 'user'];
 
 const pendingNotePath = ref<string | null>(null);
+
+// 首启引导向导的显示状态（onMounted 中按配置状态判定）
+const showOnboardingWizard = ref(false);
 
 function handleMenuChange(id: string) {
   activePage.value = id;
@@ -78,8 +83,8 @@ function toggleSidebar() {
 
 onMounted(async () => {
   const saved = localStorage.getItem('sidebar-expanded');
-  if (saved === 'true') {
-    sidebarExpanded.value = true;
+  if (saved === 'false') {
+    sidebarExpanded.value = false;
   }
   await toolboxStore.loadEnabledStates();
 
@@ -91,6 +96,36 @@ onMounted(async () => {
   // 监听全局导航到笔记的事件
   window.addEventListener('navigate-to-note', ((e: CustomEvent) => {
     handleNavigateToNote(e.detail);
+  }) as EventListener);
+
+  // ---- 首启引导判定（失败静默不弹向导，不阻塞主流程）----
+  try {
+    const res = await window.electron.config.getStatus();
+    if (res.success && res.data && !res.data.onboardingCompleted) {
+      // 存量用户静默跳过：已有 active 服务商或已配置 vault/workspace 任一项视为老用户，
+      // 自动补写完成标记，不打扰
+      if (res.data.hasActiveProvider || res.data.vaultReady || res.data.workspaceReady) {
+        await window.electron.db.query(
+          `INSERT OR REPLACE INTO app_settings (key, value) VALUES ('onboarding_completed', ?)`,
+          [new Date().toISOString()]
+        );
+      } else {
+        // 真新用户：弹出引导向导
+        showOnboardingWizard.value = true;
+      }
+    }
+  } catch (err) {
+    console.error('[App] 首启引导判定失败:', err);
+  }
+
+  // 监听"前往设置页"导航（ChatWindow 服务商引导条等触发）
+  // Settings 为 v-if 挂载，事件派发时其监听尚未注册，由常驻的 App 接住并转发
+  window.addEventListener('open-settings', ((e: CustomEvent) => {
+    activePage.value = 'settings';
+    // 等 Settings 挂载完成后转发定位事件（不同事件名，避免 App 自身监听到转发造成循环）
+    nextTick(() => {
+      window.dispatchEvent(new CustomEvent('settings-locate-tab', { detail: e.detail }));
+    });
   }) as EventListener);
 });
 </script>
@@ -176,6 +211,8 @@ onMounted(async () => {
         <p>Coming soon...</p>
       </div>
     </main>
+    <!-- 首启引导向导：App 级全局弹层（Teleport 到 body），完成/跳过后关闭 -->
+    <OnboardingWizard v-if="showOnboardingWizard" @done="showOnboardingWizard = false" />
   </div>
 </template>
 

@@ -471,6 +471,8 @@ const providerName = ref('');
 const availableModels = ref<string[]>([]);
 const currentModel = ref('');
 const showModelSelector = ref(false);
+// 是否存在启用的模型服务商：false 时顶部显示兜底引导条（行动入口）
+const hasActiveProvider = ref(true);
 
 // Profile display state (read-only, switching is only in Settings)
 const activeProfileName = ref('');
@@ -1015,6 +1017,7 @@ async function loadActiveModelInfo() {
       const row = rows[0];
       providerId.value = row.id;
       providerName.value = row.name.toUpperCase();
+      hasActiveProvider.value = true;
       
       let parsedModels: string[] = [];
       try {
@@ -1039,11 +1042,18 @@ async function loadActiveModelInfo() {
       providerName.value = 'NO ACTIVE PROVIDER';
       currentModel.value = '';
       availableModels.value = [];
+      hasActiveProvider.value = false;
     }
   } catch (err) {
     console.error('Failed to load active model:', err);
     providerName.value = 'ERROR';
   }
+}
+
+/** 引导条"去配置"按钮：跳转设置页并定位到模型服务商 tab
+ *  事件由常驻的 App.vue 接住并转发（Settings 为 v-if 挂载，直接监听会错过事件） */
+function goToProviderSettings() {
+  window.dispatchEvent(new CustomEvent('open-settings', { detail: { tab: 'providers' } }));
 }
 
 async function loadActiveProfile() {
@@ -2174,6 +2184,13 @@ function toggleAgentSteps(msg: Message) {
       </div>
     </header>
 
+    <!-- 无可用服务商兜底引导条：向导被跳过/服务商被删后的常驻行动入口（与 header 的状态显示互补） -->
+    <div v-if="!hasActiveProvider" class="setup-banner">
+      <span class="setup-dot"></span>
+      <span class="setup-text">尚未配置可用的模型服务商，暂时无法对话</span>
+      <button class="setup-btn" @click="goToProviderSettings">去配置</button>
+    </div>
+
     <div class="messages" ref="messagesContainerRef">
       <div
         v-for="msg in messages"
@@ -2596,6 +2613,53 @@ function toggleAgentSteps(msg: Message) {
   text-transform: uppercase;
   margin-bottom: 28px;
   flex-shrink: 0;
+}
+
+/* ===== 无可用服务商兜底引导条（消息流之外的常驻行动入口） ===== */
+.setup-banner {
+  display: flex;
+  align-items: center; /* 多高度元素混排行必须显式居中（项目教训） */
+  gap: 10px;
+  padding: 8px 14px;
+  margin-bottom: 18px;
+  flex-shrink: 0;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.setup-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex-shrink: 0;
+}
+
+.setup-text {
+  flex: 1;
+  font-size: var(--fs-md);
+  color: var(--text-2);
+  text-transform: none; /* 提示文案不走 header 的大写字距风格 */
+  letter-spacing: normal;
+}
+
+.setup-btn {
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-base);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  flex-shrink: 0;
+}
+
+.setup-btn:hover {
+  background: var(--accent-hover);
 }
 
 .status-left {

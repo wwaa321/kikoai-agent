@@ -134,6 +134,41 @@ declare global {
         /** 列出工作空间中的文件（支持递归子目录） */
         listFiles: (subdir?: string, recursive?: boolean) => Promise<{ success: boolean; files?: Array<{ name: string; path: string; size: number; modifiedAt: string; ext: string }>; error?: string }>;
       };
+      cache: {
+        /** 获取缓存占用统计（分类字节数 + 总量，文案由前端维护） */
+        getStats: () => Promise<{ success: boolean; categories?: Array<{ id: string; sizeBytes: number }>; totalBytes?: number; error?: string }>;
+        /** 一键清理安全缓存，返回实际释放的字节数 */
+        cleanup: () => Promise<{ success: boolean; freedBytes?: number; error?: string }>;
+      };
+      config: {
+        /** 获取引导/配置状态聚合（首启判定、待配置标记、向导建议路径） */
+        getStatus: () => Promise<{
+          success: boolean;
+          error?: string;
+          data?: {
+            /** 引导完成时间戳，null = 未完成（首启判定依据） */
+            onboardingCompleted: string | null;
+            /** 是否存在启用的模型服务商 */
+            hasActiveProvider: boolean;
+            /** 服务商总数（向导判断是否第一个 → 自动置 is_active） */
+            providerCount: number;
+            /** 笔记仓库是否就绪（已配置且目录存在） */
+            vaultReady: boolean;
+            /** 笔记仓库路径（未配置为 null） */
+            vaultPath: string | null;
+            /** 工作空间是否就绪（已配置且目录存在） */
+            workspaceReady: boolean;
+            /** 工作空间路径（未配置为 null） */
+            workspacePath: string | null;
+            /** 笔记仓库工具是否在工具箱中启用 */
+            noteVaultEnabled: boolean;
+            /** 建议的笔记仓库默认路径 */
+            suggestedVaultPath: string;
+            /** 建议的工作空间默认路径 */
+            suggestedWorkspacePath: string;
+          };
+        }>;
+      };
       window: {
         minimize: () => void;
         maximize: () => void;

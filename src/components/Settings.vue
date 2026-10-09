@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import ToolboxManager from './ToolboxManager.vue';
 
-const appVersion = '2.5.11';
+const appVersion = '2.5.12';
 
 interface Provider {
   id: string;
@@ -65,7 +65,7 @@ const PRESET_PROVIDERS = [
   { label: 'Ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', default_models: '[]' },
 ];
 
-const activeTab = ref<'profiles' | 'providers' | 'vault' | 'workspace' | 'knowledge' | 'toolbox'>('profiles');
+const activeTab = ref<'profiles' | 'providers' | 'vault' | 'workspace' | 'knowledge' | 'toolbox' | 'cache'>('profiles');
 
 // --- Tab 1: Personality Profiles ---
 interface Profile {
@@ -154,12 +154,135 @@ const kbIsLoading = ref(false);
 const kbIsScanning = ref(false);
 const kbStats = ref({ folderCount: 0, noteCount: 0, indexedCount: 0, totalWords: 0 });
 
+// --- Tab 7: Cache Management (缓存管理) ---
+interface CacheCategory {
+  id: string;
+  name: string;
+  desc: string;
+  sizeBytes: number;
+}
+
+/** 分类文案与图标（后端只回 id + 字节数，UI 文案归渲染层） */
+const CACHE_META: Record<string, { name: string; desc: string; icon: string }> = {
+  web: {
+    name: '网页资源缓存',
+    desc: '浏览网页时下载的图片、脚本等资源',
+    icon: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.4"/><ellipse cx="8" cy="8" rx="2.8" ry="6.4"/><path d="M1.6 8h12.8"/></svg>',
+  },
+  code: {
+    name: '界面代码缓存',
+    desc: '加速界面加载的预编译代码',
+    icon: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 4.6 2.2 8l3.4 3.4M10.4 4.6 13.8 8l-3.4 3.4"/></svg>',
+  },
+  gpu: {
+    name: '图形渲染缓存',
+    desc: '加速画面渲染的着色器数据',
+    icon: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 14.2 5.2 8 8.6 1.8 5.2 8 1.8z"/><path d="M2.6 8.8 8 12l5.4-3.2"/></svg>',
+  },
+  misc: {
+    name: '其他运行缓存',
+    desc: '压缩字典等杂项数据',
+    icon: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.4 4.8 8 2.2l5.6 2.6v6.4L8 13.8l-5.6-2.6V4.8z"/><path d="M2.4 4.8 8 7.4l5.6-2.6M8 7.4v6.4"/></svg>',
+  },
+};
+
+const cacheCategories = ref<CacheCategory[]>([]);
+const cacheTotalBytes = ref(0);
+const cacheIsLoading = ref(false);
+const cacheIsCleaning = ref(false);
+
+/** 字节数格式化：< 1MB 显示 KB，否则 MB（保留 1 位小数） */
+function formatCacheSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** 堆叠比例条分段（最小 0.4% 保证可见性） */
+const cacheSegments = computed(() => {
+  const total = cacheTotalBytes.value || 1;
+  return cacheCategories.value.map((c) => ({
+    id: c.id,
+    width: Math.max((c.sizeBytes / total) * 100, 0.4),
+  }));
+});
+
+async function loadCacheStats() {
+  cacheIsLoading.value = true;
+  try {
+    const result = await window.electron.cache.getStats();
+    if (result.success && result.categories) {
+      cacheCategories.value = result.categories.map((c) => ({
+        id: c.id,
+        name: CACHE_META[c.id]?.name || c.id,
+        desc: CACHE_META[c.id]?.desc || '',
+        sizeBytes: c.sizeBytes,
+      }));
+      cacheTotalBytes.value = result.totalBytes || 0;
+    } else {
+      showNotification('缓存统计失败：' + (result.error || '未知错误'), 'error');
+    }
+  } catch (err) {
+    console.error('Failed to load cache stats:', err);
+    showNotification('缓存统计失败：' + String(err), 'error');
+  } finally {
+    cacheIsLoading.value = false;
+  }
+}
+
+async function handleCacheCleanup() {
+  const confirmed = await showConfirmDialog(
+    `即将清理 ${formatCacheSize(cacheTotalBytes.value)} 缓存文件。清理后界面首次加载可能稍慢，网页资源将按需重新下载。聊天记录、笔记、记忆与配置不受影响。`,
+    '清理缓存'
+  );
+  if (!confirmed) return;
+  cacheIsCleaning.value = true;
+  try {
+    const result = await window.electron.cache.cleanup();
+    if (result.success) {
+      showNotification(`已释放 ${formatCacheSize(result.freedBytes || 0)} 磁盘空间`, 'success');
+      await loadCacheStats();
+    } else {
+      showNotification('清理失败：' + (result.error || '未知错误'), 'error');
+    }
+  } catch (err) {
+    console.error('Failed to cleanup cache:', err);
+    showNotification('清理失败：' + String(err), 'error');
+  } finally {
+    cacheIsCleaning.value = false;
+  }
+}
+
+// ---- 外部 tab 定位（ChatWindow 引导条 → App.vue 转发）----
+// 合法 tab 白名单：非法值忽略，防止错误定位导致空白页
+const VALID_TABS = ['profiles', 'providers', 'vault', 'workspace', 'knowledge', 'toolbox', 'cache'];
+
+function handleLocateTab(e: Event) {
+  const tab = (e as CustomEvent).detail?.tab;
+  if (VALID_TABS.includes(tab)) {
+    activeTab.value = tab;
+  }
+}
+
 onMounted(async () => {
+  // 监听外部 tab 定位请求（监听挂 window 上，卸载时必须显式移除防泄漏）
+  window.addEventListener('settings-locate-tab', handleLocateTab);
+
   await loadProfiles();
   await loadProviders();
   await loadVaultConfig();
   await loadWorkspaceConfig();
   await loadKBConfig();
+});
+
+onUnmounted(() => {
+  window.removeEventListener('settings-locate-tab', handleLocateTab);
+});
+
+// 缓存统计按需加载：首次切到「缓存管理」标签页时获取（避免拖慢设置页首屏）
+watch(activeTab, (tab) => {
+  if (tab === 'cache' && cacheCategories.value.length === 0 && !cacheIsLoading.value) {
+    loadCacheStats();
+  }
 });
 
 // --- Profile Logic ---
@@ -773,6 +896,13 @@ async function kbScanNotes() {
         >
           工具箱
         </div>
+        <div
+          class="tab-item"
+          :class="{ active: activeTab === 'cache' }"
+          @click="activeTab = 'cache'"
+        >
+          缓存管理
+        </div>
       </div>
     </nav>
 
@@ -1034,6 +1164,67 @@ async function kbScanNotes() {
       <!-- Tab 5: Toolbox -->
       <section v-if="activeTab === 'toolbox'" class="settings-section">
         <ToolboxManager />
+      </section>
+
+      <!-- Tab 7: Cache Management -->
+      <section v-if="activeTab === 'cache'" class="settings-section">
+        <!-- 页头：标题 + 副标题 + 主行动 -->
+        <header>
+          <div class="page-header-text">
+            <h3>缓存管理</h3>
+            <p class="page-sub">清理运行时产生的缓存文件，为磁盘腾出空间。不会影响任何个人数据。</p>
+          </div>
+          <button
+            class="btn-primary"
+            :disabled="cacheIsCleaning || cacheIsLoading || cacheTotalBytes === 0"
+            @click="handleCacheCleanup"
+          >
+            {{ cacheIsCleaning ? '清理中…' : '一键清理' }}
+          </button>
+        </header>
+
+        <!-- 概览卡：总量 + 堆叠比例条 + 图例 -->
+        <div class="cache-overview card">
+          <div class="cache-kpi-row">
+            <span class="cache-kpi">{{ cacheIsLoading ? '…' : formatCacheSize(cacheTotalBytes) }}</span>
+            <span class="cache-kpi-label">可清理缓存总量</span>
+          </div>
+          <div v-if="cacheTotalBytes > 0" class="cache-bar">
+            <div
+              v-for="seg in cacheSegments"
+              :key="seg.id"
+              class="cache-seg"
+              :class="'seg-' + seg.id"
+              :style="{ width: seg.width + '%' }"
+            ></div>
+          </div>
+          <div v-else class="cache-bar"></div>
+          <div class="cache-legend">
+            <span v-for="c in cacheCategories" :key="c.id" class="cache-lg">
+              <i :class="'seg-' + c.id"></i>
+              <span>{{ c.name }}</span>
+              <b>{{ formatCacheSize(c.sizeBytes) }}</b>
+            </span>
+          </div>
+        </div>
+
+        <!-- 分类明细 -->
+        <div class="cache-rows card">
+          <div v-for="c in cacheCategories" :key="c.id" class="cache-row">
+            <span class="cache-row-ic" v-html="CACHE_META[c.id]?.icon"></span>
+            <div class="cache-row-main">
+              <div class="cache-row-name">{{ c.name }}</div>
+              <div class="cache-row-desc">{{ c.desc }}</div>
+            </div>
+            <span class="cache-row-size">{{ formatCacheSize(c.sizeBytes) }}</span>
+          </div>
+        </div>
+
+        <!-- 数据安全声明：常驻底部，打消「会不会误删数据」的顾虑 -->
+        <p class="cache-safety">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.4"/><path d="m5.2 8.3 2 2 3.6-4.2"/></svg>
+          聊天记录、笔记、记忆与全部配置不受清理影响
+        </p>
       </section>
 
       <!-- Footer: Version Info -->
@@ -1881,6 +2072,153 @@ h3 {
   border: 2px solid #fff;
   box-shadow: var(--shadow-1);
   cursor: pointer;
+}
+
+/* ========== Tab 7: 缓存管理 ========== */
+/* 概览卡：总量 KPI + 堆叠比例条 + 图例（卡片底座由全局 .card 提供） */
+.cache-overview {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cache-kpi-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.cache-kpi {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.cache-kpi-label {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* 堆叠比例条：accent 单色家族梯度（color-mix 随主题自适应），misc 用 border 色弱化 */
+.cache-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  display: flex;
+  overflow: hidden;
+}
+
+.cache-seg {
+  height: 100%;
+  transition: width 0.4s ease;
+}
+
+.seg-web {
+  background: var(--accent);
+}
+
+.seg-code {
+  background: color-mix(in srgb, var(--accent) 65%, var(--bg));
+}
+
+.seg-gpu {
+  background: color-mix(in srgb, var(--accent) 32%, var(--bg));
+}
+
+.seg-misc {
+  background: var(--border);
+}
+
+.cache-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.cache-lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.cache-lg i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cache-lg b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分类明细行 */
+.cache-rows {
+  overflow: hidden;
+}
+
+.cache-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 20px;
+}
+
+.cache-row + .cache-row {
+  border-top: 1px solid var(--border-soft);
+}
+
+.cache-row-ic {
+  color: var(--text-3);
+  display: inline-flex;
+  flex: none;
+}
+
+.cache-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.cache-row-name {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.cache-row-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
+
+.cache-row-size {
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+/* 数据安全声明 */
+.cache-safety {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.cache-safety svg {
+  color: var(--success);
+  flex: none;
 }
 
 .form-field input[type="range"]::-moz-range-track {
