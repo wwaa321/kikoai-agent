@@ -136,7 +136,7 @@
     </div>
 
     <!-- ========== JSON 导入模态 ========== -->
-    <div v-if="showImportModal" class="modal-overlay" @click.self="closeImportModal">
+    <div v-if="showImportModal" class="modal-overlay" @click.self="!importing && closeImportModal()">
       <div class="modal-card mcp-import-modal">
         <div class="modal-header"><h3>导入 JSON 配置</h3></div>
         <div class="modal-body">
@@ -188,7 +188,7 @@
     </div>
 
     <!-- ========== 服务器编辑表单模态（新建/编辑共用） ========== -->
-    <div v-if="showEditModal" class="modal-overlay" @click.self="closeEditModal">
+    <div v-if="showEditModal" class="modal-overlay" @click.self="!saving && closeEditModal()">
       <div class="modal-card mcp-edit-modal">
         <div class="modal-header"><h3>{{ editingId ? '编辑服务器' : '添加服务器' }}</h3></div>
         <div class="modal-body">
@@ -685,9 +685,14 @@ function openEditModal(s: McpServerItem): void {
   showEditModal.value = true;
 }
 
-/** 关闭编辑模态（保存中不可关） */
+/**
+ * 关闭编辑模态
+ *
+ * 「保存中不可关」的保护上移到交互入口（取消按钮 :disabled="saving"、
+ * 遮罩 @click.self 条件）——若在此处保留 saving 检查，saveForm 成功路径
+ * 调用本函数时 saving 必为 true，会导致保存成功后模态永远关不上
+ */
 function closeEditModal(): void {
-  if (saving.value) return;
   showEditModal.value = false;
 }
 
@@ -815,9 +820,8 @@ function openImportModal(): void {
   showImportModal.value = true;
 }
 
-/** 关闭导入模态（导入中不可关） */
+/** 关闭导入模态（「导入中不可关」保护上移到交互入口，原理同 closeEditModal） */
 function closeImportModal(): void {
-  if (importing.value) return;
   showImportModal.value = false;
 }
 
@@ -949,10 +953,14 @@ async function confirmImport(): Promise<void> {
           name: e.name,
           transport: e.transport,
           url: e.url,
-          headers: e.headers,
+          // e 来自 ref 深度响应式数组，headers/env/args 经 .value 读取后是 reactive Proxy，
+          // 直接传给 ipcRenderer.invoke 会因 structuredClone 无法克隆 Proxy 报
+          // "An object could not be cloned"——展开拷贝为纯对象/纯数组后再传
+          //（headers/env 的值已由 isPlainStringMap 校验为 string，浅拷贝即可）
+          headers: e.headers ? { ...e.headers } : undefined,
           command: e.command,
-          args: e.args,
-          env: e.env,
+          args: e.args ? [...e.args] : undefined,
+          env: e.env ? { ...e.env } : undefined,
           enabled: true, // 导入即启用（保存即测试 D6 会立即验证连接）
         });
         if (res.success) {
