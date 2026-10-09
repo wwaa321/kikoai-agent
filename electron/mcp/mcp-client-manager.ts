@@ -272,8 +272,8 @@ function buildCallFn(managed: ManagedServer): McpCallToolFn {
 
 // ========== 工具注册同步（§6.3） ==========
 
-/** 刷新 discovered 清单（融合最新 overrides）并返回启用中的原始工具 */
-async function refreshDiscovered(managed: ManagedServer): Promise<McpRawTool[]> {
+/** 刷新 discovered 清单（融合最新 overrides）。连接成功或开关变更后调用（无论服务器是否启用） */
+async function refreshDiscovered(managed: ManagedServer): Promise<void> {
   const overrides = await getMcpToolOverrides(requireDb(), managed.config.id);
   managed.discovered = buildDiscoveredTools(
     managed.config.id,
@@ -281,13 +281,18 @@ async function refreshDiscovered(managed: ManagedServer): Promise<McpRawTool[]> 
     managed.rawTools,
     overrides
   );
-  return managed.rawTools.filter(t => overrides[t.name] !== false);
 }
 
-/** 按当前开关状态注册工具到 Agent 注册表（autoEnabled，D3 服务器+工具双级开关） */
+/**
+ * 按当前开关状态注册工具到 Agent 注册表（autoEnabled，D3 服务器+工具双级开关）
+ *
+ * 前置条件：discovered 已刷新（doConnect / refreshToolRegistration 先调 refreshDiscovered）。
+ * 服务器未启用时仅刷新清单不注册（连接测试 D6 仍可展示工具数）。
+ */
 async function registerServerTools(managed: ManagedServer): Promise<void> {
   if (!managed.config.enabled) return; // 服务器级开关关闭时不注册
-  const enabledRawTools = await refreshDiscovered(managed);
+  const overrides = await getMcpToolOverrides(requireDb(), managed.config.id);
+  const enabledRawTools = managed.rawTools.filter(t => overrides[t.name] !== false);
   const agentTools = adaptTools(managed.config.name, enabledRawTools, buildCallFn(managed));
   for (const tool of agentTools) {
     dynamicToolRegistry.registerExtensionTool(tool);
@@ -394,12 +399,13 @@ async function doConnect(managed: ManagedServer): Promise<McpTestResult> {
     return { success: false, error };
   }
 
-  // 修剪失效的工具开关行（§4.2 增量同步），再按开关注册
+  // 修剪失效的工具开关行（§4.2 增量同步），刷新清单后按开关注册
   try {
     await pruneMcpToolOverrides(database, managed.config.id, managed.rawTools.map(t => t.name));
   } catch (err) {
     console.warn('[MCP] 工具开关修剪失败（不阻断连接）:', err);
   }
+  await refreshDiscovered(managed);
   await registerServerTools(managed);
 
   await applyStatus(managed, {
@@ -605,6 +611,7 @@ export async function refreshToolRegistration(serverId: string): Promise<void> {
   const managed = servers.get(serverId);
   if (!managed || !managed.client) return; // 未连接无需注册
   unregisterServerTools(managed);
+  await refreshDiscovered(managed);
   await registerServerTools(managed);
   await applyStatus(managed, { status: 'connected', toolCount: managed.discovered.length });
 }

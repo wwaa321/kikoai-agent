@@ -233,7 +233,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数 ✅ 2026-10-09（建表 SQL 落 db.ts；CRUD + 敏感值单值加密序列化独立为 `electron/mcp/mcp-db.ts`，见偏移记录 #2；删除不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），手动两步清理）
 - [x] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）✅ 2026-10-09（并发防抖复用在途 Promise；45s 连接超时/30s listTools/55s callTool；stdio Windows 细节：npx/npm/yarn/pnpm 经 cmd.exe /c 包装、stderr pipe 诊断收集、taskkill /T /F 进程树回收；tools/list nextCursor 分页循环；意外断开 onclose 监听注销工具；shutdownAll 同步杀树防孤儿；状态三写一致：内存+库+STATUS_CHANGED 广播）
 - [x] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）✅ 2026-10-09（纯转换层无连接状态；HITL 判定优先协议级 readOnlyHint、名称分词启发式兜底；超 64 字符名截断 + djb2 确定性哈希后缀防撞名；结果序列化覆盖 text/image/audio/resource/resource_link/structuredContent；adaptTools 签名扩展 callFn 桥接参数，见偏移记录 #3）
-- [ ] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试
+- [x] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试 ✅ 2026-10-09（7 通道全注册；save-server 校验链：transport 完备性/URL 协议/同名冲突/名称规范化，落库后 connectServer 立即测试（D6，enabled=0 也测）；JSON 解析按前端预览方案——解析规则落 McpSettings.vue（§6.3），主进程 save-server 做最终校验双层防线；附带修复：manager 的 refreshDiscovered 与注册解耦，未启用服务器保存后工具清单亦可展示）
 - [ ] T0.7 `main.ts` 接入：init + handlers 注册 + will-quit 回收
 - [ ] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明
 - [ ] T0.9 `McpSettings.vue`：服务器卡片列表 + JSON 导入 + 状态徽标 + 工具开关
