@@ -512,6 +512,8 @@ const mcpServers = ref<McpServerItem[]>([]);
 const mountedServerNames = ref<string[]>([]);
 // 挂载选择 popover 开关
 const showMcpPopover = ref(false);
+// popover 的 fixed 定位样式（Teleport 到 body 后按按钮位置计算，规避 composer 的 overflow: hidden 裁剪）
+const mcpPopoverStyle = ref<Record<string, string>>({});
 // 挂载列表当前归属的会话 ID：新会话首条消息落库前后防 watch 重载冲掉本地选择
 let mountedLoadedForSession: string | null = null;
 // MCP 状态广播退订函数（onUnmounted 时调用防监听器泄漏）
@@ -561,7 +563,12 @@ async function persistMountedServers(convId: string): Promise<void> {
   try {
     // 先标记归属再落库：即使 watch 并发触发 loadMountedServers 也会因归属一致跳过
     mountedLoadedForSession = convId;
-    await window.electron.mcp.setMountedServers(convId, mountedServerNames.value);
+    // 修复：mountedServerNames.value 是 Vue 深层响应式的 Proxy 数组，
+    // 直接传给 ipcRenderer.invoke 会因 structured clone 无法序列化 Proxy 而
+    // 抛 "An object could not be cloned"（曾被 catch 静默吞掉，导致挂载从未落库）。
+    // 展开为普通数组（元素为 string 原始值）后再传 IPC
+    const plain = [...mountedServerNames.value];
+    await window.electron.mcp.setMountedServers(convId, plain);
   } catch (err) {
     console.error('保存 MCP 挂载列表失败:', err);
   }
@@ -578,12 +585,27 @@ async function toggleMountedServer(name: string): Promise<void> {
   }
 }
 
-/** MCP 挂载 popover 开关（打开时顺带刷新服务器列表，保证状态最新） */
+/** MCP 挂载 popover 开关（打开时刷新服务器列表 + 按按钮位置计算 fixed 定位） */
 function toggleMcpPopover(): void {
   showMcpPopover.value = !showMcpPopover.value;
   if (showMcpPopover.value) {
     refreshMcpServers();
+    // Teleport 到 body 后需 fixed 定位：向上弹出、左对齐入口按钮（留 8px 间距），
+    // left 下限 8px 防窄窗口时溢出视口左缘
+    const btn = document.querySelector('.mcp-entry .attachment-btn');
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      mcpPopoverStyle.value = {
+        left: `${Math.max(8, rect.left)}px`,
+        bottom: `${window.innerHeight - rect.top + 8}px`,
+      };
+    }
   }
+}
+
+/** 窗口尺寸变化时关闭 MCP popover（fixed 定位基于旧视口计算会偏移，重开即重算） */
+function handleWindowResizeClose() {
+  if (showMcpPopover.value) showMcpPopover.value = false;
 }
 
 /** popover 服务器行的连接状态点 class（已连接绿 / 连接中琥珀 / 其他中性） */
@@ -1182,8 +1204,8 @@ function closeDropdown(e: Event) {
   if (showModelSelector.value && !target.closest('.model-info')) {
     showModelSelector.value = false;
   }
-  // T1.6b：MCP 挂载 popover 外点关闭（入口按钮与 popover 同容器 .mcp-entry）
-  if (showMcpPopover.value && !target.closest('.mcp-entry')) {
+  // T1.6b：MCP 挂载 popover 外点关闭（popover 已 Teleport 到 body，入口按钮与弹层分处两处需分别判定）
+  if (showMcpPopover.value && !target.closest('.mcp-entry') && !target.closest('.mcp-popover')) {
     showMcpPopover.value = false;
   }
 }
@@ -1316,6 +1338,8 @@ onMounted(() => {
 
   window.addEventListener('provider-updated', loadActiveModelInfo);
   window.addEventListener('profile-updated', loadActiveProfile);
+  // 窗口尺寸变化时关闭 MCP 挂载 popover（fixed 定位会随视口变化偏移）
+  window.addEventListener('resize', handleWindowResizeClose);
   document.addEventListener('click', closeDropdown);
   document.addEventListener('click', handleGlobalClick);
 
@@ -1498,6 +1522,7 @@ onMounted(() => {
     }
     window.removeEventListener('provider-updated', loadActiveModelInfo);
     window.removeEventListener('profile-updated', loadActiveProfile);
+    window.removeEventListener('resize', handleWindowResizeClose);
     document.removeEventListener('click', closeDropdown);
     document.removeEventListener('click', handleGlobalClick);
     window.electron.llm.removeListener('llm-chunk');
@@ -2520,8 +2545,11 @@ function toggleAgentSteps(msg: Message) {
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-5 5 5 5 0 0 1-5-5V7zM12 16v5"/></svg>
             </button>
-            <!-- 挂载选择 popover：composer 位于视口底部，向上弹出 -->
-            <div v-if="showMcpPopover" class="mcp-popover">
+          </div>
+          <!-- 挂载选择 popover：Teleport 到 body + fixed 定位，规避 composer 的 overflow: hidden 裁剪（bug 修复）；
+               teleport 弹层仍带本组件 scope id，scoped 样式照常生效 -->
+          <Teleport to="body">
+            <div v-if="showMcpPopover" class="mcp-popover" :style="mcpPopoverStyle">
               <div class="mcp-popover-title">MCP 服务挂载</div>
               <div class="mcp-popover-sub">勾选后该服务的工具将注入本对话上下文（下一轮生效）</div>
               <div class="mcp-popover-list">
@@ -2543,7 +2571,7 @@ function toggleAgentSteps(msg: Message) {
                 </button>
               </div>
             </div>
-          </div>
+          </Teleport>
           <!-- kbd 快捷提示（规范 5.3 键帽语言） -->
           <span class="composer-hint"><kbd>/</kbd> 快捷指令 · <kbd>#</kbd> 引用笔记</span>
           <div class="composer-right">
@@ -3695,12 +3723,10 @@ function toggleAgentSteps(msg: Message) {
   background: var(--success);
 }
 
-/* 挂载选择 popover：composer 位于视口底部，向上弹（model-dropdown 的反向版） */
+/* 挂载选择 popover：Teleport 到 body + fixed 定位（left/bottom 由 toggle 时按按钮位置内联提供），
+   规避 composer overflow: hidden 对向上弹层的裁剪（bug 修复） */
 .mcp-popover {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  margin-bottom: 8px;
+  position: fixed;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--r-md);

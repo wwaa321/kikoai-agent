@@ -587,6 +587,14 @@ export class LLMService {
       console.error('[LLM] 读取对话 MCP 挂载列表失败，降级为全量注入:', err);
       return all;
     }
+    // 注入诊断日志：挂载的 MCP 工具是否真正进入本轮上下文（排查"勾选了但 Agent 看不到工具"类问题）
+    const mcpNames = all
+      .map((def) => def.function?.name || '')
+      .filter((n) => n.startsWith('mcp_'));
+    console.log(
+      `[LLM] 会话 ${conversationId.slice(0, 8)} 挂载 [${mounted.join(', ')}]，` +
+        `注册表 MCP 工具 ${mcpNames.length} 个 → 注入 ${mounted.length === 0 ? 0 : mcpNames.filter((n) => mounted.some((s) => n.startsWith(`mcp_${s}_`))).length} 个`
+    );
     if (mounted.length === 0) {
       // 未挂载任何服务器：过滤掉全部 MCP 工具（非 MCP 工具保留）
       return all.filter((def) => !(def.function?.name || '').startsWith('mcp_'));
