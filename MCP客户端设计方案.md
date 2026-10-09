@@ -246,9 +246,17 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 
 - [ ] T1.1 飞书 app_id/app_secret 自动换取 tenant_access_token 并定时刷新（token 过期自愈）
 - [ ] T1.2 断线自动重连（指数退避，最多 3 次）+ 状态变化实时推送前端
-- [ ] T1.3 工具描述 token 优化：超长 description 截断策略（防单服务器撑爆上下文）
+- [ ] T1.3 工具定义精简（上下文优化·方案 A，2026-10-09 与产品负责人确认）：mcp-tool-adapter 转换层对超长 description 截断（顶层工具描述 ~160 字符）+ inputSchema 字段级 description 收敛（~60 字符），防单服务器撑爆上下文；写操作标记（HITL）与名称规范化不受影响
 - [ ] T1.4 连接日志面板（最近调用记录/错误历史，替换 last_error 单字段）
 - [ ] T1.5 手动「重新连接」按钮 + 工具清单手动刷新
+- [ ] T1.6 元工具按需挂载（上下文优化·方案 C，2026-10-09 与产品负责人确认，业界主流方向：对标 Anthropic Tool Search Tool / MCP tools/search 提案）：
+  - **挂载模型**：`enabled`（连接管理）与 `mounted`（工具注入）分离——启用的服务器保持连接/状态徽标/清单可见，但仅 mounted 服务器的工具进入 Agent 注册表；mount 状态持久化（mcp_servers 表加字段），跨对话持续，Agent 与用户均可触发
+  - **元工具 `mcp_toolbox`**：初始上下文只注入此 1 个工具（~200 token），描述含服务器清单 + 能力概述（工具名聚合）；提供 list / mount / unmount 操作，mount 返回该服务器工具摘要（Agent 即刻知晓可用能力）
+  - **llm.ts 改造**：工具列表从「对话请求入口一次性快照」（L583/L1118）改为「Agent Loop 每轮发起请求前重取」，使 mount 后下一轮即可见
+  - **mcp-client-manager**：连接成功默认不注册工具（改为元工具描述更新），新增 mount/unmount 逻辑（复用现有注册/注销路径）；用户 toggleServer 禁用 → 联动 unmount
+  - **系统提示**：告知 Agent 存在 mcp_toolbox 可按需挂载外部能力
+  - **UI（McpSettings）**：卡片增加挂载状态徽标与手动挂载/卸载入口
+  - 与 T1.3 正交叠加：挂载后 Agent 看到的也是精简定义
 
 ### 阶段 P2：进阶形态
 
