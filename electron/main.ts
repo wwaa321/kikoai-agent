@@ -39,6 +39,9 @@ import { registerVisionHandlers, visionAgentTools } from './extension-tools/visi
 import { agentEnhancementTools } from './extension-tools/agent-enhancement-tools';
 import { initAAARuntime } from './aaa-runtime';
 import { initTaskWorkspace } from './task-workspace';
+// MCP 客户端模块（设计方案见 MCP客户端设计方案.md）：连接生命周期 + IPC handlers
+import { initMcpModule, shutdownAll as shutdownMcp } from './mcp/mcp-client-manager';
+import { registerMcpHandlers } from './mcp/mcp-handlers';
 
 process.env.DIST = path.join(__dirname, '../dist');
 process.env.PUBLIC = app.isPackaged ? process.env.DIST : path.join(__dirname, '../public');
@@ -135,6 +138,11 @@ app.on('window-all-closed', () => {
   }
 });
 
+// MCP 子进程回收：退出前同步下达 kill（taskkill /T /F 杀整棵进程树，防 stdio 孤儿进程 R6）
+app.on('will-quit', () => {
+  shutdownMcp();
+});
+
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow();
@@ -154,6 +162,9 @@ app.whenReady().then(async () => {
   registerWorkspaceHandlers();
   registerCacheHandlers();
   registerConfigStatusHandlers();
+  // MCP 客户端：handlers 注册 + 异步连接已启用服务器（D11：不阻塞启动）
+  registerMcpHandlers(db);
+  void initMcpModule(db);
 
   // 从数据库恢复笔记仓库配置
   try {
