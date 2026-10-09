@@ -42,6 +42,8 @@ Agent 通过现有工具调用链路（`DynamicAgentToolRegistry`）透明地调
 - stdio 是本地生态标配（飞书官方推荐本地形态也是 stdio，SSE 已被其标记 Deprecated）
 - 飞书 access_token 有效期约 2 小时，P0 阶段手动更换，P1 做自动刷新
 
+> **⚠ 验证标准声明（2026-10-09 更新）**：上表飞书/腾讯文档仅为接入形态示例，**不作为 P0 开发与验证标准**（配置复杂、验证成本高）。实际验证用例由产品负责人按需提供。首个验证用例：Kiko Workbench MCP adapter（stdio 型，`node` 直启 + env 注入 `KIKO_WS_URL`/`KIKO_TOKEN`，依赖本地程序监听 `ws://127.0.0.1:47830`）。
+
 ---
 
 ## 3. 设计决策记录（ADR）
@@ -225,7 +227,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 
 ### 阶段 P0：最小可用（目标：能连、能用、能管）
 
-- [ ] T0.1 安装 `@modelcontextprotocol/sdk`，验证与 Electron 29 / TS 5.4 兼容性
+- [x] T0.1 安装 `@modelcontextprotocol/sdk`，验证与 Electron 29 / TS 5.4 兼容性 ✅ 2026-10-09（锁定 1.32.1；engines node>=18 满足 Electron 29/Node 20.9；strict 编译通过；三 transport 导入验证含 requestInit 自定义 headers；结论：客户端 capabilities 无 tools 字段——为服务端能力）
 - [ ] T0.2 `mcp-types.ts`：类型定义 + IPC 通道常量
 - [ ] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数
 - [ ] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）
@@ -235,7 +237,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [ ] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明
 - [ ] T0.9 `McpSettings.vue`：服务器卡片列表 + JSON 导入 + 状态徽标 + 工具开关
 - [ ] T0.10 `Settings.vue` 第 8 标签页接入
-- [ ] T0.11 端到端验证：本地 stdio 服务器（filesystem 或 lark-mcp）+ 远程 HTTP（腾讯文档或飞书）
+- [ ] T0.11 端到端验证：本地 stdio 服务器（Kiko Workbench mcp-adapter，产品负责人提供）+ 远程 HTTP（待产品负责人提供验证服务，飞书/腾讯文档不作为验证标准）
 - [ ] T0.12 打包验证：electron-builder 产物中 stdio 启动、IPC、加密读写正常
 - [ ] T0.13 P0 回归：现有 14 组工具注册与调用不受影响（重点：注册表无撞名）
 
@@ -262,7 +264,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 
 | 日期 | 任务 | 偏移内容 | 原因 | 影响范围 | 状态 |
 |---|---|---|---|---|---|
-| — | — | — | — | — | — |
+| 2026-10-09 | T0.11 | 验证标准变更：飞书/腾讯文档不作为 P0 验证标准，改用产品负责人提供的实际用例（首个：Kiko Workbench mcp-adapter，stdio 型） | 两者配置复杂、验证成本高；实际业务以本地程序 MCP 为主 | §2 增加验证标准声明；§8 T0.11 任务描述已更新；R1/R3 保留为接入飞书/npx 类服务器时的已知限制，不阻塞 P0 | 已同步文档 |
 
 ---
 
