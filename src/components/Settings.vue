@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import ToolboxManager from './ToolboxManager.vue';
+import McpSettings from './McpSettings.vue';
 
 const appVersion = '2.5.12';
 
@@ -65,7 +66,7 @@ const PRESET_PROVIDERS = [
   { label: 'Ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', default_models: '[]' },
 ];
 
-const activeTab = ref<'profiles' | 'providers' | 'vault' | 'workspace' | 'knowledge' | 'toolbox' | 'cache'>('profiles');
+const activeTab = ref<'profiles' | 'providers' | 'vault' | 'workspace' | 'knowledge' | 'toolbox' | 'cache' | 'mcp'>('profiles');
 
 // --- Tab 1: Personality Profiles ---
 interface Profile {
@@ -254,7 +255,7 @@ async function handleCacheCleanup() {
 
 // ---- 外部 tab 定位（ChatWindow 引导条 → App.vue 转发）----
 // 合法 tab 白名单：非法值忽略，防止错误定位导致空白页
-const VALID_TABS = ['profiles', 'providers', 'vault', 'workspace', 'knowledge', 'toolbox', 'cache'];
+const VALID_TABS = ['profiles', 'providers', 'vault', 'workspace', 'knowledge', 'toolbox', 'cache', 'mcp'];
 
 function handleLocateTab(e: Event) {
   const tab = (e as CustomEvent).detail?.tab;
@@ -903,6 +904,13 @@ async function kbScanNotes() {
         >
           缓存管理
         </div>
+        <div
+          class="tab-item"
+          :class="{ active: activeTab === 'mcp' }"
+          @click="activeTab = 'mcp'"
+        >
+          MCP 服务
+        </div>
       </div>
     </nav>
 
@@ -1225,6 +1233,11 @@ async function kbScanNotes() {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.4"/><path d="m5.2 8.3 2 2 3.6-4.2"/></svg>
           聊天记录、笔记、记忆与全部配置不受清理影响
         </p>
+      </section>
+
+      <!-- Tab 8: MCP 服务（独立组件，ToolboxManager 先例） -->
+      <section v-if="activeTab === 'mcp'" class="settings-section">
+        <McpSettings />
       </section>
 
       <!-- Footer: Version Info -->

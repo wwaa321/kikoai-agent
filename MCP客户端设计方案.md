@@ -237,7 +237,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T0.7 `main.ts` 接入：init + handlers 注册 + will-quit 回收 ✅ 2026-10-09（whenReady 内 registerMcpHandlers(db) + void initMcpModule(db)（D11 异步不阻塞）；新增 will-quit 钩子调 shutdownMcp() 同步杀进程树防孤儿 R6）
 - [x] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明 ✅ 2026-10-09（electron.mcp 命名空间 8 方法（7 invoke + onStatusChanged 返回退订函数防泄漏）；preload 以 type-only import 引 mcp-types（编译期擦除零运行时依赖）；vite-env.d.ts 顶层渲染侧类型双份定义（task-workspace 惯例）；electron tsc + vue-tsc 双侧通过）
 - [x] T0.9 `McpSettings.vue`：服务器卡片列表 + JSON 导入 + 状态徽标 + 工具开关 ✅ 2026-10-09（独立组件遵循 ToolboxManager 先例；卡片 = 名称 + 传输徽标 + status-pill 状态徽标（订阅 onStatusChanged 广播实时刷新）+ 服务器开关 + 配置摘要 + 错误块 + 测试/编辑/删除 + 展开工具清单（逐工具开关 + 写操作标记 + >50 琥珀警告）；JSON 导入模态本地解析（mcpServers 标准格式 + 裸多服务器对象格式）→ 预览（同名标记"将跳过"）→ 逐个保存汇总反馈；编辑表单 transport 三选 chip + 按类型显隐字段 + 名称规范化预览提示；组件类型从 window.electron.mcp API 签名推断（vite-env.d.ts 模块级类型不可跨文件引用，ChatWindow L218 先例）；全 UI 复用 components.css 全局资产（card/btn-*/chip/status-pill/span.switch/form-*/modal-*）；saveMcpServer UPDATE 分支改为动态 SET 支撑敏感值不回显，见偏移记录 #4）
-- [ ] T0.10 `Settings.vue` 第 8 标签页接入
+- [x] T0.10 `Settings.vue` 第 8 标签页接入 ✅ 2026-10-09（activeTab 类型/VALID_TABS 白名单/标签按钮「MCP 服务」/`<section v-if="activeTab === 'mcp'">` 内嵌 `<McpSettings />`，全部遵循 ToolboxManager 先例，零额外样式；vue-tsc 通过）
 - [ ] T0.11 端到端验证：本地 stdio 服务器（Kiko Workbench mcp-adapter，产品负责人提供）+ 远程 HTTP（待产品负责人提供验证服务，飞书/腾讯文档不作为验证标准）
 - [ ] T0.12 打包验证：electron-builder 产物中 stdio 启动、IPC、加密读写正常
 - [ ] T0.13 P0 回归：现有 14 组工具注册与调用不受影响（重点：注册表无撞名）
