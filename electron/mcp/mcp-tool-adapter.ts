@@ -1,0 +1,249 @@
+/**
+ * MCP 模块 - MCP Tool → AgentTool 转换器
+ *
+ * 职责（设计方案 §6.1 / D7 / D12 / §4.3）：
+ * - 命名空间转换：MCP 工具名 → `mcp_<server>_<tool>`（D7，防与现有 14 组工具撞名）
+ * - 写操作 HITL 启发式：按工具名分词匹配写操作词根（D12），挂 x-hitl: confirm；
+ *   优先信任协议级 annotations.readOnlyHint（比名称启发式可靠）
+ * - 工具清单描述：构建前端展示用的 McpDiscoveredTool 数组
+ * - 执行结果序列化：MCP content 数组 → 字符串（§4.3 转换规则 + 来源标注）
+ *
+ * 本模块是纯转换层：不持有 Client/连接状态，工具调用经 McpCallToolFn 桥接函数注入
+ * （由 mcp-client-manager 构造闭包捕获对应连接），避免与 manager 循环依赖。
+ */
+
+import { AgentTool } from '../agent-tools';
+import { McpDiscoveredTool } from './mcp-types';
+
+// ========== MCP SDK 类型子集（避免在本文件直接 import SDK 运行时类型） ==========
+
+/** tools/list 返回的原始工具条目（仅取本模块关心的字段） */
+export interface McpRawTool {
+  name: string;
+  description?: string;
+  inputSchema: {
+    type: 'object';
+    properties?: Record<string, object>;
+    required?: string[];
+    [k: string]: unknown;
+  };
+  /** 协议级工具标注（readOnlyHint 为 true 时可跳过名称启发式） */
+  annotations?: {
+    readOnlyHint?: boolean;
+    [k: string]: unknown;
+  };
+}
+
+/** callTool 返回结构（SDK 结果的字段子集 + 索引签名，便于宽松消费） */
+export interface McpCallResult {
+  content?: Array<Record<string, unknown>>;
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+}
+
+/** 工具调用桥接函数：由 manager 提供，闭包捕获对应服务器的 Client 连接 */
+export type McpCallToolFn = (toolName: string, args: Record<string, unknown>) => Promise<McpCallResult>;
+
+// ========== D12 写操作启发式 ==========
+
+/**
+ * 写操作词根集合：工具名按非字母分词后任一词命中即视为写操作。
+ *
+ * 以设计方案 D12 列表（create/update/delete/write/set/send）为基础，
+ * 补充常见同义词。误报（只读工具被挂 HITL）仅多一次用户确认，安全侧倾斜可接受；
+ * 协议标注 readOnlyHint=true 时直接豁免（服务器自己声明了只读）。
+ */
+const WRITE_OPERATION_WORDS = new Set([
+  'create', 'update', 'delete', 'write', 'set', 'send',
+  'remove', 'insert', 'add', 'edit', 'modify', 'patch',
+  'move', 'rename', 'publish', 'submit', 'upload', 'cancel',
+  'approve', 'reject', 'close', 'save', 'apply', 'execute',
+]);
+
+/**
+ * 判定 MCP 工具是否为写操作（D12）
+ *
+ * 判定顺序：
+ * 1. annotations.readOnlyHint === true → 只读，返回 false（协议级声明优先）
+ * 2. 名称分词命中写操作词根 → true
+ * 例：create_doc → true；send_message → true；search_notes → false；
+ *     get_file_list → false；read_only_tool(readOnlyHint=true) → false
+ */
+export function isWriteOperationTool(tool: McpRawTool): boolean {
+  if (tool.annotations?.readOnlyHint === true) return false;
+  const words = tool.name.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  return words.some(w => WRITE_OPERATION_WORDS.has(w));
+}
+
+// ========== D7 命名空间转换 ==========
+
+/** OpenAI function calling 工具名长度上限（超出会被 API 拒绝） */
+const MAX_TOOL_NAME_LENGTH = 64;
+
+/** djb2 字符串哈希 → 6 位十六进制（超长名截断后的防撞名后缀） */
+function stableHash6(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  }
+  return (h % 0xffffff).toString(16).padStart(6, '0');
+}
+
+/**
+ * 构建命名空间工具名：`mcp_<server>_<tool>`（D7）
+ *
+ * 超过 64 字符时截断并追加确定性哈希后缀：
+ * 同一 server+tool 输入恒定（重启/重连后名字稳定，不破坏 mcp_tool_overrides 关联），
+ * 哈希冲突概率 ~1/1600万，P0 可接受。
+ */
+export function buildNamespacedName(serverName: string, toolName: string): string {
+  const full = `mcp_${serverName}_${toolName}`;
+  if (full.length <= MAX_TOOL_NAME_LENGTH) return full;
+  const hash = stableHash6(full);
+  return `${full.slice(0, MAX_TOOL_NAME_LENGTH - hash.length - 1)}_${hash}`;
+}
+
+// ========== 工具转换 ==========
+
+/**
+ * 将 MCP 工具批量转换为 AgentTool（仅转换传入的工具，开关过滤由调用方负责）
+ *
+ * @param serverName 服务器名（已规范化，用于命名空间与来源标注）
+ * @param tools tools/list 的原始结果（已按 mcp_tool_overrides 过滤）
+ * @param callFn 工具调用桥接函数（manager 构造，捕获对应连接）
+ * @returns 可直接 registerExtensionTool 的 AgentTool 数组
+ */
+export function adaptTools(serverName: string, tools: McpRawTool[], callFn: McpCallToolFn): AgentTool[] {
+  const result: AgentTool[] = [];
+  for (const tool of tools) {
+    // execute 闭包捕获原始工具名与桥接函数：注册名与调用名解耦，
+    // Agent 以 mcp_<server>_<tool> 调用，实际请求发原始 name
+    const execute: AgentTool['execute'] = async (args) => {
+      try {
+        const callResult = await callFn(tool.name, (args ?? {}) as Record<string, unknown>);
+        return serializeCallToolResult(callResult, serverName);
+      } catch (err) {
+        // 网络/协议层异常：转为文本结果返回，Agent Loop 依据错误信息自行决策
+        const message = err instanceof Error ? err.message : String(err);
+        return `MCP 工具调用失败（${serverName}/${tool.name}）: ${message}\n\n[来自 MCP 服务器: ${serverName}]`;
+      }
+    };
+
+    const definition: AgentTool['definition'] = {
+      type: 'function',
+      function: {
+        name: buildNamespacedName(serverName, tool.name),
+        // 描述为空时兜底，避免 Agent 看到无名工具不知何用
+        description: tool.description?.trim() || `MCP 服务器 ${serverName} 提供的工具「${tool.name}」`,
+        // MCP inputSchema 即 JSON Schema object（type/properties/required），与 OpenAI parameters 同构
+        parameters: tool.inputSchema ?? { type: 'object', properties: {} },
+      },
+    };
+
+    // D12：写操作挂声明式 HITL 确认，执行前弹面板由用户放行
+    if (isWriteOperationTool(tool)) {
+      definition.function['x-hitl'] = {
+        type: 'confirm',
+        message: `即将通过 MCP 服务器「${serverName}」执行写操作「${tool.name}」，该操作可能修改外部服务的数据。确认执行吗？`,
+      };
+    }
+
+    result.push({ definition, execute });
+  }
+  return result;
+}
+
+/**
+ * 构建前端工具清单描述（全部工具，含被禁用的；开关状态由 overrides 融合）
+ *
+ * @param serverId 服务器 id
+ * @param serverName 服务器名（命名空间用）
+ * @param tools tools/list 的原始结果（全量）
+ * @param overrides mcp_tool_overrides 读出的开关表（未入库 = 默认启用）
+ */
+export function buildDiscoveredTools(
+  serverId: string,
+  serverName: string,
+  tools: McpRawTool[],
+  overrides: Record<string, boolean>
+): McpDiscoveredTool[] {
+  return tools.map(tool => ({
+    serverId,
+    name: tool.name,
+    namespacedName: buildNamespacedName(serverName, tool.name),
+    description: tool.description?.trim() || '（服务器未提供描述）',
+    inputSchema: (tool.inputSchema as Record<string, unknown>) ?? null,
+    enabled: overrides[tool.name] !== false, // 未入库视为默认启用（D3）
+    isWriteOperation: isWriteOperationTool(tool),
+  }));
+}
+
+// ========== §4.3 执行结果序列化 ==========
+
+/** 单个 content block 的文本化（§4.3 转换规则 + audio/resource_link 兜底） */
+function serializeContentBlock(block: Record<string, unknown>): string {
+  switch (block.type) {
+    case 'text':
+      return typeof block.text === 'string' ? block.text : JSON.stringify(block);
+    case 'image':
+      // P0 不渲染外部工具图片（§4.3），占位提示
+      return '[MCP 图片，略]';
+    case 'audio':
+      return '[MCP 音频，略]';
+    case 'resource': {
+      const resource = (block.resource ?? {}) as Record<string, unknown>;
+      const uri = typeof resource.uri === 'string' ? resource.uri : '(未知 uri)';
+      const text =
+        typeof resource.text === 'string'
+          ? resource.text
+          : typeof resource.blob === 'string'
+            ? `[二进制资源，base64 长度 ${resource.blob.length}]`
+            : '';
+      return `[资源: ${uri}]\n${text}`;
+    }
+    case 'resource_link': {
+      const name = typeof block.name === 'string' ? block.name : '';
+      const uri = typeof block.uri === 'string' ? block.uri : '';
+      return `[资源链接: ${name} (${uri})]`;
+    }
+    default:
+      // 未知类型（协议演进新 content type）：JSON 兜底，信息不丢失
+      return JSON.stringify(block);
+  }
+}
+
+/**
+ * MCP callTool 结果 → Agent 可读字符串（§4.3）
+ *
+ * 转换规则：
+ * - content 数组逐块文本化后以空行拼接；content 为空但有 structuredContent 时序列化 JSON
+ * - isError=true 时原样返回错误文本（Agent 自行决策重试或求助），追加引导说明
+ * - 统一追加来源标注 `[来自 MCP 服务器: <name>]`
+ */
+export function serializeCallToolResult(result: McpCallResult, serverName: string): string {
+  const parts: string[] = [];
+
+  if (Array.isArray(result.content) && result.content.length > 0) {
+    for (const block of result.content) {
+      parts.push(serializeContentBlock(block));
+    }
+  } else if (result.structuredContent && typeof result.structuredContent === 'object') {
+    // 部分服务器只返回结构化输出（output schema），JSON 序列化兜底
+    try {
+      parts.push(JSON.stringify(result.structuredContent, null, 2));
+    } catch {
+      parts.push('(structuredContent 序列化失败)');
+    }
+  }
+
+  if (parts.length === 0) parts.push('(MCP 工具未返回内容)');
+
+  const body = parts.join('\n\n');
+  const source = `[来自 MCP 服务器: ${serverName}]`;
+
+  if (result.isError) {
+    // §4.3：isError 原样返回错误文本，附 Agent 决策引导
+    return `${body}\n\n${source}（工具报告执行错误，请根据以上信息决定重试、调整参数或向用户求助）`;
+  }
+  return `${body}\n\n${source}`;
+}

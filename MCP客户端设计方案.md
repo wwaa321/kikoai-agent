@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 | `electron/mcp/mcp-types.ts` | 类型定义 | `McpServerConfig` / `McpServerStatus` / `McpDiscoveredTool` / IPC 通道名常量 |
 | `electron/mcp/mcp-db.ts` | 数据层（偏移 #2 新增） | 两表 Promise 化 CRUD + headers/env 敏感值单值加密序列化 + 运行状态写回 |
 | `electron/mcp/mcp-client-manager.ts` | 连接生命周期核心 | `initMcpModule(db)` / `connectServer(id)` / `disconnectServer(id)` / `reconnectServer(id)` / `shutdownAll()` / `getServerStatuses()` / `listServerTools(id)` |
-| `electron/mcp/mcp-tool-adapter.ts` | MCP→AgentTool 转换 | `adaptTools(serverName, mcpTools): AgentTool[]`（含 D7 命名空间、D12 HITL 启发式、4.3 结果转换） |
+| `electron/mcp/mcp-tool-adapter.ts` | MCP→AgentTool 转换 | `adaptTools(serverName, mcpTools, callFn): AgentTool[]` + `buildDiscoveredTools`（含 D7 命名空间、D12 HITL 启发式、4.3 结果转换） |
 | `electron/mcp/mcp-handlers.ts` | IPC 注册 | `registerMcpHandlers(db)`：`mcp:save-server`（含 D6 保存即测试）/ `mcp:delete-server` / `mcp:toggle-server` / `mcp:list-servers` / `mcp:list-tools` / `mcp:toggle-tool` / `mcp:test-connection` |
 | `src/components/McpSettings.vue` | 设置页标签组件 | 服务器卡片列表 + JSON 导入解析 + 编辑表单 + 连接状态徽标 + 工具清单开关 |
 
@@ -232,7 +232,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T0.2 `mcp-types.ts`：类型定义 + IPC 通道常量 ✅ 2026-10-09（McpTransport/McpServerConfig/McpServerSaveInput/McpServerListItem/McpDiscoveredTool/McpTestResult/McpStatusChangedPayload + MCP_IPC_CHANNELS 8 通道含 STATUS_CHANGED 状态广播 + normalizeServerName 规范化；strict 编译通过）
 - [x] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数 ✅ 2026-10-09（建表 SQL 落 db.ts；CRUD + 敏感值单值加密序列化独立为 `electron/mcp/mcp-db.ts`，见偏移记录 #2；删除不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），手动两步清理）
 - [ ] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）
-- [ ] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）
+- [x] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）✅ 2026-10-09（纯转换层无连接状态；HITL 判定优先协议级 readOnlyHint、名称分词启发式兜底；超 64 字符名截断 + djb2 确定性哈希后缀防撞名；结果序列化覆盖 text/image/audio/resource/resource_link/structuredContent；adaptTools 签名扩展 callFn 桥接参数，见偏移记录 #3）
 - [ ] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试
 - [ ] T0.7 `main.ts` 接入：init + handlers 注册 + will-quit 回收
 - [ ] T0.8 `preload.ts` + `vite-env.d.ts`：API 暴露与类型声明
@@ -267,6 +267,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 |---|---|---|---|---|---|
 | 2026-10-09 | T0.11 | 验证标准变更：飞书/腾讯文档不作为 P0 验证标准，改用产品负责人提供的实际用例（首个：Kiko Workbench mcp-adapter，stdio 型） | 两者配置复杂、验证成本高；实际业务以本地程序 MCP 为主 | §2 增加验证标准声明；§8 T0.11 任务描述已更新；R1/R3 保留为接入飞书/npx 类服务器时的已知限制，不阻塞 P0 | 已同步文档 |
 | 2026-10-09 | T0.3 | 新增文件 `electron/mcp/mcp-db.ts`：两表 CRUD + 敏感值加密序列化 + 运行状态写回，未并入 db.ts 或 handlers | mcp-handlers 与 mcp-client-manager 均需 CRUD（公共依赖）；db.ts 仅承载建表（§6.2 接入点约定）；塞入任一既有文件均造成职责混杂 | 纯代码组织偏移，无行为变更；§6.1 表格已补充该文件行；删除操作不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），由 mcp-db.ts 手动两步清理 | 已接受，已同步文档 |
+| 2026-10-09 | T0.5 | `adaptTools` 签名扩展：`adaptTools(serverName, tools, callFn)`，新增 McpCallToolFn 桥接参数（§6.1 原签名无此参数） | adapter 需调用 MCP Client 但不得持有连接状态（职责分离 + 防与 manager 循环依赖），调用能力以函数注入；另新增 buildDiscoveredTools 供 UI 工具清单构建 | 无行为变更；execute 闭包捕获 callFn 与原始工具名，注册名/调用名解耦；§6.1 mcp-tool-adapter 行关键接口同步更新 | 已接受，已同步文档 |
 
 ---
 
