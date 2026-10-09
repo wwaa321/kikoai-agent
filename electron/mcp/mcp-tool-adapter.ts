@@ -103,6 +103,64 @@ export function buildNamespacedName(serverName: string, toolName: string): strin
   return `${full.slice(0, MAX_TOOL_NAME_LENGTH - hash.length - 1)}_${hash}`;
 }
 
+// ========== T1.3 工具定义精简（上下文优化·方案 A） ==========
+
+/** 注入 LLM 的顶层工具描述长度上限（超出截断；前端 UI 展示仍用完整描述） */
+const MAX_TOOL_DESCRIPTION_LENGTH = 160;
+
+/** inputSchema 内字段级 description 长度上限（含嵌套层级） */
+const MAX_FIELD_DESCRIPTION_LENGTH = 60;
+
+/**
+ * 精简文本：空白折叠为单空格后按长度截断（T1.3）
+ *
+ * - 折叠：多行/制表符/连续空格 → 单空格（换行转义序列同样占 token）
+ * - 截断：优先在词边界切（避免截断半个英文单词）；回溯点过前（<60% 位置）则硬截，
+ *   兼容无空格的纯中文描述
+ * - 截断结果以省略号结尾，向 LLM 明示描述不完整
+ */
+function compactText(text: string, maxLen: number): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLen) return collapsed;
+  const hardCut = collapsed.slice(0, maxLen);
+  const lastSpace = hardCut.lastIndexOf(' ');
+  const cut = lastSpace > maxLen * 0.6 ? hardCut.slice(0, lastSpace) : hardCut;
+  return cut.trimEnd() + '…';
+}
+
+/**
+ * 精简 inputSchema：深拷贝后递归截断所有层级的 description 字符串（T1.3）
+ *
+ * - 深拷贝隔离：不修改原始 schema 对象（buildDiscoveredTools 仍向 UI 提供完整定义）
+ * - 仅截断 description 长度；type/required/enum 等结构信息原样保留
+ *   （结构信息是 LLM 正确构造参数的依据，不能省）
+ * - 递归覆盖 properties 嵌套对象与数组 items 中的 description
+ * - 序列化失败的极端情况退回原 schema，保证功能可用性优先
+ */
+function compactInputSchema(schema: McpRawTool['inputSchema']): McpRawTool['inputSchema'] {
+  let copied: unknown;
+  try {
+    copied = JSON.parse(JSON.stringify(schema));
+  } catch {
+    return schema;
+  }
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (node && typeof node === 'object') {
+      const obj = node as Record<string, unknown>;
+      if (typeof obj.description === 'string') {
+        obj.description = compactText(obj.description, MAX_FIELD_DESCRIPTION_LENGTH);
+      }
+      for (const value of Object.values(obj)) walk(value);
+    }
+  };
+  walk(copied);
+  return copied as McpRawTool['inputSchema'];
+}
+
 // ========== 工具转换 ==========
 
 /**
@@ -133,10 +191,16 @@ export function adaptTools(serverName: string, tools: McpRawTool[], callFn: McpC
       type: 'function',
       function: {
         name: buildNamespacedName(serverName, tool.name),
-        // 描述为空时兜底，避免 Agent 看到无名工具不知何用
-        description: tool.description?.trim() || `MCP 服务器 ${serverName} 提供的工具「${tool.name}」`,
-        // MCP inputSchema 即 JSON Schema object（type/properties/required），与 OpenAI parameters 同构
-        parameters: tool.inputSchema ?? { type: 'object', properties: {} },
+        // 描述为空时兜底，避免 Agent 看到无名工具不知何用；
+        // 非空则走 T1.3 精简（空白折叠 + 截断，仅影响注入 LLM 的这份定义）
+        description: tool.description?.trim()
+          ? compactText(tool.description, MAX_TOOL_DESCRIPTION_LENGTH)
+          : `MCP 服务器 ${serverName} 提供的工具「${tool.name}」`,
+        // MCP inputSchema 即 JSON Schema object（type/properties/required），与 OpenAI parameters 同构；
+        // T1.3：深拷贝后截断字段级 description（原始 schema 供 UI 展示，保持不动）
+        parameters: tool.inputSchema
+          ? compactInputSchema(tool.inputSchema)
+          : { type: 'object', properties: {} },
       },
     };
 

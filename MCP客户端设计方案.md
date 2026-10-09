@@ -246,7 +246,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 
 - [ ] T1.1 飞书 app_id/app_secret 自动换取 tenant_access_token 并定时刷新（token 过期自愈）
 - [ ] T1.2 断线自动重连（指数退避，最多 3 次）+ 状态变化实时推送前端
-- [ ] T1.3 工具定义精简（上下文优化·方案 A，2026-10-09 与产品负责人确认）：mcp-tool-adapter 转换层对超长 description 截断（顶层工具描述 ~160 字符）+ inputSchema 字段级 description 收敛（~60 字符），防单服务器撑爆上下文；写操作标记（HITL）与名称规范化不受影响
+- [x] T1.3 工具定义精简（上下文优化·方案 A，2026-10-09 与产品负责人确认）✅ 2026-10-09（mcp-tool-adapter 转换层新增 compactText + compactInputSchema：**顶层描述**空白折叠为单空格后截断 ~160 字符（词边界优先，回溯点 <60% 位置则硬截兼容纯中文，省略号结尾）；**inputSchema** 深拷贝后递归截断所有层级 description ~60 字符（含嵌套 properties/items，type/required/enum 结构信息原样保留）；**仅 adaptTools 注入 LLM 路径精简**，buildDiscoveredTools（UI 展示）保留完整描述与 schema，深拷贝隔离保证原始对象不被修改；HITL 写操作标记与命名空间不受影响；tsc 编译 + 17 用例纯函数验证全通过（长/短描述、中英文、多行折叠、三层嵌套截断、深拷贝隔离、UI 路径完整性、HITL 保留））
 - [ ] T1.4 连接日志面板（最近调用记录/错误历史，替换 last_error 单字段）
 - [ ] T1.5 手动「重新连接」按钮 + 工具清单手动刷新
 - [ ] T1.6 元工具按需挂载（上下文优化·方案 C，2026-10-09 与产品负责人确认，业界主流方向：对标 Anthropic Tool Search Tool / MCP tools/search 提案）：
