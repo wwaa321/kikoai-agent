@@ -1,0 +1,330 @@
+/**
+ * MCP 模块 - 数据库 CRUD 与敏感字段加密序列化
+ *
+ * 职责（设计方案 §5）：
+ * - mcp_servers / mcp_tool_overrides 两表的 Promise 化读写
+ * - headers/env 的"敏感值单值加密"序列化：key 名明文保留（便于识别与调试），
+ *   敏感值用 AES-256-CBC 加密（D8，复用 communication-service 的 encryptPassword，
+ *   与 vision_config 同款机制）
+ * - 运行状态（status / last_error / tool_count）写回
+ *
+ * 本模块是 mcp-handlers（IPC 层）与 mcp-client-manager（连接层）的公共数据依赖，
+ * 不包含任何连接/进程管理逻辑（那是 mcp-client-manager 的职责）。
+ */
+
+import type sqlite3 from 'sqlite3';
+import { randomUUID } from 'crypto';
+import { encryptPassword, decryptPassword } from '../extension-tools/communication-service';
+import { McpServerConfig, McpServerSaveInput, McpTransport, McpConnectionStatus } from './mcp-types';
+
+// ========== Promise 化的 sqlite3 基础包装（各模块独立定义的项目惯例） ==========
+
+function dbRun(db: sqlite3.Database, sql: string, params: any[] = []): Promise<void> {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, (err) => {
+      if (err) reject(err);
+      else resolve();
+    });
+  });
+}
+
+function dbGet<T>(db: sqlite3.Database, sql: string, params: any[] = []): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => {
+      if (err) reject(err);
+      else resolve(row as T | undefined);
+    });
+  });
+}
+
+function dbAll<T>(db: sqlite3.Database, sql: string, params: any[] = []): Promise<T[]> {
+  return new Promise((resolve, reject) => {
+    db.all(sql, params, (err, rows) => {
+      if (err) reject(err);
+      else resolve(rows as T[]);
+    });
+  });
+}
+
+// ========== 敏感 key 启发式识别（设计方案 §5.3） ==========
+
+/**
+ * 判断配置项 key 名是否为敏感凭据类字段
+ *
+ * 启发式规则：key 名（大小写不敏感）包含以下任一子串即视为敏感：
+ * authorization / token / secret / key / password / passwd / credential
+ * 例：Authorization、X-Auth-Token、KIKO_TOKEN、app_secret、api_key 均命中；
+ *     url、APP_ID、WS_URL 等普通配置不命中（保持明文，便于调试）。
+ * 误报（如含 "key" 的普通变量名）仅导致多余加密，解密透明无功能影响，安全侧倾斜可接受。
+ */
+function isSensitiveKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return (
+    lower.includes('authorization') ||
+    lower.includes('token') ||
+    lower.includes('secret') ||
+    lower.includes('key') ||
+    lower.includes('password') ||
+    lower.includes('passwd') ||
+    lower.includes('credential')
+  );
+}
+
+/**
+ * 将 headers/env 对象序列化为落库 JSON：
+ * key 名原样保留，敏感值逐项 AES-256-CBC 加密，非敏感值明文。
+ * 空对象 / undefined 统一存 NULL（区别于"配置了但为空"）。
+ */
+function encodeMapForStorage(map: Record<string, string> | null | undefined): string | null {
+  if (!map || Object.keys(map).length === 0) return null;
+  const encoded: Record<string, string> = {};
+  for (const [k, v] of Object.entries(map)) {
+    encoded[k] = isSensitiveKey(k) ? encryptPassword(v) : v;
+  }
+  return JSON.stringify(encoded);
+}
+
+/**
+ * 从库中读出 headers/env JSON 并解密敏感值。
+ * 解析失败（历史脏数据/手工改库）时返回 null，由上层以"未配置"兜底，不阻断流程。
+ * decryptPassword 对非加密格式原样返回，天然兼容明文存量数据。
+ */
+function decodeMapFromStorage(json: string | null): Record<string, string> | null {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const decoded: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      decoded[k] = isSensitiveKey(k) ? decryptPassword(String(v)) : String(v);
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+/** 解析 args JSON 数组；非法内容返回 null（以"未配置参数"兜底） */
+function safeParseArgsArray(json: string | null): string[] | null {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.map(String);
+  } catch {
+    return null;
+  }
+}
+
+// ========== 行映射 ==========
+
+/** mcp_servers 表的原始行结构（headers/args/env 为 JSON 字符串） */
+interface McpServerRow {
+  id: string;
+  name: string;
+  transport: string;
+  url: string | null;
+  headers: string | null;
+  command: string | null;
+  args: string | null;
+  env: string | null;
+  enabled: number;
+  status: string;
+  last_error: string | null;
+  tool_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 数据库行 → 明文配置对象（解密 headers/env、展开布尔/数组字段） */
+function rowToConfig(row: McpServerRow): McpServerConfig {
+  return {
+    id: row.id,
+    name: row.name,
+    transport: row.transport as McpTransport,
+    url: row.url,
+    headers: decodeMapFromStorage(row.headers),
+    command: row.command,
+    args: safeParseArgsArray(row.args),
+    env: decodeMapFromStorage(row.env),
+    enabled: row.enabled === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// ========== mcp_servers CRUD ==========
+
+/** 拉取全部服务器配置（按创建时间正序，列表展示稳定） */
+export async function listMcpServers(db: sqlite3.Database): Promise<McpServerConfig[]> {
+  const rows = await dbAll<McpServerRow>(db, 'SELECT * FROM mcp_servers ORDER BY created_at ASC');
+  return rows.map(rowToConfig);
+}
+
+/** 按 id 读取单个服务器配置；不存在返回 null */
+export async function getMcpServerById(db: sqlite3.Database, id: string): Promise<McpServerConfig | null> {
+  const row = await dbGet<McpServerRow>(db, 'SELECT * FROM mcp_servers WHERE id = ?', [id]);
+  return row ? rowToConfig(row) : null;
+}
+
+/** 按名称读取服务器配置；用于 JSON 导入时的同名冲突检测（§6.3） */
+export async function getMcpServerByName(db: sqlite3.Database, name: string): Promise<McpServerConfig | null> {
+  const row = await dbGet<McpServerRow>(db, 'SELECT * FROM mcp_servers WHERE name = ?', [name]);
+  return row ? rowToConfig(row) : null;
+}
+
+/**
+ * 保存服务器配置（upsert 语义）
+ *
+ * - 无 id：新建（生成 UUID），初始状态 disconnected / tool_count 0，
+ *   后续状态由保存即测试（D6）流程经 updateMcpServerRuntime 写回
+ * - 有 id：更新配置字段；status / last_error / tool_count 等运行时字段保持原值
+ *
+ * 注意：调用方须保证 name 已通过 normalizeServerName 规范化（IPC 层职责）。
+ * 唯一约束冲突（同名）由 SQLite 抛错，调用方捕获后转为用户提示。
+ */
+export async function saveMcpServer(db: sqlite3.Database, input: McpServerSaveInput): Promise<McpServerConfig> {
+  const now = new Date().toISOString();
+  const headersJson = encodeMapForStorage(input.headers);
+  const envJson = encodeMapForStorage(input.env);
+  const argsJson = input.args && input.args.length > 0 ? JSON.stringify(input.args) : null;
+  const enabled = input.enabled ? 1 : 0;
+
+  if (input.id) {
+    await dbRun(
+      db,
+      `UPDATE mcp_servers
+       SET name = ?, transport = ?, url = ?, headers = ?, command = ?, args = ?, env = ?, enabled = ?, updated_at = ?
+       WHERE id = ?`,
+      [input.name, input.transport, input.url ?? null, headersJson, input.command ?? null, argsJson, envJson, enabled, now, input.id]
+    );
+    const updated = await getMcpServerById(db, input.id);
+    if (!updated) throw new Error(`更新失败：MCP 服务器不存在（id=${input.id}）`);
+    return updated;
+  }
+
+  const id = randomUUID();
+  await dbRun(
+    db,
+    `INSERT INTO mcp_servers
+       (id, name, transport, url, headers, command, args, env, enabled, status, tool_count, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'disconnected', 0, ?, ?)`,
+    [id, input.name, input.transport, input.url ?? null, headersJson, input.command ?? null, argsJson, envJson, enabled, now, now]
+  );
+  const created = await getMcpServerById(db, id);
+  if (!created) throw new Error('创建失败：MCP 服务器插入后无法读回');
+  return created;
+}
+
+/**
+ * 删除服务器（含其工具开关行）
+ *
+ * 注意：SQLite 的 FOREIGN KEY ... ON DELETE CASCADE 需 PRAGMA foreign_keys=ON 才生效，
+ * 本项目未全局开启，因此先手动清理 mcp_tool_overrides 再删主行，两步顺序保证无孤儿行。
+ */
+export async function deleteMcpServer(db: sqlite3.Database, id: string): Promise<void> {
+  await dbRun(db, 'DELETE FROM mcp_tool_overrides WHERE server_id = ?', [id]);
+  await dbRun(db, 'DELETE FROM mcp_servers WHERE id = ?', [id]);
+}
+
+// ========== 运行状态写回 ==========
+
+/** 运行时字段更新入参：仅更新显式提供的字段 */
+export interface McpRuntimeUpdate {
+  status?: McpConnectionStatus;
+  lastError?: string | null;
+  toolCount?: number;
+}
+
+/**
+ * 写回服务器运行状态（连接成功/失败、工具数变化时调用）
+ *
+ * 动态拼接 SET 子句，未提供的字段保持库中原值，
+ * 避免连接中写 toolCount 之类的字段被意外清零。
+ */
+export async function updateMcpServerRuntime(
+  db: sqlite3.Database,
+  id: string,
+  update: McpRuntimeUpdate
+): Promise<void> {
+  const sets: string[] = [];
+  const params: any[] = [];
+
+  if (update.status !== undefined) {
+    sets.push('status = ?');
+    params.push(update.status);
+  }
+  if (update.lastError !== undefined) {
+    sets.push('last_error = ?');
+    params.push(update.lastError);
+  }
+  if (update.toolCount !== undefined) {
+    sets.push('tool_count = ?');
+    params.push(update.toolCount);
+  }
+  if (sets.length === 0) return; // 无字段可更新，静默跳过
+
+  sets.push('updated_at = ?');
+  params.push(new Date().toISOString());
+  params.push(id);
+  await dbRun(db, `UPDATE mcp_servers SET ${sets.join(', ')} WHERE id = ?`, params);
+}
+
+// ========== mcp_tool_overrides CRUD ==========
+
+/**
+ * 读取指定服务器的全部工具级开关
+ *
+ * @returns Record<工具名, 是否启用>。未入库的工具视为默认启用（D3），
+ *          调用方用 `overrides[tool] !== false` 判断启用状态。
+ */
+export async function getMcpToolOverrides(db: sqlite3.Database, serverId: string): Promise<Record<string, boolean>> {
+  const rows = await dbAll<{ tool_name: string; enabled: number }>(
+    db,
+    'SELECT tool_name, enabled FROM mcp_tool_overrides WHERE server_id = ?',
+    [serverId]
+  );
+  const result: Record<string, boolean> = {};
+  for (const row of rows) {
+    result[row.tool_name] = row.enabled === 1;
+  }
+  return result;
+}
+
+/** 设置单个工具的开关（INSERT OR REPLACE，工具清单刷新时也会安全复写） */
+export async function setMcpToolOverride(
+  db: sqlite3.Database,
+  serverId: string,
+  toolName: string,
+  enabled: boolean
+): Promise<void> {
+  await dbRun(
+    db,
+    'INSERT OR REPLACE INTO mcp_tool_overrides (server_id, tool_name, enabled) VALUES (?, ?, ?)',
+    [serverId, toolName, enabled ? 1 : 0]
+  );
+}
+
+/**
+ * 修剪工具开关表：删除当前工具清单中已不存在的行
+ *
+ * 使用场景：服务器 tools/list 变化后（§4.2 增量同步），
+ * 防止禁用后消失的工具在表中残留垃圾行。
+ */
+export async function pruneMcpToolOverrides(
+  db: sqlite3.Database,
+  serverId: string,
+  validToolNames: string[]
+): Promise<void> {
+  if (validToolNames.length === 0) {
+    // 工具清单为空：该服务器所有 override 行均失效
+    await dbRun(db, 'DELETE FROM mcp_tool_overrides WHERE server_id = ?', [serverId]);
+    return;
+  }
+  const placeholders = validToolNames.map(() => '?').join(', ');
+  await dbRun(
+    db,
+    `DELETE FROM mcp_tool_overrides WHERE server_id = ? AND tool_name NOT IN (${placeholders})`,
+    [serverId, ...validToolNames]
+  );
+}

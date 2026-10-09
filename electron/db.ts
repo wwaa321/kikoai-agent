@@ -516,6 +516,36 @@ export function initDB() {
 
     CREATE INDEX IF NOT EXISTS idx_vault_snapshots_path ON vault_snapshots(path, id);
 
+    -- ========== MCP 服务器配置表（MCP 客户端模块，设计方案 §5.1）==========
+    -- headers/env 列存 JSON 字符串，其中敏感值（Authorization/token/secret/key 类）
+    -- 已用 AES-256-CBC 单值加密（D8），非敏感项明文便于调试
+    CREATE TABLE IF NOT EXISTS mcp_servers (
+      id TEXT PRIMARY KEY,                   -- UUID
+      name TEXT NOT NULL UNIQUE,             -- 服务器名（工具命名空间一部分，限 [a-z0-9_] 小写规范）
+      transport TEXT NOT NULL,               -- 'http' | 'sse' | 'stdio'
+      url TEXT,                              -- http/sse 型端点
+      headers TEXT,                          -- JSON：HTTP 认证头（敏感值加密后存储）
+      command TEXT,                          -- stdio 型可执行命令（如 node/npx）
+      args TEXT,                             -- JSON：命令参数数组
+      env TEXT,                              -- JSON：环境变量（敏感值加密后存储）
+      enabled INTEGER DEFAULT 0,             -- 服务器级开关（D3）
+      status TEXT DEFAULT 'disconnected',    -- connected | disconnected | error | connecting
+      last_error TEXT,                       -- 最近一次连接/调用错误信息
+      tool_count INTEGER DEFAULT 0,          -- 已发现工具数（缓存展示用）
+      created_at TEXT,
+      updated_at TEXT
+    );
+
+    -- MCP 工具级开关表（D3 工具级细控，设计方案 §5.2）
+    -- 默认全部启用（enabled=1），用户可单独禁用某工具以控制上下文成本
+    CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
+      server_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL,               -- MCP 原始工具名（不含 mcp_ 前缀）
+      enabled INTEGER DEFAULT 1,
+      PRIMARY KEY (server_id, tool_name),
+      FOREIGN KEY (server_id) REFERENCES mcp_servers(id) ON DELETE CASCADE
+    );
+
     -- AAA 应用数据表 (动态建表, 每应用一张)
     -- 命名规则: aaa_data_<app_id>
     -- 由 SQLiteAdapter.initStorage() 创建, 字段由 SchemaEngine.toCreateTableDDL() 生成

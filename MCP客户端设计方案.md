@@ -161,6 +161,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 | 文件 | 职责 | 关键接口 |
 |---|---|---|
 | `electron/mcp/mcp-types.ts` | 类型定义 | `McpServerConfig` / `McpServerStatus` / `McpDiscoveredTool` / IPC 通道名常量 |
+| `electron/mcp/mcp-db.ts` | 数据层（偏移 #2 新增） | 两表 Promise 化 CRUD + headers/env 敏感值单值加密序列化 + 运行状态写回 |
 | `electron/mcp/mcp-client-manager.ts` | 连接生命周期核心 | `initMcpModule(db)` / `connectServer(id)` / `disconnectServer(id)` / `reconnectServer(id)` / `shutdownAll()` / `getServerStatuses()` / `listServerTools(id)` |
 | `electron/mcp/mcp-tool-adapter.ts` | MCP→AgentTool 转换 | `adaptTools(serverName, mcpTools): AgentTool[]`（含 D7 命名空间、D12 HITL 启发式、4.3 结果转换） |
 | `electron/mcp/mcp-handlers.ts` | IPC 注册 | `registerMcpHandlers(db)`：`mcp:save-server`（含 D6 保存即测试）/ `mcp:delete-server` / `mcp:toggle-server` / `mcp:list-servers` / `mcp:list-tools` / `mcp:toggle-tool` / `mcp:test-connection` |
@@ -229,7 +230,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 
 - [x] T0.1 安装 `@modelcontextprotocol/sdk`，验证与 Electron 29 / TS 5.4 兼容性 ✅ 2026-10-09（锁定 1.32.1；engines node>=18 满足 Electron 29/Node 20.9；strict 编译通过；三 transport 导入验证含 requestInit 自定义 headers；结论：客户端 capabilities 无 tools 字段——为服务端能力）
 - [x] T0.2 `mcp-types.ts`：类型定义 + IPC 通道常量 ✅ 2026-10-09（McpTransport/McpServerConfig/McpServerSaveInput/McpServerListItem/McpDiscoveredTool/McpTestResult/McpStatusChangedPayload + MCP_IPC_CHANNELS 8 通道含 STATUS_CHANGED 状态广播 + normalizeServerName 规范化；strict 编译通过）
-- [ ] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数
+- [x] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数 ✅ 2026-10-09（建表 SQL 落 db.ts；CRUD + 敏感值单值加密序列化独立为 `electron/mcp/mcp-db.ts`，见偏移记录 #2；删除不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），手动两步清理）
 - [ ] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）
 - [ ] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）
 - [ ] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试
@@ -265,6 +266,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 | 日期 | 任务 | 偏移内容 | 原因 | 影响范围 | 状态 |
 |---|---|---|---|---|---|
 | 2026-10-09 | T0.11 | 验证标准变更：飞书/腾讯文档不作为 P0 验证标准，改用产品负责人提供的实际用例（首个：Kiko Workbench mcp-adapter，stdio 型） | 两者配置复杂、验证成本高；实际业务以本地程序 MCP 为主 | §2 增加验证标准声明；§8 T0.11 任务描述已更新；R1/R3 保留为接入飞书/npx 类服务器时的已知限制，不阻塞 P0 | 已同步文档 |
+| 2026-10-09 | T0.3 | 新增文件 `electron/mcp/mcp-db.ts`：两表 CRUD + 敏感值加密序列化 + 运行状态写回，未并入 db.ts 或 handlers | mcp-handlers 与 mcp-client-manager 均需 CRUD（公共依赖）；db.ts 仅承载建表（§6.2 接入点约定）；塞入任一既有文件均造成职责混杂 | 纯代码组织偏移，无行为变更；§6.1 表格已补充该文件行；删除操作不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），由 mcp-db.ts 手动两步清理 | 已接受，已同步文档 |
 
 ---
 
