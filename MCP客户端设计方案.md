@@ -249,14 +249,15 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T1.3 工具定义精简（上下文优化·方案 A，2026-10-09 与产品负责人确认）✅ 2026-10-09（mcp-tool-adapter 转换层新增 compactText + compactInputSchema：**顶层描述**空白折叠为单空格后截断 ~160 字符（词边界优先，回溯点 <60% 位置则硬截兼容纯中文，省略号结尾）；**inputSchema** 深拷贝后递归截断所有层级 description ~60 字符（含嵌套 properties/items，type/required/enum 结构信息原样保留）；**仅 adaptTools 注入 LLM 路径精简**，buildDiscoveredTools（UI 展示）保留完整描述与 schema，深拷贝隔离保证原始对象不被修改；HITL 写操作标记与命名空间不受影响；tsc 编译 + 17 用例纯函数验证全通过（长/短描述、中英文、多行折叠、三层嵌套截断、深拷贝隔离、UI 路径完整性、HITL 保留））
 - [ ] T1.4 连接日志面板（最近调用记录/错误历史，替换 last_error 单字段）
 - [ ] T1.5 手动「重新连接」按钮 + 工具清单手动刷新
-- [ ] T1.6 元工具按需挂载（上下文优化·方案 C，2026-10-09 与产品负责人确认，业界主流方向：对标 Anthropic Tool Search Tool / MCP tools/search 提案）：
-  - **挂载模型**：`enabled`（连接管理）与 `mounted`（工具注入）分离——启用的服务器保持连接/状态徽标/清单可见，但仅 mounted 服务器的工具进入 Agent 注册表；mount 状态持久化（mcp_servers 表加字段），跨对话持续，Agent 与用户均可触发
-  - **元工具 `mcp_toolbox`**：初始上下文只注入此 1 个工具（~200 token），描述含服务器清单 + 能力概述（工具名聚合）；提供 list / mount / unmount 操作，mount 返回该服务器工具摘要（Agent 即刻知晓可用能力）
-  - **llm.ts 改造**：工具列表从「对话请求入口一次性快照」（L583/L1118）改为「Agent Loop 每轮发起请求前重取」，使 mount 后下一轮即可见
-  - **mcp-client-manager**：连接成功默认不注册工具（改为元工具描述更新），新增 mount/unmount 逻辑（复用现有注册/注销路径）；用户 toggleServer 禁用 → 联动 unmount
-  - **系统提示**：告知 Agent 存在 mcp_toolbox 可按需挂载外部能力
-  - **UI（McpSettings）**：卡片增加挂载状态徽标与手动挂载/卸载入口
+- [ ] T1.6 手动按需挂载（上下文优化·方案 C 调整版，2026-10-09 二次确认：以对话窗口内用户手动选择为主形式，替代 Agent 自动挂载）：
+  - **挂载模型**：`enabled`（连接管理，全局）与 `mounted`（上下文注入，**会话级**）分离——启用的服务器保持连接/状态徽标/清单可见，但仅当前对话 mounted 的服务器工具注入 LLM；新对话默认不挂载任何 MCP（上下文最省）
+  - **存储**：conversations 表加 `mcp_mounted` 列（TEXT，JSON 数组，存规范化服务器名）
+  - **注入过滤**：MCP 工具照常注册 registry（不改 DynamicAgentToolRegistry），llm.ts 请求入口按当前对话 mounted 集合过滤 `mcp_{server}_` 前缀工具——registry 零改动，会话隔离天然实现
+  - **传参**：`llm-chat-stream`/`llm-chat-once` 增加 conversationId；主进程查库过滤
+  - **T1.6a 底座**：db 迁移 + getMounted/setMounted IPC + llm.ts 过滤 + preload/vite-env.d.ts
+  - **T1.6b UI（ChatWindow）**：composer 操作条加 MCP 入口（仅存在已启用服务器时显示，参考图片上传按钮条件显示惯例）→ popover 列出已启用服务器（名称/工具数/连接状态）勾选切换 → 挂载 chips 展示在输入区；切换对话时重新加载该对话的 mounted 列表（与切对话清附件惯例一致）
   - 与 T1.3 正交叠加：挂载后 Agent 看到的也是精简定义
+  - **P2 遗留（T2.5）**：Agent 元工具 `mcp_toolbox` 自动挂载作为补充兜底（用户未手动选择时 Agent 自主发现能力，共享同一 mounted 存储），待手动挂载实际使用反馈后再评估
 
 ### 阶段 P2：进阶形态
 
@@ -264,6 +265,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [ ] T2.2 MCP Resources / Prompts 能力支持（当前仅 Tools）
 - [ ] T2.3 预置服务器模板库（飞书/腾讯文档一键添加，只填凭据）
 - [ ] T2.4 多配置环境（同一服务器多套凭据切换）
+- [ ] T2.5 Agent 元工具 `mcp_toolbox` 自动挂载（T1.6 手动挂载的补充兜底：用户未手动选择时 Agent 自主发现并挂载，共享 conversations.mcp_mounted 存储；待 T1.6 实际使用反馈后评估是否需要）
 
 ---
 
