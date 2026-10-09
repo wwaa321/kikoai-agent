@@ -228,7 +228,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 ### 阶段 P0：最小可用（目标：能连、能用、能管）
 
 - [x] T0.1 安装 `@modelcontextprotocol/sdk`，验证与 Electron 29 / TS 5.4 兼容性 ✅ 2026-10-09（锁定 1.32.1；engines node>=18 满足 Electron 29/Node 20.9；strict 编译通过；三 transport 导入验证含 requestInit 自定义 headers；结论：客户端 capabilities 无 tools 字段——为服务端能力）
-- [ ] T0.2 `mcp-types.ts`：类型定义 + IPC 通道常量
+- [x] T0.2 `mcp-types.ts`：类型定义 + IPC 通道常量 ✅ 2026-10-09（McpTransport/McpServerConfig/McpServerSaveInput/McpServerListItem/McpDiscoveredTool/McpTestResult/McpStatusChangedPayload + MCP_IPC_CHANNELS 8 通道含 STATUS_CHANGED 状态广播 + normalizeServerName 规范化；strict 编译通过）
 - [ ] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数
 - [ ] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）
 - [ ] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）
