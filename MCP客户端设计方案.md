@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS mcp_tool_overrides (
 - [x] T0.1 安装 `@modelcontextprotocol/sdk`，验证与 Electron 29 / TS 5.4 兼容性 ✅ 2026-10-09（锁定 1.32.1；engines node>=18 满足 Electron 29/Node 20.9；strict 编译通过；三 transport 导入验证含 requestInit 自定义 headers；结论：客户端 capabilities 无 tools 字段——为服务端能力）
 - [x] T0.2 `mcp-types.ts`：类型定义 + IPC 通道常量 ✅ 2026-10-09（McpTransport/McpServerConfig/McpServerSaveInput/McpServerListItem/McpDiscoveredTool/McpTestResult/McpStatusChangedPayload + MCP_IPC_CHANNELS 8 通道含 STATUS_CHANGED 状态广播 + normalizeServerName 规范化；strict 编译通过）
 - [x] T0.3 `db.ts`：建 `mcp_servers` + `mcp_tool_overrides` 表，敏感字段加密读写工具函数 ✅ 2026-10-09（建表 SQL 落 db.ts；CRUD + 敏感值单值加密序列化独立为 `electron/mcp/mcp-db.ts`，见偏移记录 #2；删除不依赖 FK CASCADE（项目未开 PRAGMA foreign_keys），手动两步清理）
-- [ ] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）
+- [x] T0.4 `mcp-client-manager.ts`：连接/断开/重连/状态机 + stdio 子进程管理（spawn/close/错误监听）✅ 2026-10-09（并发防抖复用在途 Promise；45s 连接超时/30s listTools/55s callTool；stdio Windows 细节：npx/npm/yarn/pnpm 经 cmd.exe /c 包装、stderr pipe 诊断收集、taskkill /T /F 进程树回收；tools/list nextCursor 分页循环；意外断开 onclose 监听注销工具；shutdownAll 同步杀树防孤儿；状态三写一致：内存+库+STATUS_CHANGED 广播）
 - [x] T0.5 `mcp-tool-adapter.ts`：工具转换（命名空间 + HITL 启发式 + 结果序列化）✅ 2026-10-09（纯转换层无连接状态；HITL 判定优先协议级 readOnlyHint、名称分词启发式兜底；超 64 字符名截断 + djb2 确定性哈希后缀防撞名；结果序列化覆盖 text/image/audio/resource/resource_link/structuredContent；adaptTools 签名扩展 callFn 桥接参数，见偏移记录 #3）
 - [ ] T0.6 `mcp-handlers.ts`：全部 IPC handlers + JSON 导入解析 + 保存即测试
 - [ ] T0.7 `main.ts` 接入：init + handlers 注册 + will-quit 回收
