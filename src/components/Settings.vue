@@ -59,9 +59,9 @@ function handleConfirm(result: boolean) {
 }
 
 const PRESET_PROVIDERS = [
-  { label: 'DeepSeek', name: 'DeepSeek', base_url: 'https://api.deepseek.com', default_models: '["deepseek-v4-flash", "deepseek-v4-pro"]' },
-  { label: 'DashScope (阿里云)', name: 'DashScope', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', default_models: '["qwen3.7-plus", "qwen3.7-max", "qwen3.6-plus]' },
-  { label: '智谱AI (Zhipu)', name: 'Zhipu', base_url: 'https://open.bigmodel.cn/api/paas/v4/', default_models: '["glm-5", "glm-5.1"]' },
+  { label: 'DeepSeek', name: 'DeepSeek', base_url: 'https://api.deepseek.com', default_models: '["deepseek-flash", "deepseek-v4-pro"]' },
+  { label: 'DashScope (阿里云)', name: 'DashScope', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', default_models: '["qwen3.7-plus", "qwen3.7-max", "qwen3.8-max"]' },
+  { label: '智谱AI (Zhipu)', name: 'Zhipu', base_url: 'https://open.bigmodel.cn/api/paas/v4/', default_models: '["glm-5.3", "GLM-5.3-Flash"]' },
   { label: 'OpenAI', name: 'OpenAI', base_url: 'https://api.openai.com/v1', default_models: '["gpt-3.5-turbo", "gpt-4"]' },
   { label: 'Ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', default_models: '[]' },
 ];
