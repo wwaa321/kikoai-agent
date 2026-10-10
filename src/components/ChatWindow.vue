@@ -3012,18 +3012,39 @@ function toggleAgentSteps(msg: Message) {
 /*
   操作组（规范 7.4）：默认隐藏，hover / 键盘聚焦（focus-within 可达性兜底，
   与 Settings p-actions 同惯例）浮现；icon-btn 语言 = 28px 透明底方块。
+  pointer-events: none —— 隐形态不接收点击，防止误触"看不见的按钮"（显现后恢复）。
 */
 .card-tools {
   display: flex;
   gap: 4px;
   margin-top: 10px;
   opacity: 0;
+  pointer-events: none; /* 隐藏时禁用交互 */
   transition: opacity 0.15s;
 }
 
 .ai-card:hover .card-tools,
 .ai-card:focus-within .card-tools {
   opacity: 1;
+  pointer-events: auto; /* 显现后恢复可点击，键盘聚焦可达性兜底 */
+}
+
+/*
+  用户消息操作组（移出气泡）：绝对定位悬挂于气泡左下侧，与气泡底部对齐——
+  主流 IM 惯例，视线从气泡末尾自然延续到按钮；气泡回归内容真实高度。
+  hover 链桥接（bugfix）：外置间隙（right: calc(100% + Npx)）不属于任何元素的盒模型，
+  鼠标穿越时 .ai-card:hover 中断 → 按钮淡出且 pointer-events 立即失效，无法点中。
+  改为 right: 100%（容器右缘贴住气泡 padding box 左缘）+ padding-right 再造视觉间隙：
+  padding 属于盒模型、可参与 hover 命中，"气泡 → 容器 padding → 按钮"指针路径全程连续。
+  隐藏态容器 pointer-events: none，桥接区不产生多余热区。
+  Assistant 消息为无气泡阅读流，操作组保持正文下方的文档流位置不变。
+*/
+.user-card .card-tools {
+  position: absolute;
+  right: 100%;
+  bottom: 0;
+  margin-top: 0;
+  padding-right: 8px; /* 视觉间隙由 padding 承担（盒模型内、可命中），替代外置 calc 间隙（hover 死区） */
 }
 
 /* ===== Agent 步骤面板（阶段7 T7-2）：规范 7.3 tool-card 语言 ===== */
