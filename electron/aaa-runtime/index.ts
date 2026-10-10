@@ -48,19 +48,55 @@ export async function initAAARuntime(db: sqlite3.Database): Promise<void> {
   const schemaEngine = new SchemaEngine();
   appRegistry = new AppRegistry(db, schemaEngine);
 
-  // 1. 注册应用级 Agent 工具
-  registerAppLevelAgentTools(appRegistry);
+  // 0. 恢复模块开关状态（必须先于 loadAll 执行）
+  //    从 plugins 表读取「AI 应用工厂」(aaa-runtime) 的启用状态，
+  //    禁用时 loadAll 只注册工具定义、跳过自动启用，防止重启后禁用状态失效。
+  //    查询失败降级为启用（可用性优先，不让状态查询故障砍掉全部工具）。
+  const moduleEnabled = await readModuleEnabled(db);
+  appRegistry.setToolsAutoEnabled(moduleEnabled);
+  console.log(`[AAA Runtime] Module switch restored: ${moduleEnabled ? 'enabled' : 'disabled'}`);
+
+  // 1. 注册应用级 Agent 工具（受模块开关控制：禁用时只注册定义不自动启用）
+  registerAppLevelAgentTools(appRegistry, moduleEnabled);
 
   // 2. 注册 IPC handlers
   registerIPCHandlers(appRegistry, db);
 
-  // 3. 加载已存在的应用（会自动生成 CRUD Agent 工具）
+  // 3. 加载已存在的应用（会自动生成 CRUD Agent 工具，受上面恢复的开关控制）
   await appRegistry.loadAll();
 
   console.log('[AAA Runtime] Initialized');
 }
 
+/**
+ * 查询 plugins 表中 aaa-runtime 模块的启用状态
+ *
+ * 语义与前端 ToolboxStore 一致：无行（从未启用过）或 enabled=0 均视为禁用。
+ * 返回 Promise 而非直接同步查询，便于未来扩展为异步配置源。
+ */
+async function readModuleEnabled(db: sqlite3.Database): Promise<boolean> {
+  return new Promise((resolve) => {
+    db.get('SELECT enabled FROM plugins WHERE id = ?', ['aaa-runtime'], (err, row: any) => {
+      if (err) {
+        console.error('[AAA Runtime] Failed to read module switch from plugins table:', err);
+        resolve(true); // 查询失败降级为启用
+        return;
+      }
+      resolve(!!row?.enabled);
+    });
+  });
+}
+
 // ─────────────────────────── 应用级 Agent 工具 ───────────────────────────
+
+/**
+ * 应用级工具名缓存（aaa_app_* / aaa_capability_* / aaa_ai_action_*）
+ *
+ * 由 registerAppLevelAgentTools 在注册时写入，
+ * 供 aaa:set-tools-enabled handler 做标记的移除/恢复（模块开关联动），
+ * 单一事实来源，避免 handler 硬编码工具名列表产生漂移。
+ */
+let appLevelToolNames: string[] = [];
 
 /**
  * 定义并注册应用级 Agent 工具
@@ -69,8 +105,11 @@ export async function initAAARuntime(db: sqlite3.Database): Promise<void> {
  * 与每个应用自动生成的 CRUD 工具（<appId>_create 等）区分开。
  *
  * 所有写操作（create/delete）都带 x-hitl 确认。
+ *
+ * @param autoEnable 模块开关状态（来自 plugins 表）：仅启用时添加自动启用标记，
+ *                   禁用时只注册定义（Agent 不可见），保持「暂停」语义
  */
-function registerAppLevelAgentTools(registry: AppRegistry): void {
+function registerAppLevelAgentTools(registry: AppRegistry, autoEnable: boolean): void {
   const tools: AgentTool[] = [
     {
       definition: {
@@ -786,12 +825,17 @@ function registerAppLevelAgentTools(registry: AppRegistry): void {
     },
   ];
 
-  // 注册到 DynamicAgentToolRegistry 并自动启用
+  // 注册工具定义到 DynamicAgentToolRegistry（定义始终注册，保留「暂停」语义）
   const toolNames = tools.map(t => t.definition.function.name);
   for (const tool of tools) {
     dynamicToolRegistry.registerExtensionTool(tool);
   }
-  dynamicToolRegistry.addAutoEnabledFunctions(toolNames);
+  // 缓存工具名，供 set-tools-enabled handler 的运行时开关联动使用
+  appLevelToolNames = toolNames;
+  // 仅模块启用时添加自动启用标记；禁用时 Agent 看不到这批工具
+  if (autoEnable) {
+    dynamicToolRegistry.addAutoEnabledFunctions(toolNames);
+  }
 }
 
 // ─────────────────────────── IPC Handlers ───────────────────────────
@@ -1082,13 +1126,22 @@ function registerIPCHandlers(registry: AppRegistry, db: sqlite3.Database): void 
    * 控制所有 AAA 应用的 Agent 工具是否自动启用
    *
    * 前端 onEnable/onDisable 调用，实现工具的完整启用/禁用闭环。
-   * 禁用时：移除所有 AAA 应用的自动启用标记（Agent 不再看到这些工具）
-   * 启用时：重新注册所有 AAA 应用的自动启用标记
+   * 覆盖两类工具（均只动启用标记，定义保留）：
+   * - 应用 CRUD 工具（<appId>_create 等）：禁用时移除标记，启用时恢复
+   * - 应用级工具（aaa_app_create 等 9 个）：同上对称处理
+   *
+   * 同时同步 AppRegistry 的 toolsAutoEnabled 标志，保证开关切换后
+   * 新注册/更新的应用遵循当前状态（如禁用期间 Agent 创建的应用不自动启用）。
    */
   ipcMain.handle('aaa:set-tools-enabled', async (_event, payload: { enabled: boolean }) => {
     const apps = registry.list();
     const toolSuffixes = ['create', 'update', 'delete', 'query', 'get', 'count'];
 
+    // 同步标志：影响后续 register/update 路径的自动启用行为
+    registry.setToolsAutoEnabled(payload.enabled);
+
+    // 应用级工具（aaa_app_* 等）与 CRUD 工具同步移除/恢复标记，
+    // 否则模块关闭后 Agent 仍可调用 aaa_app_create 等工具绕过禁用状态
     if (payload.enabled) {
       // 重新自动启用所有应用的 CRUD 工具
       for (const app of apps) {
@@ -1096,6 +1149,8 @@ function registerIPCHandlers(registry: AppRegistry, db: sqlite3.Database): void 
           dynamicToolRegistry.addAutoEnabledFunction(`${app.id}_${suffix}`);
         }
       }
+      // 恢复应用级工具的自动启用标记
+      dynamicToolRegistry.addAutoEnabledFunctions(appLevelToolNames);
       console.log(`[AAA Runtime] Tools enabled for ${apps.length} app(s)`);
     } else {
       // 移除所有应用的自动启用标记（工具定义保留，但 Agent 不再看到）
@@ -1103,6 +1158,10 @@ function registerIPCHandlers(registry: AppRegistry, db: sqlite3.Database): void 
         for (const suffix of toolSuffixes) {
           dynamicToolRegistry.removeAutoEnabledFunction(`${app.id}_${suffix}`);
         }
+      }
+      // 移除应用级工具的自动启用标记（同上，定义保留）
+      for (const name of appLevelToolNames) {
+        dynamicToolRegistry.removeAutoEnabledFunction(name);
       }
       console.log(`[AAA Runtime] Tools disabled for ${apps.length} app(s)`);
     }

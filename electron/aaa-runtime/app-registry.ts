@@ -172,12 +172,28 @@ export class AppRegistry {
   private readonly db: sqlite3.Database;
   /** Schema 引擎 */
   private readonly schemaEngine: SchemaEngine;
+  /**
+   * Agent 工具自动启用开关（对应 Toolbox 中「AI 应用工厂」模块开关）
+   *
+   * - true：registerAgentTools 注册定义的同时自动启用（Agent 可调用）
+   * - false：仅注册工具定义，跳过自动启用（暂停语义，Agent 不可见）
+   *
+   * 状态来源：
+   * - 启动时由 initAAARuntime 从 plugins 表恢复（防止重启后禁用状态失效）
+   * - 运行时由 aaa:set-tools-enabled IPC handler 同步（onEnable/onDisable 联动）
+   */
+  private toolsAutoEnabled = true;
 
   constructor(db: sqlite3.Database, schemaEngine?: SchemaEngine) {
     this.db = db;
     this.schemaEngine = schemaEngine ?? new SchemaEngine();
     this.storage = new SQLiteAdapter(db, this.schemaEngine);
     this.toolGen = new AgentToolGenerator(this.schemaEngine);
+  }
+
+  /** 设置 Agent 工具自动启用开关（模块启用状态的唯一写入点） */
+  setToolsAutoEnabled(enabled: boolean): void {
+    this.toolsAutoEnabled = enabled;
   }
 
   /**
@@ -467,7 +483,9 @@ export class AppRegistry {
    * 为应用生成 Agent 工具并注册到 DynamicAgentToolRegistry
    *
    * 同一应用重复调用会覆盖旧工具（Map 特性）。
-   * 工具名称同时添加到 autoEnabledFunctionNames，确保 Agent 可用。
+   * 工具定义始终注册（保留暂停语义，重新启用模块后无需重新生成）；
+   * 自动启用标记仅在模块开启（toolsAutoEnabled）时添加，
+   * 否则 Agent 看不到这些工具（模块关闭状态跨重启保持）。
    */
   private registerAgentTools(app: AAAApp): void {
     const tools = this.toolGen.generate(app, this.storage);
@@ -476,8 +494,10 @@ export class AppRegistry {
       dynamicToolRegistry.registerExtensionTool(tool);
       toolNames.push(tool.definition.function.name);
     }
-    // 动态工具自动启用，不受用户 syncAgentTools 影响
-    dynamicToolRegistry.addAutoEnabledFunctions(toolNames);
+    // 模块禁用时跳过自动启用：工具定义保留但 Agent 不可见
+    if (this.toolsAutoEnabled) {
+      dynamicToolRegistry.addAutoEnabledFunctions(toolNames);
+    }
   }
 
   /** 封装 db.all 为 Promise */
