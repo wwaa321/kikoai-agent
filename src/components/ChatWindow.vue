@@ -524,6 +524,126 @@ const mcpEnabledServers = computed(() => mcpServers.value.filter(s => s.enabled)
 // MCP 入口按钮显示条件：存在已启用的 MCP 服务器（条件显示惯例同图片按钮）
 const showMcpButton = computed(() => mcpEnabledServers.value.length > 0);
 
+// ========== Agent 交接收件箱（心跳等自主路径 → 用户接续）==========
+// 交接条目结构见 vite-env.d.ts handoff 段注释
+/** 待处理交接数量（收件箱徽标数据源） */
+const handoffPendingCount = ref(0);
+/** 收件箱 popover 开关 */
+const showHandoffPopover = ref(false);
+/** 收件箱待处理条目列表 */
+const handoffItems = ref<any[]>([]);
+/** popover 的 fixed 定位样式（Teleport 到 body，模式同 MCP popover） */
+const handoffPopoverStyle = ref<Record<string, string>>({});
+/**
+ * 待注入的交接事项：点击「接续处理」后暂存，
+ * 发送时拼接进最后一条 user 消息 + markInjected，对话完成后 onDone 销账。
+ * DB 状态延迟到实际发送才流转，取消 chip 可无损退回收件箱。
+ */
+const pendingHandoffInjection = ref<{ id: string; title: string; text: string } | null>(null);
+
+/** 刷新收件箱待处理数量（徽标数据源，静默降级不打断主流程） */
+async function refreshHandoffCount(): Promise<void> {
+  try {
+    const res = await window.electron.handoff.pendingCount();
+    if (res.success) handoffPendingCount.value = res.count;
+  } catch (err) {
+    console.error('获取交接待处理数量失败:', err);
+  }
+}
+
+/** 加载收件箱待处理条目列表 */
+async function loadHandoffItems(): Promise<void> {
+  try {
+    const res = await window.electron.handoff.list({ status: 'pending' });
+    if (res.success) handoffItems.value = res.items;
+  } catch (err) {
+    console.error('加载交接列表失败:', err);
+  }
+}
+
+/** 格式化交接条目时间（相对化描述：今天显示时分，更早显示日期） */
+function formatHandoffTime(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+}
+
+/** 切换收件箱 popover（fixed 定位模式同 MCP popover） */
+function toggleHandoffPopover(): void {
+  showHandoffPopover.value = !showHandoffPopover.value;
+  if (showHandoffPopover.value) {
+    loadHandoffItems();
+    // Teleport 到 body 后需 fixed 定位：向上弹出、左对齐入口按钮（留 8px 间距）
+    const btn = document.querySelector('.handoff-entry .attachment-btn');
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      handoffPopoverStyle.value = {
+        left: `${Math.max(8, rect.left)}px`,
+        bottom: `${window.innerHeight - rect.top + 8}px`,
+      };
+    }
+  }
+}
+
+/** 接续处理：拉取交接背景（含关联心跳日志），暂存待发送注入（不立即变更 DB 状态） */
+async function injectHandoffItem(item: any): Promise<void> {
+  try {
+    const res = await window.electron.handoff.getContext(item.id);
+    if (!res.success || !res.item) {
+      showNotification('获取交接详情失败: ' + (res.error || ''), 'error');
+      return;
+    }
+    // 拼接背景块：交接条目 + 心跳日志证据链（注入格式沿用 #CurrentNote 的 contextInjection 惯例）
+    let text = `\n\n[Agent 交接事项: ${res.item.title}]\n`;
+    text += `类型: ${res.item.type === 'ask' ? '需要你确认或决策' : '通知'}\n`;
+    text += `来源: ${res.item.ruleName ? `心跳规则「${res.item.ruleName}」` : res.item.source}\n`;
+    text += `时间: ${new Date(res.item.createdAt).toLocaleString('zh-CN')}\n`;
+    text += `内容:\n${res.item.content}`;
+    if (Array.isArray(res.item.suggestedActions) && res.item.suggestedActions.length > 0) {
+      text += `\nAgent 建议的操作: ${res.item.suggestedActions.join('、')}`;
+    }
+    if (res.heartbeatThinking) {
+      text += `\n\n[该 Agent 最近一次自主执行的完整输出]\n${res.heartbeatThinking}`;
+    }
+    text += `\n[End Agent 交接事项]\n请基于以上交接背景协助我处理这个事项。`;
+
+    pendingHandoffInjection.value = { id: item.id, title: item.title, text };
+    showHandoffPopover.value = false;
+    // 本地即时移除（DB 状态在发送时才标 injected，取消 chip 无损退回）
+    handoffItems.value = handoffItems.value.filter(i => i.id !== item.id);
+    handoffPendingCount.value = Math.max(0, handoffPendingCount.value - 1);
+  } catch (err: any) {
+    showNotification('接续失败: ' + err.message, 'error');
+  }
+}
+
+/** 忽略交接事项（dismissed 后心跳侧不再注入该条） */
+async function dismissHandoffItem(id: string): Promise<void> {
+  try {
+    const res = await window.electron.handoff.markDismissed(id);
+    if (res.success) {
+      handoffItems.value = handoffItems.value.filter(i => i.id !== id);
+      handoffPendingCount.value = Math.max(0, handoffPendingCount.value - 1);
+    } else {
+      showNotification('忽略失败: ' + (res.error || ''), 'error');
+    }
+  } catch (err: any) {
+    console.error('忽略交接事项失败:', err);
+  }
+}
+
+/** 取消待注入的交接（chip 移除：条目无损退回收件箱） */
+function cancelHandoffInjection(): void {
+  if (!pendingHandoffInjection.value) return;
+  pendingHandoffInjection.value = null;
+  // 状态未落库，直接重拉保证列表与徽标一致
+  loadHandoffItems();
+  refreshHandoffCount();
+}
+
 /** 拉取 MCP 服务器列表（静默刷新入口按钮显隐与 popover 数据） */
 async function refreshMcpServers(): Promise<void> {
   try {
@@ -1208,6 +1328,10 @@ function closeDropdown(e: Event) {
   if (showMcpPopover.value && !target.closest('.mcp-entry') && !target.closest('.mcp-popover')) {
     showMcpPopover.value = false;
   }
+  // 交接收件箱 popover 外点关闭（模式同 MCP popover）
+  if (showHandoffPopover.value && !target.closest('.handoff-entry') && !target.closest('.handoff-popover')) {
+    showHandoffPopover.value = false;
+  }
 }
 
 function selectModel(model: string) {
@@ -1511,7 +1635,26 @@ onMounted(() => {
         inputRef.value.focus();
       }
     });
+
+    // 交接销账回写：本轮注入的交接事项已随对话处理完成，
+    // 标记 resolved 并附 assistant 处理摘要（摘要将注入心跳上下文，告知其用户的最终决策）
+    if (pendingHandoffInjection.value && lastMsg && lastMsg.role === 'assistant') {
+      const ho = pendingHandoffInjection.value;
+      pendingHandoffInjection.value = null;
+      const summary = lastMsg.content ? lastMsg.content.substring(0, 500) : undefined;
+      window.electron.handoff.resolve(ho.id, summary).catch((err: any) => {
+        console.error('[ChatWindow] Failed to resolve handoff:', err);
+      });
+    }
   });
+
+  // 收件箱实时推送：新交接事项到达时更新徽标（popover 打开中则同步刷新列表）
+  window.electron.handoff.onNew(() => {
+    refreshHandoffCount();
+    if (showHandoffPopover.value) loadHandoffItems();
+  });
+  // 初始拉取收件箱徽标（历史 pending 条目）
+  refreshHandoffCount();
 
   onUnmounted(() => {
     clearInterval(intervalId);
@@ -1531,6 +1674,8 @@ onMounted(() => {
     // T1.6b：退订 MCP 状态广播，防监听器泄漏
     unsubscribeMcpStatus?.();
     unsubscribeMcpStatus = null;
+    // 退订交接推送广播，防监听器泄漏
+    window.electron.handoff.removeListeners();
     // 清理主题观察器
     mermaidThemeObserver?.disconnect();
     mermaidThemeObserver = null;
@@ -1907,6 +2052,12 @@ async function sendMessage() {
     }
   }
 
+  // Process Handoff Injection（收件箱接续的 Agent 交接背景，随本条消息注入）
+  // markInjected 延迟到会话确定后（chatStream 前）执行；取消发送由 chip 移除兜底
+  const handoffInjection = pendingHandoffInjection.value
+    ? pendingHandoffInjection.value.text
+    : '';
+
   // Process Attachment Injection（将附件内容拼接到上下文中）
   // 区分文本附件与图片附件：文本走拼接，图片走主进程缓存 + 占位符
   const readyAttachments = attachments.value.filter(a => a.status === 'ready');
@@ -2021,6 +2172,9 @@ async function sendMessage() {
       if (contextInjection) {
         lastUserMsg.content += contextInjection;
       }
+      if (handoffInjection) {
+        lastUserMsg.content += handoffInjection;
+      }
       if (attachmentInjection) {
         lastUserMsg.content += attachmentInjection;
       }
@@ -2029,10 +2183,17 @@ async function sendMessage() {
       }
     }
 
+    // 交接状态流转：pending → injected（此刻 currentId 必已创建，fire-and-forget 不阻塞发送）
+    if (pendingHandoffInjection.value) {
+      window.electron.handoff.markInjected(pendingHandoffInjection.value.id, currentId).catch((err: any) => {
+        console.error('[ChatWindow] Failed to mark handoff injected:', err);
+      });
+    }
+
     // Start streaming (using default active provider)
     // T1.6a：传 currentId（此刻必已创建会话）供主进程做 MCP 挂载过滤
     const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, currentId);
-    
+
     if (!result.success) {
       messages.value.pop();
       messages.value.push({
@@ -2042,6 +2203,12 @@ async function sendMessage() {
       });
       setLoading(false);
       generatingSessionId.value = null;
+      // 流式失败时交接条目已标 injected：直接销账附失败说明，避免残留导致下轮重复注入
+      if (pendingHandoffInjection.value) {
+        const ho = pendingHandoffInjection.value;
+        pendingHandoffInjection.value = null;
+        window.electron.handoff.resolve(ho.id, `发送失败: ${result.error}`).catch(() => { /* 静默 */ });
+      }
     }
     // 成功时 isLoading 由 onDone 回调重置，安全超时作为兜底
   } catch (err: any) {
@@ -2054,6 +2221,12 @@ async function sendMessage() {
     });
     setLoading(false);
     generatingSessionId.value = null;
+    // 异常路径同上：销账避免交接背景重复注入
+    if (pendingHandoffInjection.value) {
+      const ho = pendingHandoffInjection.value;
+      pendingHandoffInjection.value = null;
+      window.electron.handoff.resolve(ho.id, `发送异常: ${err.message}`).catch(() => { /* 静默 */ });
+    }
   }
 }
 
@@ -2489,7 +2662,8 @@ function toggleAgentSteps(msg: Message) {
       <div v-if="!activeCommandForm" class="composer">
         <!-- 引用 chip（已确认决策项）：已选对话笔记时显示，移除复用现有 deselectConversationNote，零逻辑新增 -->
         <!-- T1.6b：MCP 挂载 chips 与引用 chip 共用上下文行（同为"上下文注入"语义） -->
-        <div v-if="selectedNotePath || mountedServerNames.length > 0" class="composer-context">
+        <!-- 交接 chip：收件箱接续的 Agent 事项，随下一条消息注入（同为上下文注入语义） -->
+        <div v-if="selectedNotePath || mountedServerNames.length > 0 || pendingHandoffInjection" class="composer-context">
           <span v-if="selectedNotePath" class="ctx-chip" :title="selectedNotePath">
             <span class="dot"></span>
             已引用 · {{ selectedNoteTitle }}
@@ -2507,6 +2681,18 @@ function toggleAgentSteps(msg: Message) {
             <span class="dot"></span>
             MCP · {{ name }}
             <button class="ctx-chip-remove" @click="toggleMountedServer(name)" title="取消挂载">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </span>
+          <!-- Agent 交接 chip：待注入的交接事项（发送后由 onDone 自动销账） -->
+          <span
+            v-if="pendingHandoffInjection"
+            class="ctx-chip handoff-chip"
+            :title="`Agent 交接：${pendingHandoffInjection.title}（背景将随下一条消息注入对话）`"
+          >
+            <span class="dot"></span>
+            交接 · {{ pendingHandoffInjection.title }}
+            <button class="ctx-chip-remove" @click="cancelHandoffInjection" title="取消接续（退回收件箱）">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </span>
@@ -2546,6 +2732,19 @@ function toggleAgentSteps(msg: Message) {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-5 5 5 5 0 0 1-5-5V7zM12 16v5"/></svg>
             </button>
           </div>
+          <!-- Agent 交接收件箱入口：常驻显示，徽标提示待处理数（纯 CSS 指示器，无 emoji） -->
+          <div class="handoff-entry">
+            <button
+              class="attachment-btn"
+              :class="{ 'mcp-active': showHandoffPopover || pendingHandoffInjection }"
+              @click="toggleHandoffPopover"
+              :disabled="isLoading"
+              title="Agent 交接收件箱（心跳等自主任务推送给你的事项）"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span v-if="handoffPendingCount > 0" class="handoff-badge">{{ handoffPendingCount > 9 ? '9+' : handoffPendingCount }}</span>
+            </button>
+          </div>
           <!-- 挂载选择 popover：Teleport 到 body + fixed 定位，规避 composer 的 overflow: hidden 裁剪（bug 修复）；
                teleport 弹层仍带本组件 scope id，scoped 样式照常生效 -->
           <Teleport to="body">
@@ -2569,6 +2768,29 @@ function toggleAgentSteps(msg: Message) {
                     {{ mcpStatusText(s) }}<template v-if="s.toolCount > 0"> · {{ s.toolCount }} 工具</template>
                   </span>
                 </button>
+              </div>
+            </div>
+          </Teleport>
+          <!-- 交接收件箱 popover：Teleport 到 body + fixed 定位（模式同 MCP popover） -->
+          <Teleport to="body">
+            <div v-if="showHandoffPopover" class="mcp-popover handoff-popover" :style="handoffPopoverStyle">
+              <div class="mcp-popover-title">Agent 交接收件箱</div>
+              <div class="mcp-popover-sub">点击「接续处理」将事项背景（含心跳日志）随下一条消息注入对话</div>
+              <div class="mcp-popover-list">
+                <div v-if="handoffItems.length === 0" class="handoff-empty">暂无待处理交接事项</div>
+                <div v-for="item in handoffItems" :key="item.id" class="handoff-item">
+                  <div class="handoff-item-head">
+                    <span class="handoff-type-tag" :class="{ ask: item.type === 'ask' }">{{ item.type === 'ask' ? '需确认' : '通知' }}</span>
+                    <span class="handoff-item-title" :title="item.title">{{ item.title }}</span>
+                  </div>
+                  <div class="handoff-item-meta">
+                    <span v-if="item.ruleName">{{ item.ruleName }}</span><span v-if="item.ruleName"> · </span>{{ formatHandoffTime(item.createdAt) }}
+                  </div>
+                  <div class="handoff-item-actions">
+                    <button class="handoff-btn handoff-btn-primary" @click="injectHandoffItem(item)">接续处理</button>
+                    <button class="handoff-btn" @click="dismissHandoffItem(item.id)">忽略</button>
+                  </div>
+                </div>
               </div>
             </div>
           </Teleport>
@@ -3852,6 +4074,141 @@ function toggleAgentSteps(msg: Message) {
 .mcp-dot.ok { background: var(--success); }
 .mcp-dot.busy { background: var(--warning); }
 .mcp-dot.bad { background: var(--text-3); opacity: 0.6; }
+
+/* ========== Agent 交接收件箱 ========== */
+
+/* 徽标绝对定位的锚点（relative 使 badge 相对按钮右上角） */
+.handoff-entry .attachment-btn {
+  position: relative;
+}
+
+/* 入口徽标：右上角绝对定位数字胶囊（纯 CSS 指示器，无 emoji） */
+.handoff-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+/* 收件箱 popover 宽度略大于 MCP（需展示标题与操作按钮） */
+.handoff-popover {
+  min-width: 280px;
+  max-width: 360px;
+}
+
+/* 空态提示 */
+.handoff-empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* 交接条目卡片 */
+.handoff-item {
+  padding: 8px;
+  border-radius: 6px;
+  transition: background 0.12s;
+}
+
+.handoff-item:hover {
+  background: var(--hover);
+}
+
+.handoff-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 类型标签：通知=中性 / 需确认=警示色（ask 需要用户动作，视觉上更醒目） */
+.handoff-type-tag {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--chip-bg);
+  color: var(--text-3);
+  border: 1px solid var(--border-soft);
+}
+
+.handoff-type-tag.ask {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+
+.handoff-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.handoff-item-meta {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 条目操作按钮行 */
+.handoff-item-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.handoff-btn {
+  border: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.handoff-btn:hover {
+  background: var(--hover);
+}
+
+/* 主操作（接续处理）：accent 强调 */
+.handoff-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.handoff-btn-primary:hover {
+  background: var(--accent);
+  opacity: 0.88;
+}
+
+/* 交接 chip：dot 用 warning 色与笔记(accent)/MCP(success) 区分 */
+.handoff-chip .dot {
+  background: var(--warning);
+}
 
 /* kbd 快捷提示行（规范 5.3 键帽语言） */
 .composer-hint {

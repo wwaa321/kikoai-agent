@@ -14,6 +14,7 @@ import { dynamicToolRegistry } from '../toolbox-service';
 import { getMemoryService } from '../memory-service';
 import { agentActivityLock } from '../agent-lock';
 import { resolveAgentMaxTokens } from '../llm';
+import { setExecutionContext, buildHeartbeatHandoffContext } from './handoff-service';
 import {
   type HeartbeatRule,
   type HeartbeatRuleId,
@@ -495,11 +496,11 @@ function buildHeartbeatSystemSuffix(rule: HeartbeatRule): string {
   const now = new Date().toLocaleString('zh-CN', { hour12: false });
   let suffix = `\n\n[心跳模式] 当前时间：${now}`;
 
-  // 执行模式说明（驻守/外出均为 Agent 自主执行，通过通知反馈用户）
+  // 执行模式说明（驻守/外出均为 Agent 自主执行，交接事项进入用户收件箱）
   if (rule.execMode === 'away') {
-    suffix += '\n你当前处于「外出模式」，用户不在线。请自主执行任务，如需反馈通过通知告知用户。';
+    suffix += '\n你当前处于「外出模式」，用户不在线。请自主执行任务，需要用户知晓或决策的事项请调用 handoff_to_user 工具发起交接（会进入用户收件箱，用户回来后可接续处理）。';
   } else {
-    suffix += '\n你当前处于「驻守模式」，用户在线。请自主执行任务，如需反馈通过通知告知用户。';
+    suffix += '\n你当前处于「驻守模式」，用户在线。请自主执行任务，需要用户知晓或决策的事项请调用 handoff_to_user 工具发起交接（会进入用户收件箱，用户可在对话窗口接续处理）。';
   }
 
   // 行动指令注入：明确告诉 Agent 当前规则要求执行的具体行动
@@ -569,6 +570,14 @@ async function runHeartbeatAgent(db: sqlite3.Database, rule: HeartbeatRule): Pro
     }).join('\n');
     messages.push({ role: 'user', content: `【最近${recentLogs.length}次执行历史】\n${contextLines}\n请参考以上历史，避免重复相同的操作。` });
     messages.push({ role: 'assistant', content: '已了解最近的执行历史，我会避免重复相同的操作。' });
+  }
+
+  // 4.5 上下文注入：交接状态（未决 + 最近已处理）
+  // 让心跳 Agent 知道哪些事项已推送至用户收件箱、哪些已被用户接续处理，防止重复推送
+  const handoffContext = await buildHeartbeatHandoffContext(db, rule.id);
+  if (handoffContext) {
+    messages.push({ role: 'user', content: handoffContext.trim() });
+    messages.push({ role: 'assistant', content: '已了解交接状态，我不会重复推送已在收件箱或已处理的事项。' });
   }
 
   // 5. 行动指令
@@ -711,6 +720,9 @@ async function executeHeartbeat(db: sqlite3.Database, rule: HeartbeatRule): Prom
   executing = true;
   const startTime = Date.now();
 
+  // 设置交接执行上下文：handoff_to_user 工具落库时据此标注来源规则
+  setExecutionContext({ source: 'heartbeat', ruleId: rule.id, ruleName: rule.name });
+
   try {
     // Agent 自主执行
     broadcastPhase('thinking', rule.id);
@@ -730,7 +742,8 @@ async function executeHeartbeat(db: sqlite3.Database, rule: HeartbeatRule): Prom
     // 心智迭代检查（心跳执行后）
     await checkMentalIteration(db, rule);
 
-    // 如果有实际输出，发送通知
+    // 交接类事项由 handoff_to_user 工具负责（收件箱 + ask 通知），
+    // 此处仅对有实际输出的外出模式补发摘要通知
     if (result && rule.execMode === 'away') {
       sendNotification(`心跳: ${rule.name}`, result.substring(0, 200));
     }
@@ -740,6 +753,8 @@ async function executeHeartbeat(db: sqlite3.Database, rule: HeartbeatRule): Prom
     await writeLog(db, rule, err.message, 'failed', durationMs);
   } finally {
     executing = false;
+    // 清除交接执行上下文（防泄漏到后续对话路径的工具调用）
+    setExecutionContext(null);
     agentActivityLock.release('heartbeat');
     broadcastPhase('sleeping', null);
   }

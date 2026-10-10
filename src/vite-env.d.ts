@@ -602,6 +602,28 @@ declare global {
         /** 移除所有心跳事件监听 */
         removeListeners: () => void;
       };
+      handoff: {
+        /** 交接事项记录结构（Agent → 用户收件箱）：
+         * { id, source, ruleId, ruleName, type: 'notify'|'ask', title, content,
+         *   suggestedActions: string[], status: 'pending'|'injected'|'resolved'|'dismissed',
+         *   conversationId, resolutionSummary, createdAt, updatedAt } */
+        /** 列出交接事项（默认 pending，可按状态过滤） */
+        list: (args?: { status?: string; limit?: number }) => Promise<{ success: boolean; items: any[] }>;
+        /** 获取待处理数量（收件箱徽标） */
+        pendingCount: () => Promise<{ success: boolean; count: number }>;
+        /** 获取交接条目详情 + 关联心跳日志背景 */
+        getContext: (id: string) => Promise<{ success: boolean; item?: any; heartbeatThinking?: string | null; error?: string }>;
+        /** 标记为已注入对话 */
+        markInjected: (id: string, conversationId: string) => Promise<{ success: boolean; error?: string }>;
+        /** 标记为已忽略 */
+        markDismissed: (id: string) => Promise<{ success: boolean; error?: string }>;
+        /** 销账回写（对话处理完成后标记 resolved，附摘要） */
+        resolve: (id: string, summary?: string) => Promise<{ success: boolean; error?: string }>;
+        /** 新交接事项推送 */
+        onNew: (callback: (data: any) => void) => void;
+        /** 移除交接事件监听 */
+        removeListeners: () => void;
+      };
       aaa: {
         /** 列出所有 AAA 应用 */
         listApps: () => Promise<any[]>;

@@ -35,6 +35,7 @@ import { registerCapabilityHandlers } from './extension-tools/capability-handler
 import { capabilityAgentTools } from './extension-tools/capability-agent-tools';
 import { registerAttachmentHandlers } from './attachment-service';
 import { registerHeartbeatHandlers, stopHeartbeat } from './extension-tools/heartbeat-service';
+import { handoffAgentTool, registerHandoffHandlers } from './extension-tools/handoff-service';
 import { registerVisionHandlers, visionAgentTools } from './extension-tools/vision-agent-tools';
 import { agentEnhancementTools } from './extension-tools/agent-enhancement-tools';
 import { initAAARuntime } from './aaa-runtime';
@@ -375,6 +376,9 @@ app.whenReady().then(async () => {
     dynamicToolRegistry.registerExtensionTool(tool);
   }
 
+  // 注册交接工具（handoff_to_user：Agent 向用户收件箱发起交接事项）
+  dynamicToolRegistry.registerExtensionTool(handoffAgentTool);
+
   // 初始化记忆服务
   initMemoryService(db);
 
@@ -384,6 +388,10 @@ app.whenReady().then(async () => {
 
   // 注册附件解析服务
   registerAttachmentHandlers();
+
+  // 注册交接服务（agent_handoffs 表 + IPC handlers，须在心跳服务前注册：
+  // 心跳注册时会立即执行一次调度检查，交接表须先就绪）
+  registerHandoffHandlers(db);
 
   // 注册心跳机制服务
   registerHeartbeatHandlers(db);

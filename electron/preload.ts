@@ -740,6 +740,7 @@ contextBridge.exposeInMainWorld('electron', {
     onStateUpdate: (callback: (data: any) => void) => {
       ipcRenderer.on('heartbeat:state-update', (_event, data) => callback(data));
     },
+
     /** Agent 执行步骤 */
     onAgentStep: (callback: (data: any) => void) => {
       ipcRenderer.on('heartbeat:agent-step', (_event, data) => callback(data));
@@ -758,6 +759,35 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.removeAllListeners('heartbeat:agent-step');
       ipcRenderer.removeAllListeners('heartbeat:wave-point');
       ipcRenderer.removeAllListeners('heartbeat:mental-iteration');
+    },
+  },
+  handoff: {
+    /** 列出交接事项（默认 pending，可按状态过滤） */
+    list: (args?: { status?: string; limit?: number }) =>
+      ipcRenderer.invoke('handoff:list', args),
+    /** 获取待处理数量（收件箱徽标） */
+    pendingCount: () =>
+      ipcRenderer.invoke('handoff:pending-count'),
+    /** 获取交接条目详情 + 关联心跳日志背景（注入对话时拼接上下文） */
+    getContext: (id: string) =>
+      ipcRenderer.invoke('handoff:get-context', { id }),
+    /** 标记为已注入对话（记录会话归属） */
+    markInjected: (id: string, conversationId: string) =>
+      ipcRenderer.invoke('handoff:mark-injected', { id, conversationId }),
+    /** 标记为已忽略 */
+    markDismissed: (id: string) =>
+      ipcRenderer.invoke('handoff:mark-dismissed', { id }),
+    /** 销账回写：对话处理完成后标记 resolved，附处理摘要 */
+    resolve: (id: string, summary?: string) =>
+      ipcRenderer.invoke('handoff:resolve', { id, summary }),
+    // ── 事件监听 ──
+    /** 新交接事项推送（收件箱徽标实时更新） */
+    onNew: (callback: (data: any) => void) => {
+      ipcRenderer.on('handoff:new', (_event, data) => callback(data));
+    },
+    /** 移除交接事件监听 */
+    removeListeners: () => {
+      ipcRenderer.removeAllListeners('handoff:new');
     },
   },
   aaa: {
