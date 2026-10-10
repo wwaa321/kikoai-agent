@@ -667,45 +667,6 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- ECG 心跳曲线卡（demo 设计语言：live-dot + 网格基线 + 分段波形） -->
-    <div class="ecg-card" v-if="store.wavePoints.length > 0">
-      <div class="ecg-head">
-        <span class="live-dot" :class="{ paused: !store.state.globallyEnabled }"></span>
-        <span>心跳曲线</span>
-        <span class="last">上次心跳 · {{ store.logs.length > 0 ? formatTime(store.logs[0].createdAt) : '—' }}</span>
-      </div>
-      <div class="ecg-body">
-        <svg class="wave-svg" viewBox="0 0 240 40" preserveAspectRatio="none">
-          <!-- 网格基线（border-soft 三条横线） -->
-          <line class="ecg-grid-line" x1="0" y1="10" x2="240" y2="10" />
-          <line class="ecg-grid-line" x1="0" y1="20" x2="240" y2="20" />
-          <line class="ecg-grid-line" x1="0" y1="30" x2="240" y2="30" />
-          <!-- 休眠区段（ghost 灰） -->
-          <polyline
-            :points="store.wavePoints
-              .filter(p => p.phase === 'sleeping')
-              .map((p, i, arr) => `${(i / Math.max(arr.length - 1, 1)) * 240},${40 - p.value * 40}`)
-              .join(' ')"
-            fill="none" class="wave-ghost" stroke-width="1"
-          />
-          <!-- 思考区段（info 蓝） -->
-          <polyline
-            :points="store.wavePoints
-              .filter(p => p.phase === 'thinking')
-              .map((p, i, arr) => `${(i / Math.max(arr.length - 1, 1)) * 240},${40 - p.value * 40}`)
-              .join(' ')"
-            fill="none" class="wave-thinking" stroke-width="1.5"
-          />
-          <!-- 全段波形（accent） -->
-          <polyline
-            :points="store.wavePoints.map((p, i) => `${(i / Math.max(store.wavePoints.length - 1, 1)) * 240},${40 - p.value * 40}`).join(' ')"
-            fill="none" class="wave-all" stroke-width="1.5"
-          />
-        </svg>
-        <span class="ecg-label">{{ phaseLabel }} · {{ store.state.globalExecMode === 'stationed' ? '驻守模式' : '外出模式' }}</span>
-      </div>
-    </div>
-
     <!-- 标签页 -->
     <div class="tab-bar">
       <button
@@ -721,6 +682,45 @@ onMounted(async () => {
 
     <!-- ═══════ 概览面板 ═══════ -->
     <div v-if="activeTab === 'overview'" class="tab-content">
+      <!-- ECG 心跳曲线卡（demo 设计语言：live-dot + 网格基线 + 分段波形）：
+           归属概览面板——曲线是运行状态的一部分，不应在规则/日志/心智 tab 下常驻 -->
+      <div class="ecg-card" v-if="store.wavePoints.length > 0">
+        <div class="ecg-head">
+          <span class="live-dot" :class="{ paused: !store.state.globallyEnabled }"></span>
+          <span>心跳曲线</span>
+          <span class="last">上次心跳 · {{ store.logs.length > 0 ? formatTime(store.logs[0].createdAt) : '—' }}</span>
+        </div>
+        <div class="ecg-body">
+          <svg class="wave-svg" viewBox="0 0 240 40" preserveAspectRatio="none">
+            <!-- 网格基线（border-soft 三条横线） -->
+            <line class="ecg-grid-line" x1="0" y1="10" x2="240" y2="10" />
+            <line class="ecg-grid-line" x1="0" y1="20" x2="240" y2="20" />
+            <line class="ecg-grid-line" x1="0" y1="30" x2="240" y2="30" />
+            <!-- 休眠区段（ghost 灰） -->
+            <polyline
+              :points="store.wavePoints
+                .filter(p => p.phase === 'sleeping')
+                .map((p, i, arr) => `${(i / Math.max(arr.length - 1, 1)) * 240},${40 - p.value * 40}`)
+                .join(' ')"
+              fill="none" class="wave-ghost" stroke-width="1"
+            />
+            <!-- 思考区段（info 蓝） -->
+            <polyline
+              :points="store.wavePoints
+                .filter(p => p.phase === 'thinking')
+                .map((p, i, arr) => `${(i / Math.max(arr.length - 1, 1)) * 240},${40 - p.value * 40}`)
+                .join(' ')"
+              fill="none" class="wave-thinking" stroke-width="1.5"
+            />
+            <!-- 全段波形（accent） -->
+            <polyline
+              :points="store.wavePoints.map((p, i) => `${(i / Math.max(store.wavePoints.length - 1, 1)) * 240},${40 - p.value * 40}`).join(' ')"
+              fill="none" class="wave-all" stroke-width="1.5"
+            />
+          </svg>
+          <span class="ecg-label">{{ phaseLabel }} · {{ store.state.globalExecMode === 'stationed' ? '驻守模式' : '外出模式' }}</span>
+        </div>
+      </div>
       <!-- 状态卡片 + 最近摘要 -->
       <div class="overview-top">
         <!-- 生命体征状态卡片（挂全局 .card 底座） -->
