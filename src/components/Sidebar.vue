@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, watch, nextTick, type Component 
 import { useUserStore } from '../store/user';
 import { useExpressionStore, EXPRESSIONS, type SystemState, type EmotionState } from '../store/expression';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
+import { useHeartbeatStore } from '../tools/heartbeat/HeartbeatStore';
 import { resolveIcon } from '../toolbox/icon-resolver';
 import ActivationModal from './ActivationModal.vue';
 import {
@@ -19,6 +20,7 @@ import {
 const userStore = useUserStore();
 const expressionStore = useExpressionStore();
 const toolboxStore = useToolboxStore();
+const heartbeatStore = useHeartbeatStore();
 const showActivationModal = ref(false);
 
 const props = withDefaults(defineProps<{
@@ -84,6 +86,20 @@ const extensionMenuItems = computed<MenuItem[]>(() => {
     label: entry.label,
     badge: entry.badge,
   }));
+});
+
+/** 心跳三态判定（侧栏呼吸点数据源，阶段4 已接通）：
+ *  - off：调度停（全局关，或无启用规则——只开全局但无规则时调度器
+ *    无事可做，不点亮以免误导）
+ *  - idle：调度运行中、Agent 待命（sleeping，等待下次触发）
+ *  - active：Agent 执行中（thinking）——主进程在执行起止时推送 phase，
+ *    经 App 层常驻监听写入 store，此处被动消费即可，零额外监听
+ *  开关/规则增删/阶段流转均经 Pinia 响应式自动联动 */
+const heartbeatStatus = computed<'off' | 'idle' | 'active'>(() => {
+  if (!heartbeatStore.state.globallyEnabled || heartbeatStore.enabledRules.length === 0) {
+    return 'off';
+  }
+  return heartbeatStore.isExecuting ? 'active' : 'idle';
 });
 
 const activeItem = ref('chat');
@@ -219,6 +235,11 @@ onMounted(async () => {
   
   await userStore.checkStatus();
 
+  // 心跳指示器数据源：主动拉取初始快照（推送监听已在 App 层常驻注册，
+  // 此处补冷启动快照即可，store 内部已做异常捕获，失败仅指示器保持熄灭）
+  await heartbeatStore.loadState();
+  await heartbeatStore.loadRules();
+
   // 监听系统状态更新
   window.electron.emotion.onSystemStateUpdate((data) => {
     expressionStore.setSystemState(data.state as SystemState);
@@ -274,8 +295,13 @@ onUnmounted(() => {
         @click="selectItem(item.id)"
         :title="item.label"
       >
-        <!-- 心跳运行指示（呼吸圆点）：badge 由心跳工具联动填充（阶段4 接通数据源） -->
-        <span class="pulse-dot" v-if="item.id === 'heartbeat' && item.badge"></span>
+        <!-- 心跳运行指示（呼吸圆点）：三态 off/idle/active（阶段4 已接通），
+             与计数 badge 解耦——badge 语义归还给计数专用 -->
+        <span
+          class="pulse-dot"
+          :class="{ active: heartbeatStatus === 'active' }"
+          v-if="item.id === 'heartbeat' && heartbeatStatus !== 'off'"
+        ></span>
         <component :is="item.icon" :size="16" :stroke-width="1.6" class="icon-svg" />
         <span class="icon-label" v-if="expanded">{{ item.label }}</span>
         <!-- 计数 badge：展开态推右，收缩态吸附右上角 -->
@@ -300,7 +326,11 @@ onUnmounted(() => {
           @click="selectItem(item.id)"
           :title="item.label"
         >
-          <span class="pulse-dot" v-if="item.id === 'heartbeat' && item.badge"></span>
+          <span
+            class="pulse-dot"
+            :class="{ active: heartbeatStatus === 'active' }"
+            v-if="item.id === 'heartbeat' && heartbeatStatus !== 'off'"
+          ></span>
           <component :is="item.icon" :size="16" :stroke-width="1.6" class="icon-svg" />
           <span class="icon-label" v-if="expanded">{{ item.label }}</span>
           <span class="rail-badge" v-if="item.badge">{{ item.badge }}</span>
@@ -684,23 +714,45 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
-/* ========== 心跳呼吸指示（pulse-dot） ========== */
+/* ========== 心跳呼吸指示（pulse-dot） ==========
+   位置语言与 rail-badge 一致：收缩态吸附条目右上角（类似 Dock 运行指示，
+   不挤占 52px 居中布局）；展开态转 static 推到行尾垂直居中 */
 .pulse-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
+  /* 光晕颜色经变量驱动，active 态只需覆盖变量即可整体变色 */
+  --pulse-color: var(--success-rgb);
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--ok);
-  margin-right: 4px;
-  animation: pulseDot 2s ease-in-out infinite;
+  animation: pulseDot 3s ease-in-out infinite;
+}
+
+/* 活动态（Agent 执行中）：强调色 + 呼吸加速，与待命态一眼可辨 */
+.pulse-dot.active {
+  --pulse-color: var(--accent-rgb);
+  background: var(--accent);
+  animation-duration: 0.8s;
+}
+
+/* 展开态：推到行尾（与 rail-badge 展开态同款位置语言）。
+   注意 pulse-dot 在 DOM 中位于 icon 之前（badge 是末位），
+   margin-left:auto 会吃掉左侧空间把自身推右、却把 icon/label 挤到身后——
+   必须配合 order 提到末尾才能实现"行首图标 + 行尾绿点" */
+.left-rail.expanded .pulse-dot {
+  position: static;
+  margin-left: auto;
+  order: 3;
 }
 
 @keyframes pulseDot {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(var(--success-rgb), 0.35);
+    box-shadow: 0 0 0 0 rgba(var(--pulse-color), 0.35);
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(var(--success-rgb), 0);
+    box-shadow: 0 0 0 4px rgba(var(--pulse-color), 0);
   }
 }
 
