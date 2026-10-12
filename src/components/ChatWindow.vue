@@ -312,6 +312,27 @@ function renderHITLDetail(detail: HITLDetail): string {
   return html;
 }
 
+// ===== 交接详情 Drawer markdown 渲染（复用 renderHITLDetail 同构模式）=====
+// Agent 的 content / heartbeatThinking 均为 markdown 输出，纯文本展示会暴露语法符号。
+// Drawer 单次只展示一条交接的两段文本，缓存上限 8 足够（关闭 Drawer 时可整体丢弃）。
+const handoffDetailRenderCache = new Map<string, string>();
+
+/**
+ * 渲染交接详情文本为 markdown HTML。
+ * 安全：复用消息正文的 md 实例（html:false 禁用原始 HTML 注入，XSS 防护同级），
+ * 自定义 fence / link / code_inline 规则自动生效（代码块带语言标签+复制按钮）。
+ */
+function renderHandoffMarkdown(text: string): string {
+  const hit = handoffDetailRenderCache.get(text);
+  if (hit) return hit;
+  const html = md.render(text);
+  if (handoffDetailRenderCache.size >= 8) {
+    handoffDetailRenderCache.clear();
+  }
+  handoffDetailRenderCache.set(text, html);
+  return html;
+}
+
 // ===== 流式 chunk rAF 合并（性能优化） =====
 // 背景：llm-chunk 高频到达（每个 chunk 都触发响应式更新 → 整条消息重新 markdown 渲染），
 // O(n²) 开销随回复变长线性恶化。策略：chunk 先累积到缓冲区，每帧（requestAnimationFrame）
@@ -540,6 +561,14 @@ const handoffPopoverStyle = ref<Record<string, string>>({});
  * DB 状态延迟到实际发送才流转，取消 chip 可无损退回收件箱。
  */
 const pendingHandoffInjection = ref<{ id: string; title: string; text: string } | null>(null);
+/** 交接详情 Drawer 开关（右侧滑动面板，模式同笔记选择侧边栏） */
+const showHandoffDrawer = ref(false);
+/** Drawer 当前详情：get-context 返回的完整数据（content 全文 + 心跳思考证据） */
+const handoffDetail = ref<{ item: any; heartbeatThinking: string | null } | null>(null);
+/** 心跳思考证据折叠态（默认收起，避免长思考内容喧宾夺主） */
+const handoffThinkingExpanded = ref(false);
+/** 详情拉取中（防重复点击，加载态展示） */
+const handoffDetailLoading = ref(false);
 
 /** 刷新收件箱待处理数量（徽标数据源，静默降级不打断主流程） */
 async function refreshHandoffCount(): Promise<void> {
@@ -633,6 +662,57 @@ async function dismissHandoffItem(id: string): Promise<void> {
   } catch (err: any) {
     console.error('忽略交接事项失败:', err);
   }
+}
+
+/**
+ * 打开交接详情 Drawer：拉取完整上下文（content 全文 + 心跳思考证据）。
+ * 解决 popover 仅显示标题、看不到完整交接内容的体验缺口。
+ */
+async function openHandoffDetail(item: any): Promise<void> {
+  if (handoffDetailLoading.value) return; // 加载中防重复点击
+  handoffDetailLoading.value = true;
+  showHandoffPopover.value = false; // 切换到详情视图，关闭 popover
+  try {
+    const res = await window.electron.handoff.getContext(item.id);
+    if (!res.success || !res.item) {
+      showNotification('获取交接详情失败: ' + (res.error || ''), 'error');
+      return;
+    }
+    handoffDetail.value = { item: res.item, heartbeatThinking: res.heartbeatThinking ?? null };
+    handoffThinkingExpanded.value = false; // 每次打开重置折叠态
+    showHandoffDrawer.value = true;
+  } catch (err: any) {
+    showNotification('获取交接详情失败: ' + err.message, 'error');
+  } finally {
+    handoffDetailLoading.value = false;
+  }
+}
+
+/** 关闭详情 Drawer（纯查看行为，无任何状态副作用） */
+function closeHandoffDrawer(): void {
+  showHandoffDrawer.value = false;
+  handoffDetail.value = null;
+}
+
+/** Drawer 内接续处理：先关 Drawer 再复用 popover 的注入逻辑（chip 挂载输入框） */
+async function injectHandoffFromDrawer(): Promise<void> {
+  if (!handoffDetail.value) return;
+  const target = handoffDetail.value.item;
+  closeHandoffDrawer();
+  await injectHandoffItem(target);
+}
+
+/** Drawer 内忽略：先关 Drawer 再复用 popover 的忽略逻辑（dismissed 销账） */
+async function dismissHandoffFromDrawer(): Promise<void> {
+  if (!handoffDetail.value) return;
+  const id = handoffDetail.value.item.id;
+  closeHandoffDrawer();
+  await dismissHandoffItem(id);
+}
+
+/** 切换心跳思考证据折叠态 */
+function toggleHandoffThinking(): void {
+  handoffThinkingExpanded.value = !handoffThinkingExpanded.value;
 }
 
 /** 取消待注入的交接（chip 移除：条目无损退回收件箱） */
@@ -2775,16 +2855,20 @@ function toggleAgentSteps(msg: Message) {
           <Teleport to="body">
             <div v-if="showHandoffPopover" class="mcp-popover handoff-popover" :style="handoffPopoverStyle">
               <div class="mcp-popover-title">Agent 交接收件箱</div>
-              <div class="mcp-popover-sub">点击「接续处理」将事项背景（含心跳日志）随下一条消息注入对话</div>
+              <div class="mcp-popover-sub">点击条目查看详情与心跳思考，或「接续处理」将背景随下一条消息注入对话</div>
               <div class="mcp-popover-list">
                 <div v-if="handoffItems.length === 0" class="handoff-empty">暂无待处理交接事项</div>
                 <div v-for="item in handoffItems" :key="item.id" class="handoff-item">
-                  <div class="handoff-item-head">
-                    <span class="handoff-type-tag" :class="{ ask: item.type === 'ask' }">{{ item.type === 'ask' ? '需确认' : '通知' }}</span>
-                    <span class="handoff-item-title" :title="item.title">{{ item.title }}</span>
-                  </div>
-                  <div class="handoff-item-meta">
-                    <span v-if="item.ruleName">{{ item.ruleName }}</span><span v-if="item.ruleName"> · </span>{{ formatHandoffTime(item.createdAt) }}
+                  <!-- 标题区可点击：打开右侧详情 Drawer（content 全文 + 思考证据） -->
+                  <div class="handoff-item-main" :class="{ loading: handoffDetailLoading }" title="点击查看详情" @click="openHandoffDetail(item)">
+                    <div class="handoff-item-head">
+                      <span class="handoff-type-tag" :class="{ ask: item.type === 'ask' }">{{ item.type === 'ask' ? '需确认' : '通知' }}</span>
+                      <span class="handoff-item-title" :title="item.title">{{ item.title }}</span>
+                      <svg class="handoff-item-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </div>
+                    <div class="handoff-item-meta">
+                      <span v-if="item.ruleName">{{ item.ruleName }}</span><span v-if="item.ruleName"> · </span>{{ formatHandoffTime(item.createdAt) }}
+                    </div>
                   </div>
                   <div class="handoff-item-actions">
                     <button class="handoff-btn handoff-btn-primary" @click="injectHandoffItem(item)">接续处理</button>
@@ -2922,6 +3006,54 @@ function toggleAgentSteps(msg: Message) {
           <span class="selected-note-info">当前: {{ selectedNoteTitle }}</span>
           <button class="btn-deselect" @click="deselectConversationNote">取消选择</button>
         </div>
+      </div>
+    </div>
+
+    <!-- 交接详情 Drawer：右侧滑动面板（模式同笔记选择侧边栏），查看交接全文 + 心跳思考证据 -->
+    <div v-if="showHandoffDrawer" class="handoff-drawer-overlay" @click.self="closeHandoffDrawer">
+      <div class="handoff-drawer">
+        <template v-if="handoffDetail">
+          <!-- 头部：类型标签 + 标题 + 关闭 -->
+          <div class="handoff-drawer-header">
+            <span class="handoff-type-tag" :class="{ ask: handoffDetail.item.type === 'ask' }">
+              {{ handoffDetail.item.type === 'ask' ? '需确认' : '通知' }}
+            </span>
+            <h3 class="handoff-drawer-title" :title="handoffDetail.item.title">{{ handoffDetail.item.title }}</h3>
+            <button class="handoff-drawer-close" @click="closeHandoffDrawer" title="关闭">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <!-- meta 行：来源规则 + 完整时间（详情页用确切时间，区别于 popover 的相对化时间） -->
+          <div class="handoff-drawer-meta">
+            <span v-if="handoffDetail.item.ruleName">来源: 心跳规则「{{ handoffDetail.item.ruleName }}」</span>
+            <span>{{ new Date(handoffDetail.item.createdAt).toLocaleString('zh-CN') }}</span>
+          </div>
+          <!-- 滚动正文区：事项全文 + 建议操作 + 思考证据 -->
+          <div class="handoff-drawer-body">
+            <!-- 事项全文：markdown 渲染（Agent 输出 md 语法，复用消息正文渲染管线） -->
+            <div class="handoff-drawer-content markdown-body" v-html="renderHandoffMarkdown(handoffDetail.item.content)"></div>
+            <!-- Agent 建议的操作 -->
+            <div v-if="Array.isArray(handoffDetail.item.suggestedActions) && handoffDetail.item.suggestedActions.length > 0" class="handoff-drawer-section">
+              <div class="handoff-drawer-section-title">Agent 建议的操作</div>
+              <ul class="handoff-drawer-actions-list">
+                <li v-for="(action, i) in handoffDetail.item.suggestedActions" :key="i">{{ action }}</li>
+              </ul>
+            </div>
+            <!-- 心跳思考证据：可折叠区块（默认收起，长内容不喧宾夺主）；markdown 渲染 -->
+            <div v-if="handoffDetail.heartbeatThinking" class="handoff-drawer-section">
+              <button class="handoff-drawer-collapse" @click="toggleHandoffThinking">
+                <svg class="handoff-collapse-icon" :class="{ expanded: handoffThinkingExpanded }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                Agent 思考过程（同规则最近一次心跳）
+              </button>
+              <div v-if="handoffThinkingExpanded" class="handoff-drawer-thinking markdown-body" v-html="renderHandoffMarkdown(handoffDetail.heartbeatThinking)"></div>
+            </div>
+          </div>
+          <!-- 底部操作条：与 popover 操作语义一致（复用同一套销账/注入逻辑） -->
+          <div class="handoff-drawer-footer">
+            <button class="handoff-btn" @click="dismissHandoffFromDrawer">忽略</button>
+            <button class="handoff-btn handoff-btn-primary" @click="injectHandoffFromDrawer">接续处理</button>
+          </div>
+        </template>
       </div>
     </div>
 
@@ -4208,6 +4340,200 @@ function toggleAgentSteps(msg: Message) {
 /* 交接 chip：dot 用 warning 色与笔记(accent)/MCP(success) 区分 */
 .handoff-chip .dot {
   background: var(--warning);
+}
+
+/* popover 条目标题区：可点击打开详情 Drawer（chevron 右指暗示） */
+.handoff-item-main {
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background 0.12s;
+}
+
+.handoff-item-main.loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.handoff-item-chevron {
+  flex: none;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.handoff-item:hover .handoff-item-chevron {
+  opacity: 1;
+}
+
+/* ===== 交接详情 Drawer（右侧滑动面板，模式复用笔记选择侧边栏） ===== */
+
+/* 全屏遮罩 + 右侧对齐（与 note-sidebar-overlay 同构） */
+.handoff-drawer-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(0, 0, 0, 0.3);
+  z-index: var(--z-modal);
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 面板：420px（比笔记面板 320px 宽，承载长文阅读）+ 右滑入场动画（keyframes 复用 slideInRight） */
+.handoff-drawer {
+  width: 420px;
+  height: 100%;
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding-top: 48px;
+  animation: slideInRight 0.2s ease;
+}
+
+/* 头部：类型标签 + 单行截断标题 + 关闭按钮 */
+.handoff-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.handoff-drawer-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.handoff-drawer-close {
+  flex: none;
+  background: none;
+  border: none;
+  color: var(--text-2);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: inline-flex;
+}
+
+.handoff-drawer-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* meta 行：来源规则 + 完整时间 */
+.handoff-drawer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  border-bottom: 1px solid var(--border);
+}
+
+/* 滚动正文区 */
+.handoff-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* 事项全文：markdown 渲染容器（p/ul/code 等元素样式由 ::deep(.markdown-body) 接管） */
+.handoff-drawer-content {
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--text);
+}
+
+/* 分节容器（建议操作 / 思考证据） */
+.handoff-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.handoff-drawer-section-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* 建议操作列表 */
+.handoff-drawer-actions-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+
+.handoff-drawer-actions-list li::marker {
+  color: var(--accent);
+}
+
+/* 思考证据折叠开关（chevron 展开时旋转 90°） */
+.handoff-drawer-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-2);
+  font-family: inherit;
+}
+
+.handoff-drawer-collapse:hover {
+  color: var(--text);
+}
+
+.handoff-collapse-icon {
+  flex: none;
+  transition: transform 0.15s;
+}
+
+.handoff-collapse-icon.expanded {
+  transform: rotate(90deg);
+}
+
+/* 思考证据内容：弱化底色区分正文 + 限高独立滚动（防超长思考撑爆面板）；markdown 渲染 */
+.handoff-drawer-thinking {
+  background: var(--chip-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-2);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+/* 底部操作条：主操作靠右（详情页阅读后的决策动线） */
+.handoff-drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
 }
 
 /* kbd 快捷提示行（规范 5.3 键帽语言） */
