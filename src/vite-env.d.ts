@@ -288,7 +288,19 @@ declare global {
         toggleAlwaysOnTop: () => Promise<boolean>;
       };
       emotion: {
-        onEmotionUpdate: (callback: (data: { emotion: string; timestamp: number }) => void) => void;
+        /**
+         * 监听情绪/表情更新
+         * - 预设情绪模式：emotion 为预设情绪类型
+         * - 自定义表情模式：customText 为自定义文本（Emoji/颜文字），
+         *   可选携带 animation（动画类型）与 duration（持续时间 ms）
+         */
+        onEmotionUpdate: (callback: (data: {
+          emotion?: string;
+          customText?: string;
+          animation?: string;
+          duration?: number;
+          timestamp: number;
+        }) => void) => void;
         onSystemStateUpdate: (callback: (data: { state: string; timestamp: number }) => void) => void;
         removeListener: (channel: string) => void;
       };

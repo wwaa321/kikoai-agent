@@ -173,15 +173,37 @@ const EMOTION_DURATION = 5000;
 // 进入 sleeping 状态的超时时间（5 分钟）
 const SLEEP_TIMEOUT = 5 * 60 * 1000;
 
+// 自定义表情定义（Agent 通过 express_emotion 的 custom_text 模式触发）
+export interface CustomExpression {
+  text: string;
+  animation: string;
+}
+
+// 自定义表情允许的动画白名单（与 agent-tools.ts 的 VALID_EMOTION_ANIMATIONS 保持一致，
+// 渲染端二次校验形成纵深防御）
+const VALID_CUSTOM_ANIMATIONS = ['bounce', 'shake', 'float', 'pulse', 'breathe'];
+
+// 自定义表情持续时间范围（ms），超范围钳制到边界
+const MIN_CUSTOM_DURATION = 1000;
+const MAX_CUSTOM_DURATION = 15000;
+const DEFAULT_CUSTOM_DURATION = 5000;
+
+// activeExpression 返回的特殊 ID：表示当前正在显示 Agent 自定义表情
+export const CUSTOM_EXPRESSION_ID = '__custom__';
+
 // 全局状态（模块级别，跨组件共享）
 const systemState = ref<SystemState>('idle');
 const currentEmotion = ref<EmotionState>(null);
+// 当前自定义表情（优先级最高，到期后自动清空回落到情绪/系统状态）
+const customExpression = ref<CustomExpression | null>(null);
 let emotionTimer: ReturnType<typeof setTimeout> | null = null;
+let customTimer: ReturnType<typeof setTimeout> | null = null;
 let sleepTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function useExpressionStore() {
-  // 最终显示的表情 ID（情绪优先）
+  // 最终显示的表情 ID（自定义表情 > 情绪 > 系统状态）
   const activeExpression = computed(() => {
+    if (customExpression.value) return CUSTOM_EXPRESSION_ID;
     if (currentEmotion.value) {
       if (currentEmotion.value === 'sleepy') return 'sleepy_emotion';
       return currentEmotion.value;
@@ -202,6 +224,8 @@ export function useExpressionStore() {
       clearTimeout(emotionTimer);
       emotionTimer = null;
     }
+    // 情绪与自定义表情互斥：表达预设情绪时清除自定义表情
+    clearCustomExpression();
 
     currentEmotion.value = emotion;
 
@@ -212,6 +236,48 @@ export function useExpressionStore() {
         emotionTimer = null;
       }, EMOTION_DURATION);
     }
+  }
+
+  // 清除自定义表情状态与计时器
+  function clearCustomExpression() {
+    if (customTimer) {
+      clearTimeout(customTimer);
+      customTimer = null;
+    }
+    customExpression.value = null;
+  }
+
+  // 设置自定义表情（Agent 通过 IPC 触发，带自动超时恢复）
+  function setCustomExpression(text: string, animation?: string, duration?: number) {
+    // 参数防御：文本为空则不显示，直接忽略
+    if (!text || text.trim().length === 0) return;
+
+    // 动画白名单二次校验：非法值回退默认 bounce
+    const anim = VALID_CUSTOM_ANIMATIONS.includes(animation as string)
+      ? (animation as string)
+      : 'bounce';
+
+    // 时长钳制到安全范围
+    let dur = DEFAULT_CUSTOM_DURATION;
+    if (typeof duration === 'number' && Number.isFinite(duration)) {
+      dur = Math.min(MAX_CUSTOM_DURATION, Math.max(MIN_CUSTOM_DURATION, Math.round(duration)));
+    }
+
+    // 自定义表情与预设情绪互斥：显示自定义表情时清除情绪状态
+    setEmotion(null);
+
+    if (customTimer) {
+      clearTimeout(customTimer);
+      customTimer = null;
+    }
+
+    customExpression.value = { text: text.trim(), animation: anim };
+
+    // 自定义表情自动消退，回落到系统状态
+    customTimer = setTimeout(() => {
+      customExpression.value = null;
+      customTimer = null;
+    }, dur);
   }
 
   // 重置为空闲
@@ -247,9 +313,12 @@ export function useExpressionStore() {
   return {
     systemState: computed(() => systemState.value),
     currentEmotion: computed(() => currentEmotion.value),
+    // 当前自定义表情（null 表示无）
+    customExpression: computed(() => customExpression.value),
     activeExpression,
     setSystemState,
     setEmotion,
+    setCustomExpression,
     resetToIdle,
     wakeUp,
   };

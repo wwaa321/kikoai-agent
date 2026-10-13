@@ -989,13 +989,28 @@ const VALID_EMOTIONS = [
   'shocked', 'sleepy',
 ];
 
+// 自定义表情允许的动画类型白名单（与渲染端 expression.ts 的动画保持一致）
+const VALID_EMOTION_ANIMATIONS = ['bounce', 'shake', 'float', 'pulse', 'breathe'];
+
+// 自定义表情文本长度上限（侧边栏显示区域有限，防止超长文本破坏 UI）
+const MAX_CUSTOM_TEXT_LENGTH = 20;
+
+// 自定义表情持续时间范围（毫秒）
+const MIN_CUSTOM_DURATION = 1000;
+const MAX_CUSTOM_DURATION = 15000;
+const DEFAULT_CUSTOM_DURATION = 5000;
+
 const expressEmotionTool: AgentTool = {
   definition: {
     type: 'function',
     function: {
       name: 'express_emotion',
       description: `表达当前情绪状态，在侧边栏显示对应的颜文字表情。可用于增强交互的拟人感和情感表达。
-可用情绪类型：
+有两种表达方式（emotion 与 custom_text 二选一，同时提供时以 custom_text 为准）：
+1. 预设情绪：通过 emotion 参数指定预设类型，映射到固定颜文字
+2. 自定义表情：通过 custom_text 参数直接指定表情文本（Emoji 或颜文字，如 "🎉"、"( ˶ˆᗜˆ˵ )"），适合预设类型无法覆盖的细腻情感
+
+可用预设情绪类型：
 - happy: 开心、满意、愉快时使用
 - excited: 兴奋、激动、期待时使用
 - confident: 自信、确定、胸有成竹时使用
@@ -1016,6 +1031,7 @@ const expressEmotionTool: AgentTool = {
 6. 当传达坏消息时，可以表达 sad
 7. 当需要强调重要性或表达不满时，可以表达 serious
 8. 当遇到意外情况时，可以表达 shocked
+9. 当预设情绪不足以表达时（如庆祝、无奈、得意等），使用 custom_text 自定义表情
 不要过度使用，仅在情绪表达能增强交互体验时调用。`,
       parameters: {
         type: 'object',
@@ -1023,19 +1039,60 @@ const expressEmotionTool: AgentTool = {
           emotion: {
             type: 'string',
             enum: VALID_EMOTIONS,
-            description: '要表达的情绪类型',
+            description: '要表达的预设情绪类型（与 custom_text 二选一）',
+          },
+          custom_text: {
+            type: 'string',
+            description: `自定义表情文本（Emoji 或颜文字，与 emotion 二选一）。限制：不超过 ${MAX_CUSTOM_TEXT_LENGTH} 个字符。适合预设类型无法覆盖的情感，如庆祝 (≧▽≦)/、无奈 ╮(╯_╰)╭、得意 (￣▽￣) 等`,
+          },
+          animation: {
+            type: 'string',
+            enum: VALID_EMOTION_ANIMATIONS,
+            description: '自定义表情的动画效果（仅 custom_text 模式生效，可选）：bounce 弹跳（默认，适合开心/庆祝）、shake 摇晃（适合震惊/否定）、float 漂浮（适合得意/轻松）、pulse 脉冲（适合强调）、breathe 呼吸（适合平静）',
+          },
+          duration: {
+            type: 'number',
+            description: `自定义表情持续时间（毫秒，仅 custom_text 模式生效，可选），范围 ${MIN_CUSTOM_DURATION}-${MAX_CUSTOM_DURATION}，默认 ${DEFAULT_CUSTOM_DURATION}`,
           },
           reason: {
             type: 'string',
             description: '表达该情绪的简短原因（可选，用于调试日志）',
           },
         },
-        required: ['emotion'],
       },
     },
   },
   execute: async (args) => {
+    // ---- 自定义表情模式（custom_text 优先）----
+    if (typeof args.custom_text === 'string' && args.custom_text.trim().length > 0) {
+      const text = args.custom_text.trim();
+
+      // 校验长度：超长直接报错让 LLM 重试，而非截断（截断可能切坏 Emoji ZWJ 序列导致显示乱码）
+      if (text.length > MAX_CUSTOM_TEXT_LENGTH) {
+        return `自定义表情文本过长（${text.length} 字符，上限 ${MAX_CUSTOM_TEXT_LENGTH}）。请提供更简短的表情文本。`;
+      }
+
+      // 动画白名单校验：非法值回退默认 bounce（低风险参数，宽容处理避免浪费一轮工具调用）
+      const animation = VALID_EMOTION_ANIMATIONS.includes(args.animation)
+        ? args.animation
+        : 'bounce';
+
+      // 时长钳制：超出范围时钳制到边界值（低风险参数，宽容处理）
+      let duration = DEFAULT_CUSTOM_DURATION;
+      if (typeof args.duration === 'number' && Number.isFinite(args.duration)) {
+        duration = Math.min(MAX_CUSTOM_DURATION, Math.max(MIN_CUSTOM_DURATION, Math.round(args.duration)));
+      }
+
+      // 返回 JSON 标记，由 Agent Loop 拦截解析并通过 IPC 通知渲染进程
+      return `__EMOTION_CUSTOM__:${JSON.stringify({ text, animation, duration })}`;
+    }
+
+    // ---- 预设情绪模式 ----
     if (!VALID_EMOTIONS.includes(args.emotion)) {
+      // 两种模式都未提供有效参数时，给出完整的引导提示
+      if (!args.emotion) {
+        return `请提供 emotion（预设情绪）或 custom_text（自定义表情文本）参数之一。可用情绪类型: ${VALID_EMOTIONS.join(', ')}`;
+      }
       return `未知的情绪类型: ${args.emotion}。可用类型: ${VALID_EMOTIONS.join(', ')}`;
     }
     // 返回特殊标记，由 Agent Loop 拦截并通过 IPC 通知渲染进程

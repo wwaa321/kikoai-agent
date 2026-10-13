@@ -249,7 +249,20 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('config:get-status'),
   },
   emotion: {
-    onEmotionUpdate: (callback: (data: { emotion: string; timestamp: number }) => void) =>
+    /**
+     * 监听情绪/表情更新
+     * - 预设情绪模式：data.emotion 为预设情绪类型（happy/excited/...）
+     * - 自定义表情模式：data.customText 为自定义文本（Emoji/颜文字），
+     *   可选携带 animation（动画类型）与 duration（持续时间 ms）
+     * 两种模式共用同一 IPC 通道，渲染端根据字段 presence 区分
+     */
+    onEmotionUpdate: (callback: (data: {
+      emotion?: string;
+      customText?: string;
+      animation?: string;
+      duration?: number;
+      timestamp: number;
+    }) => void) =>
       ipcRenderer.on('emotion-update', (_event, data) => callback(data)),
     onSystemStateUpdate: (callback: (data: { state: string; timestamp: number }) => void) =>
       ipcRenderer.on('system-state-update', (_event, data) => callback(data)),

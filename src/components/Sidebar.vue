@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, type Component } from 'vue';
 import { useUserStore } from '../store/user';
-import { useExpressionStore, EXPRESSIONS, type SystemState, type EmotionState } from '../store/expression';
+import { useExpressionStore, EXPRESSIONS, CUSTOM_EXPRESSION_ID, type SystemState, type EmotionState } from '../store/expression';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
 import { useHeartbeatStore } from '../tools/heartbeat/HeartbeatStore';
 import { resolveIcon } from '../toolbox/icon-resolver';
@@ -216,6 +216,17 @@ function stopFrameAnimation() {
 
 // 监听表情变化，驱动帧动画
 watch(() => expressionStore.activeExpression.value, (newExpr) => {
+  // 自定义表情：不走帧动画引擎（EXPRESSIONS 表中没有对应定义），
+  // 直接显示文本并应用单一动画，到期后由 store 清空状态自然回落
+  if (newExpr === CUSTOM_EXPRESSION_ID) {
+    stopFrameAnimation();
+    const custom = expressionStore.customExpression.value;
+    if (custom) {
+      currentFrame.value = custom.text;
+      expressionAnimation.value = `anim-${custom.animation}`;
+    }
+    return;
+  }
   startFrameAnimation(newExpr);
 });
 
@@ -245,9 +256,15 @@ onMounted(async () => {
     expressionStore.setSystemState(data.state as SystemState);
   });
 
-  // 监听情绪更新
+  // 监听情绪更新（预设情绪 / 自定义表情两种模式共用同一通道，按字段 presence 区分）
   window.electron.emotion.onEmotionUpdate((data) => {
-    expressionStore.setEmotion(data.emotion as EmotionState);
+    if (data.customText) {
+      // 自定义表情模式：Agent 指定的 Emoji/颜文字文本，可选携带动画与时长
+      expressionStore.setCustomExpression(data.customText, data.animation, data.duration);
+    } else if (data.emotion) {
+      // 预设情绪模式：映射到固定颜文字
+      expressionStore.setEmotion(data.emotion as EmotionState);
+    }
   });
 
   // 初始化为 idle 表情

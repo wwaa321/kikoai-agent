@@ -1113,6 +1113,33 @@ export class LLMService {
           result = `已表达情绪: ${emotion}`;
         }
 
+        // 拦截自定义表情标记（express_emotion 的 custom_text 模式）：
+        // 标记格式为 __EMOTION_CUSTOM__:{text, animation, duration} 的 JSON
+        if (result.startsWith('__EMOTION_CUSTOM__:')) {
+          const raw = result.replace('__EMOTION_CUSTOM__:', '');
+          try {
+            const payload = JSON.parse(raw) as { text: string; animation: string; duration: number };
+            // 校验必填字段，防止畸形 JSON 导致渲染端异常
+            if (typeof payload.text === 'string' && payload.text.length > 0) {
+              sender.send('emotion-update', {
+                customText: payload.text,
+                animation: payload.animation,
+                duration: payload.duration,
+                timestamp: Date.now(),
+              });
+              console.log(`[Agent]   Custom expression: ${payload.text} (${payload.animation}, ${payload.duration}ms)`);
+              result = `已表达自定义表情: ${payload.text}`;
+            } else {
+              result = `自定义表情数据无效（text 为空），表达式未显示`;
+              console.warn(`[Agent]   Invalid custom expression payload:`, raw);
+            }
+          } catch (parseErr) {
+            // JSON 解析失败：告知 LLM 未成功，便于其重试
+            console.error(`[Agent]   Failed to parse custom expression marker:`, parseErr);
+            result = `自定义表情标记解析失败，表达式未显示`;
+          }
+        }
+
         // 拦截浏览器打开标记：在内置浏览器中打开 URL
         if (result.startsWith('__BROWSER_OPEN__:')) {
           const url = result.replace('__BROWSER_OPEN__:', '');
