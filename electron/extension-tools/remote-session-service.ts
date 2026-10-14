@@ -109,6 +109,22 @@ function getLanIps(): string[] {
   return result;
 }
 
+/**
+ * 挑选主局域网 IP（用于生成配对 URL）。
+ * 过滤常见虚拟网卡段，避免手机扫码连到 VirtualBox/ICS/Docker 虚拟地址：
+ * - 192.168.56.*  VirtualBox Host-Only 默认段
+ * - 192.168.137.* Windows 移动热点/ICS 默认段
+ * - 169.254.*     链路本地地址
+ */
+function pickPrimaryLanIp(): string | null {
+  const ips = getLanIps().filter(ip =>
+    !ip.startsWith('192.168.56.') &&
+    !ip.startsWith('192.168.137.') &&
+    !ip.startsWith('169.254.')
+  );
+  return ips[0] || null;
+}
+
 /** 安全发送 JSON 帧（连接已关闭时静默跳过） */
 function sendSafe(ws: WebSocket, obj: any): void {
   if (ws.readyState === WebSocket.OPEN) {
@@ -155,7 +171,8 @@ function generatePairToken(): { token: string; url: string; expiresAt: number } 
   const expiresAt = Date.now() + PAIR_TOKEN_TTL_MS;
   pairTokens.set(token, { expiresAt });
 
-  const lanIp = getLanIps()[0] || '127.0.0.1';
+  // 配对 URL 用主 IP（过滤虚拟网卡段），手机扫码才能路由到真实局域网
+  const lanIp = pickPrimaryLanIp() || getLanIps()[0] || '127.0.0.1';
   const url = `http://${lanIp}:${currentPort}/?pair=${token}`;
   return { token, url, expiresAt };
 }
@@ -538,9 +555,11 @@ async function startService(db: sqlite3.Database): Promise<{ success: boolean; e
   const port = config?.port || DEFAULT_PORT;
 
   // HTTP 服务：托管联调测试页（单文件页；所有 GET 均返回该页，浏览器可直接打开配对 URL）
+  // 注意：本模块编译后位于 dist-electron/extension-tools/，须两级向上回到应用根再进 electron/remote-web
+  //（与 communication-service 解析 build/icon.ico 的相对层级一致；打包后 app.asar 内结构相同）
   const server = createServer((req, res) => {
     if (req.method === 'GET') {
-      const htmlPath = path.join(__dirname, '../electron/remote-web/index.html');
+      const htmlPath = path.join(__dirname, '../../electron/remote-web/index.html');
       fs.readFile(htmlPath, (err, data) => {
         if (err) {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -729,6 +748,7 @@ export function registerRemoteSessionHandlers(db: sqlite3.Database) {
       isRunning: serviceRunning,
       port: currentPort,
       lanIps: getLanIps(),
+      primaryIp: pickPrimaryLanIp(),
       connectedCount: connections.size,
       onlineDevices,
     };

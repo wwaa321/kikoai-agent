@@ -12,6 +12,7 @@ interface ServiceStatus {
   isRunning: boolean;
   port: number | null;
   lanIps: string[];
+  primaryIp: string | null;
   connectedCount: number;
   onlineDevices: Array<{ deviceId?: string; deviceName?: string; ip: string }>;
 }
@@ -44,6 +45,7 @@ const status = ref<ServiceStatus>({
   isRunning: false,
   port: null,
   lanIps: [],
+  primaryIp: null,
   connectedCount: 0,
   onlineDevices: [],
 });
@@ -354,9 +356,9 @@ onUnmounted(() => {
               <span class="addr-label">WS</span>
               <code class="addr-value">{{ url }}</code>
             </div>
-            <div class="addr-row" v-if="status.lanIps.length">
+            <div class="addr-row" v-if="status.primaryIp || status.lanIps.length">
               <span class="addr-label">页面</span>
-              <code class="addr-value">http://{{ status.lanIps[0] }}:{{ status.port }}/</code>
+              <code class="addr-value">http://{{ status.primaryIp || status.lanIps[0] }}:{{ status.port }}/</code>
             </div>
           </div>
           <p v-else class="addr-hint">未检测到局域网 IPv4 地址（可能仅回环可用）</p>

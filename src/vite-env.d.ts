@@ -429,6 +429,7 @@ declare global {
           isRunning: boolean;
           port: number | null;
           lanIps: string[];
+          primaryIp: string | null;
           connectedCount: number;
           onlineDevices: Array<{ deviceId?: string; deviceName?: string; ip: string }>;
         }>;
