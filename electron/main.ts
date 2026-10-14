@@ -38,6 +38,8 @@ import { registerHeartbeatHandlers, stopHeartbeat } from './extension-tools/hear
 import { handoffAgentTool, registerHandoffHandlers } from './extension-tools/handoff-service';
 import { registerVisionHandlers, visionAgentTools } from './extension-tools/vision-agent-tools';
 import { agentEnhancementTools } from './extension-tools/agent-enhancement-tools';
+// 远程会话服务（WS，远程对话方案 P1）：HTTP+WS+配对认证+频控
+import { registerRemoteSessionHandlers, stopRemoteSessionService } from './extension-tools/remote-session-service';
 import { initAAARuntime } from './aaa-runtime';
 import { initTaskWorkspace } from './task-workspace';
 // MCP 客户端模块（设计方案见 MCP客户端设计方案.md）：连接生命周期 + IPC handlers
@@ -134,6 +136,8 @@ function createWindow() {
 app.on('window-all-closed', () => {
   win = null;
   stopHeartbeat();
+  // 远程会话服务随主窗口关闭停止（释放端口与连接）
+  stopRemoteSessionService();
   if (process.platform !== 'darwin') {
     app.quit();
   }
@@ -340,6 +344,7 @@ app.whenReady().then(async () => {
   registerTodoHandlers(db);
   registerSchedulerHandlers(db);
   registerCommunicationHandlers(db);
+  registerRemoteSessionHandlers(db);
   registerLicenseHandlers(db);
   registerVisionHandlers(db);
 

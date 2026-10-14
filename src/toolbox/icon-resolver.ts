@@ -18,6 +18,7 @@ import {
   Blocks,
   FolderOpen,
   Camera,
+  Smartphone,
 } from 'lucide-vue-next';
 import type { Component } from 'vue';
 
@@ -42,6 +43,7 @@ const ICON_MAP: Record<string, Component> = {
   Blocks,
   FolderOpen,
   Camera,
+  Smartphone,
 };
 
 export function resolveIcon(name: string, fallback: Component = FileText): Component {

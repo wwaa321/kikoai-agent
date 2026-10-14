@@ -3,6 +3,7 @@ import { memoTool } from '../tools/memo';
 import { todolistTool } from '../tools/todolist';
 import { schedulerTool } from '../tools/scheduler';
 import { communicationTool } from '../tools/communication';
+import { remoteSessionTool } from '../tools/remote-session';
 import { browserTool } from '../tools/browser';
 import { noteVaultTool } from '../tools/note-vault';
 import { quickCommandTool } from '../tools/quick-commands';
@@ -22,6 +23,7 @@ export function registerAllTools() {
     todolistTool,
     schedulerTool,
     communicationTool,
+    remoteSessionTool,
     browserTool,
     quickCommandTool,
     memoryTool,

@@ -415,6 +415,38 @@ declare global {
         onMonitorEvent: (callback: (data: any) => void) => void;
         removeMonitorEventListener: () => void;
       };
+      /** 远程会话服务（WS 远程对话方案 P1）IPC 命名空间 */
+      remoteSession: {
+        /** 读取配置（端口、开关、TLS 模式） */
+        getConfig: () => Promise<{ id: string; enabled: number; port: number; tls_mode: string }>;
+        /** 更新配置（变更后按需自动重启服务） */
+        updateConfig: (args: { enabled: boolean; port: number; tls_mode?: string }) => Promise<{ success: boolean; error?: string }>;
+        /** 手动启停服务 */
+        start: () => Promise<{ success: boolean; error?: string }>;
+        stop: () => Promise<{ success: boolean }>;
+        /** 运行状态（含局域网 IP 列表与在线设备） */
+        getStatus: () => Promise<{
+          isRunning: boolean;
+          port: number | null;
+          lanIps: string[];
+          connectedCount: number;
+          onlineDevices: Array<{ deviceId?: string; deviceName?: string; ip: string }>;
+        }>;
+        /** 生成配对码（短时效、一次性），返回二维码内容 */
+        generatePairing: () => Promise<{ success: boolean; token?: string; url?: string; expiresAt?: number; error?: string }>;
+        /** 已配对设备列表 */
+        listDevices: () => Promise<Array<{ id: string; name: string; is_active: number; paired_at: string; last_seen_at: string | null }>>;
+        /** 吊销设备（删除 token 记录，立即断开其连接） */
+        revokeDevice: (id: string) => Promise<{ success: boolean; disconnected: number }>;
+        /** 远程会话日志（分页） */
+        listLogs: (filters?: { session_id?: string; status?: string; limit?: number; offset?: number }) => Promise<Array<{
+          id: string; session_id: string; device_id: string | null; role: string;
+          content: string; status: string; error_message: string | null; created_at: string;
+        }>>;
+        /** 服务事件监听（started/stopped/device-paired/device-connected/device-disconnected/message） */
+        onEvent: (callback: (data: any) => void) => void;
+        removeEventListener: () => void;
+      };
       license: {
         check: () => Promise<{ status: 'trial' | 'active' | 'expired'; daysRemaining: number; isPremium: boolean }>;
         activate: (code: string) => Promise<{ success: boolean; message: string }>;

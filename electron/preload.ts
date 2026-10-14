@@ -404,6 +404,42 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.removeAllListeners('communication:monitor-event');
     },
   },
+  remoteSession: {
+    // 读取配置（端口、开关、TLS 模式）
+    getConfig: () =>
+      ipcRenderer.invoke('remote-session:get-config'),
+    // 更新配置（变更后按需自动重启服务）
+    updateConfig: (args: { enabled: boolean; port: number; tls_mode?: string }) =>
+      ipcRenderer.invoke('remote-session:update-config', args),
+    // 手动启停服务
+    start: () =>
+      ipcRenderer.invoke('remote-session:start'),
+    stop: () =>
+      ipcRenderer.invoke('remote-session:stop'),
+    // 运行状态（含局域网 IP 列表与在线设备）
+    getStatus: () =>
+      ipcRenderer.invoke('remote-session:get-status'),
+    // 生成配对码（短时效、一次性），返回二维码内容
+    generatePairing: () =>
+      ipcRenderer.invoke('remote-session:generate-pairing'),
+    // 已配对设备列表
+    listDevices: () =>
+      ipcRenderer.invoke('remote-session:list-devices'),
+    // 吊销设备（删除 token 记录，立即断开其连接）
+    revokeDevice: (id: string) =>
+      ipcRenderer.invoke('remote-session:revoke-device', { id }),
+    // 远程会话日志（分页）
+    listLogs: (filters?: { session_id?: string; status?: string; limit?: number; offset?: number }) =>
+      ipcRenderer.invoke('remote-session:list-logs', filters),
+    // 服务事件监听（started/stopped/device-paired/device-connected/device-disconnected/message）
+    onEvent: (callback: (data: any) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('remote-session:event', handler);
+    },
+    removeEventListener: () => {
+      ipcRenderer.removeAllListeners('remote-session:event');
+    },
+  },
   license: {
     check: () =>
       ipcRenderer.invoke('license:check'),

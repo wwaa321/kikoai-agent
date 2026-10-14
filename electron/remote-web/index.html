@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KIKO 远程会话 · 联调测试页</title>
+<!--
+  Web 联调测试页（远程对话方案 12.4 节）
+  定位：remote-session-service 的开发期协议验证脚手架（认证/收发/历史），非交付物。
+  协议版本：v1（P1 非流式；chat.delta 为 P2 流式分片预留）。
+  托管于桌面端 HTTP 服务（所有 GET 返回本页），也可直接双击本地打开（file:// 下输入完整 ws 地址）。
+-->
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    background: #1a1d24; color: #d8dae2; font-size: 14px;
+    display: flex; flex-direction: column; height: 100vh;
+  }
+  header {
+    padding: 10px 16px; background: #22262f; border-bottom: 1px solid #33384a;
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  }
+  header h1 { font-size: 15px; font-weight: 600; margin-right: 8px; color: #7aa2f7; }
+  input, button, select {
+    background: #2a2f3a; color: #d8dae2; border: 1px solid #3a4152;
+    border-radius: 6px; padding: 6px 10px; font-size: 13px; outline: none;
+  }
+  input:focus { border-color: #7aa2f7; }
+  button { cursor: pointer; transition: background .15s, border-color .15s; }
+  button:hover { background: #343b4a; border-color: #7aa2f7; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #3d5a99; border-color: #3d5a99; }
+  button.primary:hover { background: #4a6bb5; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #565f74; flex-shrink: 0; }
+  .dot.on { background: #4cd97b; box-shadow: 0 0 6px #4cd97b88; }
+  .dot.off { background: #e06c75; }
+  #status-text { font-size: 12px; color: #8b93a7; }
+
+  main { flex: 1; display: flex; overflow: hidden; }
+  /* 聊天区 */
+  #chat-panel { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #chat-header {
+    padding: 8px 16px; border-bottom: 1px solid #2a2f3a; display: flex;
+    justify-content: space-between; align-items: center; gap: 8px;
+  }
+  #session-label { font-size: 12px; color: #8b93a7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 78%; padding: 8px 12px; border-radius: 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: #3d5a99; border-bottom-right-radius: 3px; }
+  .msg.assistant { align-self: flex-start; background: #2a2f3a; border-bottom-left-radius: 3px; }
+  .msg.system { align-self: center; background: transparent; color: #8b93a7; font-size: 12px; padding: 2px; }
+  .msg.error { align-self: center; background: #3a2430; color: #e06c75; border: 1px solid #5c3a4a; font-size: 12px; }
+  .msg .meta { display: block; font-size: 11px; color: #ffffff66; margin-top: 4px; }
+  #input-bar { padding: 12px 16px; border-top: 1px solid #2a2f3a; display: flex; gap: 8px; }
+  #chat-input { flex: 1; resize: none; min-height: 44px; max-height: 120px; font-family: inherit; }
+
+  /* 协议日志区 */
+  #log-panel {
+    width: 380px; border-left: 1px solid #2a2f3a; display: flex; flex-direction: column;
+  }
+  #log-panel .panel-title {
+    padding: 8px 16px; font-size: 13px; color: #8b93a7; border-bottom: 1px solid #2a2f3a;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  #protocol-log { flex: 1; overflow-y: auto; padding: 8px 12px; font-family: Consolas, monospace; font-size: 12px; }
+  .log-entry { padding: 4px 0; border-bottom: 1px dashed #2a2f3a; line-height: 1.45; word-break: break-all; }
+  .log-entry .dir { font-weight: 700; margin-right: 6px; }
+  .log-entry .dir.tx { color: #e0af68; }
+  .log-entry .dir.rx { color: #4cd97b; }
+  .log-entry .dir.sys { color: #8b93a7; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>KIKO 远程会话联调</h1>
+  <span class="dot" id="conn-dot"></span>
+  <span id="status-text">未连接</span>
+  <input id="ws-url" placeholder="ws://192.168.x.x:27392/ws" style="width: 240px">
+  <input id="token" placeholder="pair_token / device_token" style="width: 260px">
+  <input id="device-name" placeholder="设备名（配对时可选）" style="width: 150px">
+  <button class="primary" id="btn-connect">连接</button>
+  <button id="btn-disconnect" disabled>断开</button>
+</header>
+
+<main>
+  <div id="chat-panel">
+    <div id="chat-header">
+      <span id="session-label">会话：未开始（首条消息自动创建）</span>
+      <div style="display: flex; gap: 8px;">
+        <button id="btn-history">拉取历史</button>
+        <button id="btn-new-topic">新话题</button>
+      </div>
+    </div>
+    <div id="messages"></div>
+    <div id="input-bar">
+      <textarea id="chat-input" placeholder="输入消息，Ctrl+Enter 发送（认证后可用）"></textarea>
+      <button class="primary" id="btn-send" disabled>发送</button>
+    </div>
+  </div>
+
+  <div id="log-panel">
+    <div class="panel-title">
+      <span>协议日志（原始帧）</span>
+      <button id="btn-clear-log">清空</button>
+    </div>
+    <div id="protocol-log"></div>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ========== DOM ==========
+  const $ = (id) => document.getElementById(id);
+  const wsUrlInput = $('ws-url'), tokenInput = $('token'), deviceNameInput = $('device-name');
+  const btnConnect = $('btn-connect'), btnDisconnect = $('btn-disconnect');
+  const btnNewTopic = $('btn-new-topic'), btnSend = $('btn-send'), chatInput = $('chat-input');
+  const messagesEl = $('messages'), protocolLogEl = $('protocol-log');
+  const connDot = $('conn-dot'), statusText = $('status-text'), sessionLabel = $('session-label');
+
+  // ========== 状态 ==========
+  let ws = null;
+  let sessionId = null;      // 会话 id：客户端控制（协议 7.1），null = 首条消息后由服务端回填
+  let authenticated = false;
+  let pairingToken = null;   // 配对流程中暂存的 pair_token（auth.ok 带 device_token 时替换）
+
+  // ========== 工具 ==========
+
+  function defaultWsUrl() {
+    // file:// 打开时 location.host 为空，回退到 localhost
+    const host = location.host || 'localhost';
+    return `ws://${host}/ws`;
+  }
+
+  // URL ?pair=<token> 自动填充（桌面端配置页生成的配对二维码内容即此格式）
+  (function initFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const pair = params.get('pair');
+    if (pair) {
+      tokenInput.value = pair;
+      pairingToken = pair;
+      addSystemMsg('已从 URL 读入配对码（5 分钟内有效）');
+    }
+  })();
+
+  function setUiState(state, text) {
+    connDot.className = 'dot ' + (state === 'on' ? 'on' : state === 'off' ? 'off' : '');
+    statusText.textContent = text;
+    const connected = state === 'on';
+    btnConnect.disabled = connected;
+    btnDisconnect.disabled = !connected;
+    btnSend.disabled = !(connected && authenticated);
+  }
+
+  function addMsg(role, content, meta) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + role;
+    div.textContent = content;
+    if (meta) {
+      const m = document.createElement('span');
+      m.className = 'meta';
+      m.textContent = meta;
+      div.appendChild(m);
+    }
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function addSystemMsg(text) { addMsg('system', text); }
+  function addErrorMsg(text) { addMsg('error', text); }
+
+  function log(direction, obj) {
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    const dir = document.createElement('span');
+    dir.className = 'dir ' + (direction === 'tx' ? 'tx' : direction === 'rx' ? 'rx' : 'sys');
+    dir.textContent = direction === 'tx' ? '>>>' : direction === 'rx' ? '<<<' : ' · ';
+    entry.appendChild(dir);
+    entry.appendChild(document.createTextNode(typeof obj === 'string' ? obj : JSON.stringify(obj)));
+    protocolLogEl.appendChild(entry);
+    protocolLogEl.scrollTop = protocolLogEl.scrollHeight;
+  }
+
+  function send(msg) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(msg));
+    log('tx', msg);
+  }
+
+  // ========== WS 生命周期 ==========
+
+  function connect() {
+    const url = (wsUrlInput.value || defaultWsUrl()).trim();
+    const token = tokenInput.value.trim();
+    if (!token) { addErrorMsg('请先填入 pair_token（配对）或 device_token（已配对设备）'); return; }
+
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      addErrorMsg('WebSocket 创建失败：' + e.message);
+      return;
+    }
+
+    ws.onopen = () => {
+      setUiState('on', '已连接，认证中…');
+      log('sys', 'connected to ' + url);
+      // 连接后第一条消息必须是 auth（协议 7.1）
+      const auth = { v: 1, type: 'auth', token };
+      if (deviceNameInput.value.trim()) auth.name = deviceNameInput.value.trim();
+      send(auth);
+    };
+
+    ws.onmessage = (event) => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch { log('rx', '[non-json] ' + event.data); return; }
+      log('rx', msg);
+      handleMessage(msg);
+    };
+
+    ws.onclose = (event) => {
+      authenticated = false;
+      setUiState('off', `连接关闭（code=${event.code}${event.reason ? ', ' + event.reason : ''}）`);
+      log('sys', `closed: code=${event.code} reason=${event.reason || '-'}`);
+      addSystemMsg('连接已关闭');
+      ws = null;
+    };
+
+    ws.onerror = () => {
+      log('sys', 'ws error');
+    };
+  }
+
+  function disconnect() {
+    if (ws) ws.close(1000, 'client disconnect');
+  }
+
+  // ========== 协议消息处理（7.2 服务端 → 客户端） ==========
+
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case 'auth.ok':
+        authenticated = true;
+        setUiState('on', `已认证：${msg.device_name || '未知设备'}`);
+        addSystemMsg(`认证成功（设备：${msg.device_name || '-'}）`);
+        // 配对流程：保存服务端换发的 device_token（后续连接直接用它认证）
+        if (msg.device_token) {
+          tokenInput.value = msg.device_token;
+          pairingToken = null;
+          addSystemMsg('已换发 device_token 并回填输入框，请妥善保存（后续连接直接使用）');
+        }
+        break;
+
+      case 'auth.error':
+        addErrorMsg('认证失败：' + (msg.error || '未知错误'));
+        break;
+
+      case 'chat.ack':
+        // 服务端确认收到（message_id 为服务端生成，session_id 回填）
+        if (msg.session_id) {
+          sessionId = msg.session_id;
+          sessionLabel.textContent = '会话：' + sessionId;
+        }
+        addSystemMsg(`已送达（message_id: ${(msg.message_id || '').slice(0, 8)}…）`);
+        break;
+
+      case 'chat.delta':
+        // P2 流式分片预留；P1 服务端不会发送
+        addSystemMsg('[chat.delta] seq=' + msg.seq + ' ' + (msg.delta || ''));
+        break;
+
+      case 'chat.done':
+        addMsg('assistant', msg.content || '', (msg.message_id || '').slice(0, 8) + '…');
+        break;
+
+      case 'chat.error':
+        addErrorMsg('chat.error：' + (msg.error || '未知错误'));
+        break;
+
+      case 'history.items':
+        addSystemMsg(`收到历史 ${msg.items.length} 条：`);
+        for (const item of msg.items) {
+          addMsg(item.role, item.content, item.created_at || '');
+        }
+        break;
+
+      case 'pong':
+        break;
+
+      default:
+        log('sys', 'unknown message type: ' + msg.type);
+    }
+  }
+
+  // ========== 聊天操作 ==========
+
+  function sendChat() {
+    if (!authenticated) { addErrorMsg('未认证，无法发送'); return; }
+    const content = chatInput.value.trim();
+    if (!content) return;
+    addMsg('user', content);
+    chatInput.value = '';
+    // session_id 为空则服务端新建（协议 7.1）；新话题由"新话题"按钮重置本地 sessionId
+    send({ v: 1, type: 'chat.send', session_id: sessionId || '', content });
+  }
+
+  function newTopic() {
+    sessionId = null;
+    sessionLabel.textContent = '会话：未开始（首条消息自动创建）';
+    addSystemMsg('已开始新话题（下一条消息将创建新会话）');
+  }
+
+  function loadHistory() {
+    if (!authenticated) { addErrorMsg('未认证，无法拉取历史'); return; }
+    if (!sessionId) { addErrorMsg('当前无会话，先发一条消息'); return; }
+    send({ v: 1, type: 'history.list', session_id: sessionId, limit: 20 });
+  }
+
+  // ========== 事件绑定 ==========
+  btnConnect.addEventListener('click', connect);
+  btnDisconnect.addEventListener('click', disconnect);
+  btnSend.addEventListener('click', sendChat);
+  btnNewTopic.addEventListener('click', newTopic);
+  $('btn-history').addEventListener('click', loadHistory);
+  $('btn-clear-log').addEventListener('click', () => { protocolLogEl.innerHTML = ''; });
+
+  chatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      sendChat();
+    }
+  });
+
+  // ========== 初始化 ==========
+  wsUrlInput.value = defaultWsUrl();
+  wsUrlInput.placeholder = defaultWsUrl();
+  setUiState('', '未连接');
+  addSystemMsg('联调页就绪。流程：桌面端配置页生成配对码 → 填入下方 token → 连接（自动 auth）');
+})();
+</script>
+</body>
+</html>

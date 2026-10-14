@@ -16,6 +16,7 @@ import MemoView from './tools/memo/MemoView.vue';
 import TodolistView from './tools/todolist/TodolistView.vue';
 import SchedulerView from './tools/scheduler/SchedulerView.vue';
 import CommunicationView from './tools/communication/CommunicationView.vue';
+import RemoteSessionView from './tools/remote-session/RemoteSessionView.vue';
 import BrowserView from './tools/browser/BrowserView.vue';
 import NoteVaultView from './tools/note-vault/NoteVaultView.vue';
 import QuickCommandManager from './tools/quick-commands/QuickCommandManager.vue';
@@ -30,6 +31,7 @@ const extensionComponentMap: Record<string, Component> = {
   todolist: TodolistView,
   scheduler: SchedulerView,
   communication: CommunicationView,
+  'remote-session': RemoteSessionView,
   browser: BrowserView,
   'note-vault': NoteVaultView,
   'quick-commands': QuickCommandManager,
