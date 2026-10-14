@@ -256,7 +256,48 @@ details.tokens[open] summary::before { transform: rotate(90deg); }
 .settings-item.danger .label { color: var(--danger); }
 .settings-item.danger .value { color: var(--danger); font-family: var(--sans); font-weight: 600; }
 
-/* 底部导航（App 内主导航：会话 / 设置） */
+/* 通道标识（纯 CSS 小标签：WS 中性底 / 邮箱 暖浅底） */
+.channel-badge {
+  font-size: 9.5px; padding: 2px 7px; border-radius: var(--r-full, 999px);
+  border: 1px solid var(--border); color: var(--text-2); background: var(--chip-bg); flex-shrink: 0;
+  letter-spacing: .5px;
+}
+.channel-badge.mail { border-color: rgba(176,122,31,.3); background: var(--warn-bg); color: var(--warn); }
+
+/* 新建会话：通道选择底部弹层（v1.2 双通道核心交互） */
+.sheet-backdrop {
+  position: absolute; inset: 0; background: rgba(28,27,24,.32);
+  display: none; align-items: flex-end; z-index: 10;
+}
+.sheet-backdrop.visible { display: flex; }
+.sheet {
+  width: 100%; background: var(--panel); border-radius: 18px 18px 0 0;
+  padding: 18px 18px 26px; box-shadow: var(--shadow-2); border-top: 1px solid var(--border-soft);
+}
+.sheet .sheet-title { font-size: 15px; font-weight: 650; margin-bottom: 4px; }
+.sheet .sheet-sub { font-size: 11.5px; color: var(--text-3); margin-bottom: 14px; }
+.channel-option {
+  display: flex; align-items: center; gap: 12px; padding: 14px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-2);
+}
+.channel-option.recommended { border-color: var(--accent); background: var(--accent-soft); }
+.channel-option .ch-icon { width: 34px; height: 34px; border-radius: var(--r-sm); border: 2px solid currentColor; flex-shrink: 0; position: relative; }
+.channel-option .ch-icon.ws { color: var(--ok); border-radius: 8px; }
+.channel-option .ch-icon.ws::before { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; border: 2px solid currentColor; border-radius: 50%; transform: translate(-50%,-50%); }
+.channel-option .ch-icon.mail { color: var(--warn); border-radius: 8px 8px 8px 8px; }
+.channel-option .ch-icon.mail::before { content: ''; position: absolute; left: 8px; right: 8px; top: 11px; height: 2px; background: currentColor; box-shadow: 0 5px 0 currentColor, 0 -5px 0 currentColor; }
+.channel-option .ch-info { flex: 1; }
+.channel-option .ch-name { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.channel-option .ch-desc { font-size: 11.5px; color: var(--text-2); margin-top: 3px; line-height: 1.5; }
+.channel-option .rec-tag {
+  font-size: 9.5px; padding: 2px 7px; border-radius: 999px;
+  background: var(--accent); color: #fff; letter-spacing: .5px;
+}
+.channel-option .ch-check { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); flex-shrink: 0; }
+.channel-option.selected .ch-check { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--panel); }
+
+/* 新建会话：通道选择弹层中 FAB 交互态 */
+.fab:active { transform: scale(.94); }
 .bottom-nav {
   flex-shrink: 0; height: 58px; background: var(--panel); border-top: 1px solid var(--border-soft);
   display: flex; align-items: stretch;
@@ -348,24 +389,48 @@ details.tokens[open] summary::before { transform: rotate(90deg); }
       </div>
       <div class="session-list">
         <div class="session-card">
-          <div class="row1"><span class="name">今天的日程安排</span><span class="time">14:32</span></div>
+          <div class="row1"><span class="channel-badge">WS</span><span class="name">今天的日程安排</span><span class="time">14:32</span></div>
           <div class="preview">下午 14:00 有产品评审会，16:30 与设计组对齐 App 原型…</div>
           <i class="unread"></i>
         </div>
         <div class="session-card">
-          <div class="row1"><span class="name">周报草稿</span><span class="time">12:05</span></div>
+          <div class="row1"><span class="channel-badge">WS</span><span class="name">周报草稿</span><span class="time">12:05</span></div>
           <div class="preview">本周完成远程会话 P2：流式分片与协议 v1 冻结…</div>
         </div>
         <div class="session-card">
-          <div class="row1"><span class="name">随口问答</span><span class="time">昨天</span></div>
+          <div class="row1"><span class="channel-badge mail">邮箱</span><span class="name">随口问答（外网）</span><span class="time">昨天</span></div>
           <div class="preview">记忆工具已更新：你上周提过要给项目加联调页…</div>
         </div>
         <div class="session-card">
-          <div class="row1"><span class="name">新会话</span><span class="time">周二</span></div>
+          <div class="row1"><span class="channel-badge">WS</span><span class="name">新会话</span><span class="time">周二</span></div>
           <div class="preview">开始新的对话</div>
         </div>
       </div>
-      <div class="fab"></div>
+      <div class="fab" onclick="toggleSheet(event)" title="新建会话（选择通道）"></div>
+
+      <!-- 新建会话：通道选择底部弹层（点击 FAB 打开） -->
+      <div class="sheet-backdrop" id="channelSheet" onclick="toggleSheet()">
+        <div class="sheet" onclick="event.stopPropagation()">
+          <div class="sheet-title">新建会话</div>
+          <div class="sheet-sub">已根据网络状况为你建议通道，可手动切换</div>
+          <div class="channel-option recommended selected">
+            <i class="ch-icon ws"></i>
+            <div class="ch-info">
+              <div class="ch-name">实时通道<span class="rec-tag">推荐</span></div>
+              <div class="ch-desc">桌面端可达 · 秒级流式回复，需与桌面端在同一网络</div>
+            </div>
+            <i class="ch-check"></i>
+          </div>
+          <div class="channel-option">
+            <i class="ch-icon mail"></i>
+            <div class="ch-info">
+              <div class="ch-name">邮箱慢中转</div>
+              <div class="ch-desc">任何网络可用 · 分钟级回复，桌面端离线时消息自动积压（需配置 QQ 邮箱）</div>
+            </div>
+            <i class="ch-check"></i>
+          </div>
+        </div>
+      </div>
       <div class="bottom-nav">
         <div class="nav-item active"><i class="nav-icon bubble"></i>会话</div>
         <div class="nav-item" onclick="showPage('settings')"><i class="nav-icon gear"></i>设置</div>
@@ -413,6 +478,13 @@ details.tokens[open] summary::before { transform: rotate(90deg); }
           <div class="settings-item"><span class="label">传输安全</span><span class="value">局域网明文（TLS 见 P4）</span></div>
         </div>
         <div class="settings-group">
+          <div class="group-title">邮箱通道（外网兜底）</div>
+          <div class="settings-item"><span class="label">QQ 邮箱账号</span><span class="value">user@qq.com</span></div>
+          <div class="settings-item"><span class="label">授权码</span><span class="value">已配置</span></div>
+          <div class="settings-item"><span class="label">桌面端邮件监控</span><span class="value" style="color: var(--ok)">已开启 · 白名单含本机</span></div>
+          <div class="settings-item"><span class="label">轮询间隔</span><span class="value">45s（保守防风控）</span></div>
+        </div>
+        <div class="settings-group">
           <div class="group-title">设备</div>
           <div class="settings-item"><span class="label">本机名称</span><span class="value">我的手机</span></div>
           <div class="settings-item"><span class="label">配对时间</span><span class="value">2026-10-14 09:32</span></div>
@@ -440,7 +512,9 @@ details.tokens[open] summary::before { transform: rotate(90deg); }
 <p class="proto-note">
   <strong>给 App 开发会话的说明：</strong>聊天页演示了全部消息态——user 气泡（accent-soft 底）、assistant 定稿（白底 1px 描边）、
   streaming 生成中（打字机光标，done 到达后整条替换）、error 可重试、系统横幅（断线重连/历史恢复）。
-  连接指示器点击可循环三态（在线/重连中呼吸/离线）。FAB 与发送按钮为本页唯一实心赭橙，符合「每屏至多一处实心强调」原则。
+  连接指示器点击可循环三态（在线/重连中呼吸/离线）。
+  <strong>双通道交互：</strong>会话卡片带通道标识（WS / 邮箱）；点击右下 FAB 打开「新建会话」通道选择弹层（WS 可达时默认推荐实时通道，邮箱选项明示分钟级与积压特性——邮箱会话聊天页与 WS 同构，但无 ack/流式，回复经 IMAP 轮询到达，顶部以"慢通道"横幅管理预期）。
+  通道弹层中的「推荐」标签与 FAB 为本屏实心赭橙（每屏至多一处实心原则）。
 </p>
 
 <script>
@@ -453,6 +527,12 @@ function showPage(name) {
 }
 document.querySelectorAll('.page-tabs button').forEach(b =>
   b.addEventListener('click', () => showPage(b.dataset.page)));
+
+// 通道选择弹层开关（FAB / 背景点击）
+function toggleSheet(e) {
+  if (e) e.stopPropagation();
+  document.getElementById('channelSheet').classList.toggle('visible');
+}
 
 const CONN_STATES = [
   { cls: '', text: '在线' },
