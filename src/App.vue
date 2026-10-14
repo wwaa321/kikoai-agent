@@ -175,6 +175,10 @@ onMounted(async () => {
         :is="CommunicationView"
       />
       <component
+        v-if="activePage === 'remote-session'"
+        :is="RemoteSessionView"
+      />
+      <component
         v-if="activePage === 'browser'"
         :is="BrowserView"
       />
