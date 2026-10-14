@@ -51,6 +51,8 @@ KIKO（kikoai_plus）是 Windows/Electron 桌面端 AI 助手，具备人格系�
 
 ## 4. 页面与交互设计
 
+> **视觉契约**：本节的完整可视化基准见 [android-app-ui-prototype.html](./android-app-ui-prototype.html)（浏览器直接打开）——四页可切换原型，头部含 Design Token 对照表与 Compose 映射建议。**视觉还原以原型为准**：暖纸底、赭橙强调（每屏至多一处实心）、层级靠 1px 描边、无 emoji（纯 CSS 指示器）。冲突时：协议 > 原型 > 本节文字。
+
 ### 4.1 配对页（首次启动 / 未配对状态）
 
 - 主操作：扫码（CameraX + ML Kit / ZXing）识别配对 URL
@@ -122,6 +124,7 @@ KIKO（kikoai_plus）是 Windows/Electron 桌面端 AI 助手，具备人格系�
 | 文件 | 作用 |
 |---|---|
 | `docs/ws-protocol-v1.md` | 协议 v1 冻结版（冲突时的最终权威） |
+| `docs/android-app-ui-prototype.html` | UI 视觉契约：四页原型 + Design Token 对照表（Compose 映射基准） |
 | `docs/remote-session-design.md` | 总体设计（App 端设计见 12.3 节） |
 | `electron/remote-web/index.html` | Web 联调页（协议参考实现，行为对照物） |
 | `electron/extension-tools/remote-session-service.ts` | 服务端实现（排查服务端行为时读） |
