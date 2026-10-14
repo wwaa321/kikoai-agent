@@ -348,11 +348,18 @@ async function handleChatSend(ws: WebSocket, info: ConnInfo, msg: any): Promise<
 
     // 调用共享 Agent 会话执行：
     // - WS 通道不排除 communication_send_email（Agent 在远程会话中可代用户发邮件，见 9.1 节）
-    // - P1 非流式：不传 onDelta；P2 接入流式分片后逐段推 chat.delta
-    const { content: reply } = await runAgentSession(dbRef!, { prompt: content, history });
+    // - P2 流式：onDelta 逐分片推 chat.delta（seq 单调递增），客户端以 chat.done 全文自愈丢分片（7.2 节）
+    // - replyMsgId 需在生成前确定：delta 与 done 共用同一 message_id，客户端据此定位同一条消息
+    const replyMsgId = randomUUID();
+    const { content: reply } = await runAgentSession(dbRef!, {
+      prompt: content,
+      history,
+      onDelta: (delta, seq) => {
+        sendSafe(ws, { v: 1, type: 'chat.delta', message_id: replyMsgId, session_id: sessionId, seq, delta });
+      },
+    });
 
     // 写 assistant 消息并落定 user 消息状态
-    const replyMsgId = randomUUID();
     const doneAt = new Date().toISOString();
     await dbRun(dbRef!,
       `INSERT INTO remote_messages (id, session_id, device_id, role, content, status, created_at)

@@ -49,6 +49,14 @@
   .msg { max-width: 78%; padding: 8px 12px; border-radius: 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
   .msg.user { align-self: flex-end; background: #3d5a99; border-bottom-right-radius: 3px; }
   .msg.assistant { align-self: flex-start; background: #2a2f3a; border-bottom-left-radius: 3px; }
+  /* 流式生成中：打字机光标（done 到达后气泡被全文替换，光标随元素移除） */
+  .msg.streaming::after {
+    content: '▊';
+    color: #7aa2f7;
+    margin-left: 2px;
+    animation: blink .8s step-end infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
   .msg.system { align-self: center; background: transparent; color: #8b93a7; font-size: 12px; padding: 2px; }
   .msg.error { align-self: center; background: #3a2430; color: #e06c75; border: 1px solid #5c3a4a; font-size: 12px; }
   .msg .meta { display: block; font-size: 11px; color: #ffffff66; margin-top: 4px; }
@@ -127,6 +135,17 @@
   let authenticated = false;
   let pairingToken = null;   // 配对流程中暂存的 pair_token（auth.ok 带 device_token 时替换）
 
+  // 流式渲染（P2）：生成中气泡与丢片检测
+  let streamingBubble = null; // chat.delta 渐进渲染的气泡 DOM
+  let lastSeq = -1;           // 最近收到的分片序号（连续性校验，协议验证用）
+
+  // 断线自愈（P2）：指数退避自动重连 + 重连后自动 re-auth 与历史恢复
+  let manualClose = false;    // 用户手动断开时不自动重连
+  let reconnectAttempts = 0;  // 重连次数（指数退避基数）
+  let reconnectTimer = null;
+  const RECONNECT_BASE_MS = 1000;
+  const RECONNECT_MAX_MS = 30000;
+
   // ========== 工具 ==========
 
   function defaultWsUrl() {
@@ -197,6 +216,8 @@
     const token = tokenInput.value.trim();
     if (!token) { addErrorMsg('请先填入 pair_token（配对）或 device_token（已配对设备）'); return; }
 
+    manualClose = false; // 新连接（含自动重连）期间，断开后允许继续自动重连
+
     try {
       ws = new WebSocket(url);
     } catch (e) {
@@ -205,6 +226,8 @@
     }
 
     ws.onopen = () => {
+      // 连接成功：重置退避计数，重连后自动重新认证（token 仍在输入框）
+      reconnectAttempts = 0;
       setUiState('on', '已连接，认证中…');
       log('sys', 'connected to ' + url);
       // 连接后第一条消息必须是 auth（协议 7.1）
@@ -222,10 +245,19 @@
 
     ws.onclose = (event) => {
       authenticated = false;
-      setUiState('off', `连接关闭（code=${event.code}${event.reason ? ', ' + event.reason : ''}）`);
       log('sys', `closed: code=${event.code} reason=${event.reason || '-'}`);
-      addSystemMsg('连接已关闭');
       ws = null;
+      // 清理生成中气泡（连接中断即放弃，done 不会再到达）
+      clearStreamingBubble();
+
+      if (manualClose) {
+        setUiState('off', `连接关闭（code=${event.code}${event.reason ? ', ' + event.reason : ''}）`);
+        addSystemMsg('连接已关闭（手动）');
+        return;
+      }
+
+      // 断线自愈：指数退避自动重连（1s→2s→4s…上限 30s）
+      scheduleReconnect(event.code, event.reason);
     };
 
     ws.onerror = () => {
@@ -233,15 +265,52 @@
     };
   }
 
+  /** 断线自动重连（指数退避）；服务端主动拒绝（4xxx 认证类）不重试 */
+  function scheduleReconnect(code, reason) {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    // 4001/4003/4004 为服务端主动拒绝（认证超时/失败/吊销），重连无意义
+    if (code >= 4000 && code <= 4010) {
+      setUiState('off', `被服务端拒绝（code=${code}${reason ? ', ' + reason : ''}），不自动重连`);
+      addSystemMsg('服务端主动断开，请检查 token 是否有效');
+      return;
+    }
+
+    const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, reconnectAttempts), RECONNECT_MAX_MS);
+    reconnectAttempts += 1;
+    setUiState('off', `${delay / 1000}s 后自动重连（第 ${reconnectAttempts} 次）…`);
+    addSystemMsg(`连接断开，${delay / 1000}s 后自动重连`);
+    reconnectTimer = setTimeout(() => { connect(); }, delay);
+  }
+
   function disconnect() {
+    manualClose = true;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (ws) ws.close(1000, 'client disconnect');
+  }
+
+  // ========== 流式渲染（P2） ==========
+
+  /** 获取/创建生成中的流式气泡（chat.delta 按 message_id 定位同一条消息） */
+  function getOrCreateStreamingBubble() {
+    if (!streamingBubble) {
+      streamingBubble = document.createElement('div');
+      streamingBubble.className = 'msg assistant streaming';
+      messagesEl.appendChild(streamingBubble);
+    }
+    return streamingBubble;
+  }
+
+  /** 清理生成中气泡与序号状态（done/error/断线时调用） */
+  function clearStreamingBubble() {
+    if (streamingBubble) { streamingBubble.remove(); streamingBubble = null; }
+    lastSeq = -1;
   }
 
   // ========== 协议消息处理（7.2 服务端 → 客户端） ==========
 
   function handleMessage(msg) {
     switch (msg.type) {
-      case 'auth.ok':
+      case 'auth.ok': {
         authenticated = true;
         setUiState('on', `已认证：${msg.device_name || '未知设备'}`);
         addSystemMsg(`认证成功（设备：${msg.device_name || '-'}）`);
@@ -251,7 +320,13 @@
           pairingToken = null;
           addSystemMsg('已换发 device_token 并回填输入框，请妥善保存（后续连接直接使用）');
         }
+        // 断线自愈：已有会话时重连自动拉回历史（服务端已落库的消息全部恢复）
+        if (sessionId) {
+          addSystemMsg('检测到既有会话，自动恢复历史…');
+          send({ v: 1, type: 'history.list', session_id: sessionId, limit: 20 });
+        }
         break;
+      }
 
       case 'auth.error':
         addErrorMsg('认证失败：' + (msg.error || '未知错误'));
@@ -266,16 +341,27 @@
         addSystemMsg(`已送达（message_id: ${(msg.message_id || '').slice(0, 8)}…）`);
         break;
 
-      case 'chat.delta':
-        // P2 流式分片预留；P1 服务端不会发送
-        addSystemMsg('[chat.delta] seq=' + msg.seq + ' ' + (msg.delta || ''));
+      case 'chat.delta': {
+        // P2 流式分片：渐进渲染到生成中气泡；seq 连续性校验（丢片时以 done 全文自愈）
+        const bubble = getOrCreateStreamingBubble();
+        if (lastSeq >= 0 && msg.seq !== lastSeq + 1) {
+          addSystemMsg(`[丢片检测] 期望 seq=${lastSeq + 1}，实际 ${msg.seq}（以 chat.done 全文自愈）`);
+        }
+        lastSeq = msg.seq;
+        bubble.textContent += (msg.delta || '');
+        messagesEl.scrollTop = messagesEl.scrollHeight;
         break;
+      }
 
       case 'chat.done':
+        // 终态：以 done 全文替换流式气泡（自愈丢分片；中间轮过程文本同时被最终答案覆盖）
+        clearStreamingBubble();
         addMsg('assistant', msg.content || '', (msg.message_id || '').slice(0, 8) + '…');
         break;
 
       case 'chat.error':
+        // 失败：清理生成中气泡（内容不会到达）
+        clearStreamingBubble();
         addErrorMsg('chat.error：' + (msg.error || '未知错误'));
         break;
 

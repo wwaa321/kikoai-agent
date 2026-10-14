@@ -62,7 +62,7 @@ export async function runAgentSession(
   db: sqlite3.Database,
   options: RunAgentSessionOptions
 ): Promise<{ content: string }> {
-  const { prompt, history = [], excludeTools = [] } = options;
+  const { prompt, history = [], excludeTools = [], onDelta } = options;
 
   // 读取激活人格
   const profile = await dbGet<any>(db,
@@ -125,8 +125,19 @@ export async function runAgentSession(
   const currentMessages = [...messages];
   const MAX_ITERATIONS = 8;
 
-  for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await client.chat.completions.create({
+  // P2 流式：onDelta 分片序号，整个会话内单调递增（客户端用于丢片检测，见协议 7.2 节）
+  let deltaSeq = 0;
+
+  /**
+   * 执行单轮 LLM 调用：
+   * - 非流式（无 onDelta）：与 P0 行为完全一致（邮件通道不受影响）
+   * - 流式（有 onDelta）：stream:true 逐分片回调 content；tool_calls 分片按 index 拼接
+   *   （OpenAI 流式协议中 id/name 首片到达、arguments 逐片追加）
+   * 注意：中间轮（触发工具调用）若携带叙述性 content，同样推送分片——
+   * 客户端渐进展示过程文本，最终以 chat.done 全文为准（协议自愈设计）
+   */
+  const createIteration = async (): Promise<any> => {
+    const params: any = {
       model,
       messages: currentMessages,
       tools: toolDefinitions,
@@ -134,12 +145,59 @@ export async function runAgentSession(
       temperature: settings.temperature,
       // Agent 路径：max_tokens 兜底 ≥8192（人格 max_tokens=0 表示不限），防止工具参数 JSON 被截断
       max_tokens: resolveAgentMaxTokens(settings.max_tokens),
-    });
+    };
 
-    const choice = response.choices[0];
-    if (!choice) throw new Error('LLM 未返回有效响应');
+    if (!onDelta) {
+      // 非流式路径（P0 行为）
+      const response = await client.chat.completions.create(params);
+      return response.choices[0]?.message || null;
+    }
 
-    const assistantMessage = choice.message;
+    // 流式路径：逐分片消费
+    const stream = await client.chat.completions.create({ ...params, stream: true });
+    let content = '';
+    let finishReason: string | null = null;
+    const toolCallsMap = new Map<number, any>();
+
+    for await (const chunk of stream as any) {
+      const choice = chunk.choices?.[0];
+      if (!choice) continue;
+
+      // 文本分片：累积并回调
+      const deltaText = choice.delta?.content;
+      if (deltaText) {
+        content += deltaText;
+        try {
+          onDelta(deltaText, deltaSeq++);
+        } catch { /* 回调异常不中断生成 */ }
+      }
+
+      // 工具调用分片：按 index 拼接（arguments 逐片追加，id/name 首片到达）
+      for (const tc of choice.delta?.tool_calls || []) {
+        const idx = tc.index ?? 0;
+        const entry = toolCallsMap.get(idx) || {
+          id: '', type: 'function', function: { name: '', arguments: '' },
+        };
+        if (tc.id) entry.id = tc.id;
+        if (tc.function?.name) entry.function.name += tc.function.name;
+        if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+        toolCallsMap.set(idx, entry);
+      }
+
+      if (choice.finish_reason) finishReason = choice.finish_reason;
+    }
+
+    const toolCalls = Array.from(toolCallsMap.values()).filter(tc => tc.function?.name || tc.function?.arguments);
+    return {
+      role: 'assistant',
+      content: content || null,
+      tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+    };
+  };
+
+  for (let i = 0; i < MAX_ITERATIONS; i++) {
+    const assistantMessage = await createIteration();
+    if (!assistantMessage) throw new Error('LLM 未返回有效响应');
 
     // LLM 返回普通文本，结束循环
     // 不以 finish_reason === 'tool_calls' 分流：length 截断时 tool_calls 可能仍可用，走工具路径自愈
