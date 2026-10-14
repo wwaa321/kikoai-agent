@@ -2,13 +2,12 @@ import { ipcMain, BrowserWindow, Notification, app } from 'electron';
 import type sqlite3 from 'sqlite3';
 import { randomUUID } from 'crypto';
 import { createCipheriv, createDecipheriv, scryptSync } from 'crypto';
-import OpenAI from 'openai';
 import path from 'path';
 import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import { simpleParser } from 'mailparser';
-import { dynamicToolRegistry } from '../toolbox-service';
-import { resolveAgentMaxTokens } from '../llm';
+import { runAgentSession, MAX_HISTORY_MESSAGES } from '../agent-session';
+import type { AgentSessionHistoryMessage } from '../agent-session';
 
 // ========== 监控状态 ==========
 let monitorInterval: ReturnType<typeof setInterval> | null = null;
@@ -290,116 +289,78 @@ async function processEmail(db: sqlite3.Database, emailConfig: any, mail: any, u
   }
 }
 
-// ========== 调用 Agent 处理邮件 ==========
+// ========== 邮件主题线程归一化（方案 10.1 节） ==========
+// 将邮件主题归一化为线程键：剥离 Re:/Fwd:/Fw: 回复转发前缀与 [kiko] 业务标记
+// 例："Re: [kiko] 帮我查日程" → "帮我查日程"
+// 词边界 \b 防止误伤含 re/fw 字样的正常单词（如 "score: 100" 不受影响）
+function normalizeSubject(subject: string): string {
+  return subject
+    .replace(/\b((re|fwd|fw)\s*:\s*)/gi, '')   // 回复/转发前缀（全局替换，支持 Re:Re: 前缀链）
+    .replace(/\[kiko\]/gi, '')                 // 业务标记
+    .trim();
+}
+
+// ========== 查询同线程历史（邮箱多轮记忆，方案 10.2 节） ==========
+// 线程识别 = 发件人 + 归一化主题查 communication_logs（唯一可靠真相源，
+// 不依赖邮件客户端的引用块格式）。用户在客户端手动改主题会导致线程断裂，属可接受行为。
+async function loadThreadHistory(
+  db: sqlite3.Database,
+  fromAddress: string,
+  subject: string
+): Promise<AgentSessionHistoryMessage[]> {
+  const threadKey = normalizeSubject(subject);
+
+  // 归一化后为空（如主题仅为 "[kiko]"）：无法定位线程，按新会话单轮处理，
+  // 避免空串 LIKE 匹配到该发件人全部邮件造成跨线程污染
+  if (!threadKey) return [];
+
+  // 仅纳入成功完成的对话轮：status='processed' 且无 error_message。
+  // - 失败（failed）与被拦截（白名单/主题不符）的记录不构成对话历史
+  // - 当前正在处理的邮件由 processEmail 先行写入且 status='pending'、
+  //   处理成功后才更新为 processed，因此 status 过滤天然排除了当前邮件自身，
+  //   无需额外的 message_id 排除条件
+  const rows = await dbAll<any>(db,
+    `SELECT direction, content FROM communication_logs
+     WHERE channel = 'email'
+       AND status = 'processed'
+       AND error_message IS NULL
+       AND (
+         (direction = 'inbound' AND sender LIKE ?)
+         OR (direction = 'outbound' AND recipient LIKE ?)
+       )
+       AND subject LIKE ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+    [`%${fromAddress}%`, `%${fromAddress}%`, `%${threadKey}%`, MAX_HISTORY_MESSAGES]
+  );
+
+  // 逆序查询结果翻转为时间升序；inbound（用户来件）→ user，outbound（Agent 回复）→ assistant
+  return rows.reverse().map(row => ({
+    role: row.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
+    content: row.content,
+  }));
+}
+
+// ========== 调用 Agent 处理邮件（多轮版） ==========
+// 对外签名与行为兼容改造前：返回 Agent 回复文本。
+// 内部改为「查线程历史 → runAgentSession」，历史为空时等价于原单轮行为。
 async function callAgent(db: sqlite3.Database, from: string, subject: string, content: string): Promise<string> {
-  // 读取激活人格
-  const profile = await dbGet<any>(db,
-    'SELECT * FROM personality_profiles WHERE is_active = 1 LIMIT 1'
-  );
+  // 查询同线程历史（发件人 + 归一化主题匹配，近 10 轮，时间升序）
+  const history = await loadThreadHistory(db, from, subject);
 
-  // 读取激活 Provider
-  const provider = await dbGet<any>(db,
-    'SELECT * FROM llm_providers WHERE is_active = 1 LIMIT 1'
-  );
-
-  if (!provider) {
-    throw new Error('未找到可用的模型服务商');
-  }
-
-  // 创建 OpenAI Client
-  const client = new OpenAI({
-    apiKey: provider.api_key,
-    baseURL: provider.base_url,
-  });
-
-  // 构建 prompt
+  // 构建 prompt（格式与改造前完全一致）
   const prompt = `[邮件通信]\n发件人: ${from}\n主题: ${subject}\n正文:\n${content}`;
 
-  // 构建 messages
-  const messages: any[] = [];
-  if (profile?.system_prompt) {
-    messages.push({ role: 'system', content: profile.system_prompt });
-  }
-  messages.push({ role: 'user', content: prompt });
+  // 委托共享会话执行：
+  // - 排除邮件发送工具（本流程处理完成后会自动发送回复，防止 Agent 再发一封造成回复环）
+  // - 不传 onDelta（P0 邮件场景无流式需求）
+  const { content: agentResponse } = await runAgentSession(db, {
+    prompt,
+    history,
+    excludeTools: ['communication_send_email'],
+  });
 
-  // 确定模型
-  let model: string | undefined;
-  try {
-    const list = JSON.parse(provider.models || '[]');
-    if (Array.isArray(list) && list.length > 0) {
-      model = list[0];
-    }
-  } catch { /* ignore */ }
-  if (!model) model = 'gpt-4o-mini';
-
-  // 获取工具定义（排除邮件发送工具，因为邮件处理流程会自动发送回复）
-  const allToolDefinitions = dynamicToolRegistry.getAvailableToolDefinitions();
-  const toolDefinitions = allToolDefinitions.filter(
-    (t: any) => t?.function?.name !== 'communication_send_email'
-  );
-
-  // 执行 Agent Loop（独立会话）
-  const settings = {
-    temperature: profile?.temperature ?? 0.7,
-    max_tokens: profile?.max_tokens ?? 2000,
-  };
-
-  let result = '';
-  const currentMessages = [...messages];
-  const MAX_ITERATIONS = 8;
-
-  for (let i = 0; i < MAX_ITERATIONS; i++) {
-    const response = await client.chat.completions.create({
-      model,
-      messages: currentMessages,
-      tools: toolDefinitions,
-      tool_choice: 'auto',
-      temperature: settings.temperature,
-      // Agent 路径：max_tokens 兜底 ≥8192（人格 max_tokens=0 表示不限），防止工具参数 JSON 被截断
-      max_tokens: resolveAgentMaxTokens(settings.max_tokens),
-    });
-
-    const choice = response.choices[0];
-    if (!choice) throw new Error('LLM 未返回有效响应');
-
-    const assistantMessage = choice.message;
-
-    // LLM 返回普通文本，结束循环
-    // 不以 finish_reason === 'tool_calls' 分流：length 截断时 tool_calls 可能仍可用，走工具路径自愈
-    if (!assistantMessage.tool_calls?.length) {
-      result = assistantMessage.content || '';
-      break;
-    }
-
-    // LLM 请求调用工具
-    currentMessages.push(assistantMessage);
-
-    for (const call of assistantMessage.tool_calls) {
-      let toolResult: string;
-      try {
-        const args = JSON.parse(call.function.arguments);
-
-        // ★ 无人值守模式安全检查：带 x-hitl 声明的敏感工具自动拒绝
-        const toolDef = dynamicToolRegistry.getToolDefinition(call.function.name);
-        const hitlDecl = toolDef?.function?.['x-hitl'];
-        if (hitlDecl) {
-          toolResult = `⚠️ 操作被拒绝：工具「${call.function.name}」需要用户确认，但当前为自动执行模式，无法与用户交互。请改用其他方式或跳过此操作。`;
-        } else {
-          const execResult = await dynamicToolRegistry.executeTool(call.function.name, args, db);
-          toolResult = execResult || `未知工具: ${call.function.name}`;
-        }
-      } catch (err: any) {
-        toolResult = `工具执行失败: ${err.message}`;
-      }
-      currentMessages.push({
-        role: 'tool',
-        tool_call_id: call.id,
-        content: toolResult,
-      });
-    }
-  }
-
-  return result;
+  return agentResponse;
 }
 
 // ========== 发送回复邮件 ==========
