@@ -542,6 +542,8 @@ onUnmounted(() => {
   flex-direction: column;
   background: var(--bg-secondary, #f4f5f7);
   overflow: hidden;
+  /* TitleBar 为 38px 浮层，视图根容器统一让位（与 CommunicationView 同规范） */
+  padding-top: 38px;
 }
 
 /* ===== 顶部栏 ===== */
