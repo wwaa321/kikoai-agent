@@ -934,6 +934,9 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('task-workspace:get-task', taskId),
     createTask: (title: string, description: string, preferredModel?: string) =>
       ipcRenderer.invoke('task-workspace:create-task', { title, description, preferredModel }),
+    /** 拉取任务的 Agent 进度事件历史（挂载时先拉取再订阅，消除竞态） */
+    getAgentProgress: (taskId: string) =>
+      ipcRenderer.invoke('task-workspace:get-agent-progress', taskId),
     deleteTask: (taskId: string) =>
       ipcRenderer.invoke('task-workspace:delete-task', taskId),
     archiveTask: (taskId: string) =>

@@ -66,24 +66,34 @@ function registerIpcHandlers(db: sqlite3.Database): void {
     return await taskManager!.getTask(taskId);
   });
 
-  /** 创建任务并生成第一帧 */
+  /** 创建任务并异步生成第一帧（立即返回，Agent 进度经 agent-progress 事件实时推送） */
   ipcMain.handle('task-workspace:create-task', async (_event, args: { title: string; description: string; preferredModel?: string }) => {
     const task = await taskManager!.createTask(args.title, args.description);
 
-    // 生成第一帧
-    await runner!.run({
+    // ★ 反馈链修复：不 await Agent 执行（fire-and-forget）。
+    // 此前 await 会导致 createTask IPC 阻塞至第一帧完全生成，
+    // 前端 overlay 挂几十秒、TaskWorkbench 在 Agent 结束后才挂载，
+    // 强制展开面板与实时进度全部失效（面板被回放的 finished 事件唤醒，毫无意义）。
+    // 错误经 catch 记录，防止 unhandled rejection；失败场景由
+    // frame-error 事件通知渲染进程。
+    runner!.run({
       taskId: task.id,
       triggerMessage: args.description,
       triggerType: 'task_init',
       preferredModel: args.preferredModel,
+    }).catch((err) => {
+      console.error('[TaskWorkspace] 首帧生成失败:', err);
     });
 
+    // 立即返回任务（此时 Agent 刚启动，前端挂载后可实时观察其工作）
     return await taskManager!.getTask(task.id);
   });
 
   /** 删除任务 */
   ipcMain.handle('task-workspace:delete-task', async (_event, taskId: string) => {
     await taskManager!.deleteTask(taskId);
+    // 同步清理 Agent 进度缓冲，防止 Map 随任务删除残留增长
+    runner!.clearProgressBuffer(taskId);
     return { success: true };
   });
 
@@ -143,6 +153,11 @@ function registerIpcHandlers(db: sqlite3.Database): void {
   });
 
   // ── Provider 信息 ──
+
+  /** 获取任务的 Agent 进度事件历史（挂载时先拉取再订阅，消除订阅时机竞态） */
+  ipcMain.handle('task-workspace:get-agent-progress', (_event, taskId: string) => {
+    return runner!.getAgentProgress(taskId);
+  });
 
   /** 获取当前活跃 Provider 的 ID 和模型列表（供渲染进程读取 localStorage 中的选中模型） */
   ipcMain.handle('task-workspace:get-active-provider', async () => {

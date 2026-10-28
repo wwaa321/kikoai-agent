@@ -40,6 +40,38 @@ const MAX_AGENT_ROUNDS = 15;
 const LLM_TIMEOUT = 60_000;
 
 /**
+ * Agent 进度事件（推送给渲染进程实时工作流面板）
+ *
+ * type 说明：
+ * - round_start:    Agent 开始新一轮迭代
+ * - tool_call:      Agent 正在调用工具
+ * - tool_progress:  工具执行心跳（每 3s，前端就地刷新对应 tool_call 条目的耗时）
+ * - llm_progress:   LLM 推理心跳（每 3s，此前推理期是反馈真空期，复杂任务无法区分"思考中"与"卡死"）
+ * - tool_result:    工具执行完成
+ * - frame_generated: 帧已生成
+ * - finished:       Agent 工作结束（成功或失败）
+ */
+export interface AgentProgressEvent {
+  taskId: string;
+  type: 'round_start' | 'tool_call' | 'tool_progress' | 'llm_progress' | 'tool_result' | 'frame_generated' | 'finished';
+  round?: number;
+  maxRounds?: number;
+  toolName?: string;
+  toolArgs?: string;
+  result?: string;
+  success?: boolean;
+  message?: string;
+  frameTitle?: string;
+  /** 已执行时长（毫秒，仅 tool_progress / llm_progress 时存在） */
+  elapsed?: number;
+  /** 事件产生时间戳（主进程时钟，前端拉取历史后渲染排序/计算总耗时用） */
+  timestamp?: number;
+}
+
+/** 每任务进度事件缓冲上限（环形缓冲，防止长任务内存膨胀） */
+const PROGRESS_BUFFER_LIMIT = 50;
+
+/**
  * 不适用于任务空间的外部工具黑名单（Phase B）
  *
  * 这些工具依赖 ChatWindow 的 IPC 机制或语义上与任务空间无关：
@@ -447,6 +479,15 @@ export class TaskWorkspaceAgentRunner {
   ) {}
 
   /**
+   * 每任务进度事件环形缓冲（taskId → 事件列表，上限 PROGRESS_BUFFER_LIMIT）
+   *
+   * 解决订阅时机竞态：前端 TaskWorkbench 在创建任务后才挂载订阅，
+   * 挂载前产生的进度事件通过此缓冲供 getAgentProgress 拉取补齐。
+   * 任务删除时通过 clearProgressBuffer 清理。
+   */
+  private readonly progressBuffers = new Map<string, AgentProgressEvent[]>();
+
+  /**
    * 构建外部工具适配层（Phase B）
    *
    * 从 dynamicToolRegistry 获取当前可用的工具（核心工具始终可用，
@@ -585,12 +626,30 @@ export class TaskWorkspaceAgentRunner {
 
       // Agent 路径：用户"不限制"（0）时不传 max_tokens，真正由模型决定上限；
       // 显式设置值时兜底 ≥8192，避免 function calling 的 arguments JSON 被截断
-      const response = await client.chat.completions.create(applyMaxTokens({
-        model: model || 'gpt-4o-mini',
-        messages,
-        tools: tools as any,
-        temperature: settings.temperature ?? 0.7,
-      }, resolveAgentMaxTokens(settings.max_tokens)));
+      // ★ 反馈链修复：LLM 推理心跳。工具执行有 tool_progress 心跳，
+      // 但推理期此前是反馈真空期——复杂任务一轮推理可达 30s+，
+      // 前端无任何事件，用户无法区分"思考中"与"卡死"。
+      const llmStartTime = Date.now();
+      const llmHeartbeat = setInterval(() => {
+        this.notifyAgentProgress(taskId, {
+          type: 'llm_progress',
+          round: round + 1,
+          elapsed: Date.now() - llmStartTime,
+        });
+      }, 3000);
+
+      let response;
+      try {
+        response = await client.chat.completions.create(applyMaxTokens({
+          model: model || 'gpt-4o-mini',
+          messages,
+          tools: tools as any,
+          temperature: settings.temperature ?? 0.7,
+        }, resolveAgentMaxTokens(settings.max_tokens)));
+      } finally {
+        // 无论成功/失败/超时都必须停止心跳，防止定时器泄漏持续发事件
+        clearInterval(llmHeartbeat);
+      }
 
       const choice = response.choices[0];
       const assistantMessage = choice.message;
@@ -1131,32 +1190,48 @@ ${widgetSummaries}
   /**
    * 通知渲染进程 Agent 工作进度（实时工作流面板使用）
    *
-   * 事件类型：
-   * - round_start: Agent 开始新一轮迭代
-   * - tool_call: Agent 正在调用工具
-   * - tool_result: 工具执行完成
-   * - frame_generated: 帧已生成
-   * - finished: Agent 工作结束（成功或失败）
+   * 事件先写入每任务环形缓冲再广播：
+   * TaskWorkbench 在创建任务 IPC 返回后才挂载订阅，直接广播必丢早期事件
+   * （round_start 在订阅前发出），缓冲供前端挂载后拉取补齐，消除订阅时机竞态。
    */
-  private notifyAgentProgress(taskId: string, progress: {
-    type: 'round_start' | 'tool_call' | 'tool_progress' | 'tool_result' | 'frame_generated' | 'finished';
-    round?: number;
-    maxRounds?: number;
-    toolName?: string;
-    toolArgs?: string;
-    result?: string;
-    success?: boolean;
-    message?: string;
-    frameTitle?: string;
-    /** 工具已执行时长（毫秒，仅 type=tool_progress 时存在） */
-    elapsed?: number;
-  }): void {
+  private notifyAgentProgress(taskId: string, progress: Omit<AgentProgressEvent, 'taskId'>): void {
+    // 统一时间戳：缓冲与广播必须携带同一值。
+    // 前端按 timestamp|type|toolName|round 去重历史回放与实时事件，
+    // 若实时事件缺 timestamp，同类心跳（如每 3s 的 llm_progress）会被误判为重复而丢弃。
+    const event: AgentProgressEvent = { ...progress, taskId, timestamp: Date.now() };
+
+    // 1. 写入环形缓冲（超限裁剪最旧事件）
+    let buffer = this.progressBuffers.get(taskId);
+    if (!buffer) {
+      buffer = [];
+      this.progressBuffers.set(taskId, buffer);
+    }
+    buffer.push(event);
+    if (buffer.length > PROGRESS_BUFFER_LIMIT) {
+      buffer.splice(0, buffer.length - PROGRESS_BUFFER_LIMIT);
+    }
+
+    // 2. 广播到所有渲染进程（携带与缓冲一致的完整事件）
     const windows = BrowserWindow.getAllWindows();
     for (const win of windows) {
       if (!win.isDestroyed()) {
-        win.webContents.send('task-workspace:agent-progress', { taskId, ...progress });
+        win.webContents.send('task-workspace:agent-progress', event);
       }
     }
+  }
+
+  /**
+   * 获取任务的历史进度事件（TaskWorkbench 挂载时先拉取再订阅，消除竞态）
+   *
+   * 返回缓冲副本，按时间升序；无缓冲时返回空数组。
+   */
+  getAgentProgress(taskId: string): AgentProgressEvent[] {
+    return [...(this.progressBuffers.get(taskId) ?? [])];
+  }
+
+  /** 清理任务的进度缓冲（任务删除时调用，防止 Map 无限增长） */
+  clearProgressBuffer(taskId: string): void {
+    this.progressBuffers.delete(taskId);
   }
 
   /**

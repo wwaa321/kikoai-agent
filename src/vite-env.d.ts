@@ -743,6 +743,8 @@ declare global {
         getTask: (taskId: string) => Promise<any | null>;
         /** 创建任务（自动生成第一帧） */
         createTask: (title: string, description: string, preferredModel?: string) => Promise<any>;
+        /** 拉取任务的 Agent 进度事件历史（挂载时先拉取再订阅，消除竞态） */
+        getAgentProgress: (taskId: string) => Promise<any[]>;
         /** 删除任务及其全部状态和帧 */
         deleteTask: (taskId: string) => Promise<void>;
         /** 归档任务 */

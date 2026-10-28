@@ -92,7 +92,7 @@ let unsubscribeAgentProgress: (() => void) | null = null;
 
 /** 单条进度记录 */
 interface ProgressEntry {
-  type: 'round_start' | 'tool_call' | 'tool_result' | 'frame_generated' | 'finished';
+  type: 'round_start' | 'tool_call' | 'tool_progress' | 'llm_progress' | 'tool_result' | 'frame_generated' | 'finished';
   round?: number;
   toolName?: string;
   toolArgs?: string;
@@ -100,13 +100,24 @@ interface ProgressEntry {
   success?: boolean;
   message?: string;
   frameTitle?: string;
+  /** 已执行时长（毫秒，仅心跳类型携带，就地刷新对应条目） */
+  elapsed?: number;
   timestamp: number;
 }
 
 /** 进度记录列表 */
 const progressEntries = ref<ProgressEntry[]>([]);
-/** 工作流面板是否可见 */
+/** 工作流面板是否可见（Agent 事件触发） */
 const progressVisible = ref(false);
+/**
+ * 用户在 0 帧 loading 期间手动关闭强制展开的面板
+ * （关闭后本次 loading 周期内不再强制弹出，避免打扰）
+ */
+const progressPanelDismissed = ref(false);
+/** LLM 是否推理中（llm_progress 心跳区间），用于面板头部状态显示 */
+const llmBusy = ref(false);
+/** LLM 已推理时长（毫秒） */
+const llmElapsed = ref(0);
 /** 当前轮次 */
 const currentRound = ref(0);
 /** 最大轮次 */
@@ -115,6 +126,34 @@ const maxRounds = ref(15);
 const agentFinished = ref(false);
 /** 面板自动收起定时器 */
 let panelHideTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 面板最终可见性（模板使用）
+ *
+ * 两部分来源：
+ * 1. progressVisible —— 收到 Agent 进度事件后打开
+ * 2. 0 帧 loading 强制展开 —— 新建任务首帧生成期间 Agent 可能长时间静默
+ *    （LLM 推理 30s+），强制展开让用户立刻看到工作流面板而非干等转圈
+ */
+const progressPanelShown = computed(() => {
+  return progressVisible.value
+    || (loading.value && frames.value.length === 0 && !progressPanelDismissed.value);
+});
+
+/**
+ * 任务已进行时长（面板头部展示，回答"是不是卡住了"）
+ *
+ * 取首条与最新事件的时间差；推理/工具心跳每 3s 刷新一次，
+ * 无需额外定时器即可保持"活"的观感。
+ */
+const taskElapsedMs = computed(() => {
+  const entries = progressEntries.value;
+  if (entries.length === 0) return 0;
+  return (entries[entries.length - 1].timestamp - entries[0].timestamp);
+});
+
+/** 历史事件去重集合（key: timestamp|type|toolName|round，防止挂载拉取与订阅窗口期重复） */
+const seenEventKeys = new Set<string>();
 
 /** 当前展示的帧 */
 const currentFrame = computed<Frame | null>(() => {
@@ -269,6 +308,8 @@ async function onFrameRendered(data: { taskId: string; frame: any }) {
     errorMsg.value = `刷新失败：${err instanceof Error ? err.message : String(err)}`;
   } finally {
     loading.value = false;
+    // loading 结束：退出强制展开周期（帧已就绪，面板不再需要兜底展示）
+    progressPanelDismissed.value = false;
   }
 }
 
@@ -277,6 +318,7 @@ function onFrameError(data: { taskId: string; error: string }) {
   // 仅处理当前任务的事件
   if (data.taskId !== props.task.id) return;
   loading.value = false;
+  progressPanelDismissed.value = false;
   errorMsg.value = data.error;
 }
 
@@ -296,13 +338,15 @@ function onTaskCompleted(data: { taskId: string }) {
  * 事件类型：
  * - round_start: 新一轮开始 → 显示面板、更新轮次
  * - tool_call: 工具调用中 → 添加进度条目
+ * - tool_progress: 工具执行心跳 → 不追加条目，就地刷新对应 tool_call 的耗时
+ * - llm_progress: 推理心跳 → 不追加条目，更新面板头部"推理中"状态与 loading 提示
  * - tool_result: 工具执行完成 → 添加结果条目
  * - frame_generated: 帧已生成 → 添加成功条目
  * - finished: Agent 结束 → 标记完成，3 秒后自动收起面板
  */
 function onAgentProgress(data: {
   taskId: string;
-  type: 'round_start' | 'tool_call' | 'tool_result' | 'frame_generated' | 'finished';
+  type: ProgressEntry['type'];
   round?: number;
   maxRounds?: number;
   toolName?: string;
@@ -311,12 +355,25 @@ function onAgentProgress(data: {
   success?: boolean;
   message?: string;
   frameTitle?: string;
-}) {
+  elapsed?: number;
+  /** 事件产生时间戳（主进程时钟，历史回放排序/去重用） */
+  timestamp?: number;
+}, opts?: { silent?: boolean }) {
   // 仅处理当前任务的事件
   if (data.taskId !== props.task.id) return;
 
-  // 显示面板
-  if (!progressVisible.value) {
+  // 历史回放去重：挂载时先拉历史再订阅存在窗口期，同一事件可能经两条路径到达
+  const eventKey = `${data.timestamp ?? 0}|${data.type}|${data.toolName ?? ''}|${data.round ?? ''}`;
+  if (seenEventKeys.has(eventKey)) return;
+  seenEventKeys.add(eventKey);
+
+  // 任何非心跳事件都意味着 LLM 推理已结束（进入工具调用/出结果）
+  if (data.type !== 'llm_progress') {
+    llmBusy.value = false;
+  }
+
+  // silent 模式（回放已结束任务的历史）：只填充数据，不打开面板
+  if (!opts?.silent && !progressVisible.value) {
     progressVisible.value = true;
   }
   // 清除自动收起定时器（Agent 还在工作）
@@ -329,24 +386,96 @@ function onAgentProgress(data: {
   if (data.round) currentRound.value = data.round;
   if (data.maxRounds) maxRounds.value = data.maxRounds;
 
-  // 添加进度条目
-  progressEntries.value.push({ ...data, timestamp: Date.now() });
+  // 心跳事件就地刷新，不产生新条目（防止长任务条目无限膨胀）
+  if (data.type === 'tool_progress') {
+    // 从后往前找最近的同名 tool_call 条目，刷新其耗时
+    for (let i = progressEntries.value.length - 1; i >= 0; i--) {
+      const entry = progressEntries.value[i];
+      if (entry.type === 'tool_call' && entry.toolName === data.toolName) {
+        entry.elapsed = data.elapsed;
+        entry.timestamp = data.timestamp ?? Date.now();
+        break;
+      }
+    }
+    // 同步 loading 提示：让标题栏的"正在生成"跟随工具进度
+    loadingHint.value = `正在${formatToolName(data.toolName || '')} · ${formatDuration(data.elapsed ?? 0)}`;
+    return;
+  }
+  if (data.type === 'llm_progress') {
+    llmBusy.value = true;
+    llmElapsed.value = data.elapsed ?? 0;
+    // 推理期此前是反馈真空期：动态提示让用户明确知道"模型在思考"
+    loadingHint.value = `模型推理中 · ${formatDuration(data.elapsed ?? 0)}`;
+    return;
+  }
+
+  // 普通事件：添加进度条目
+  progressEntries.value.push({ ...data, timestamp: data.timestamp ?? Date.now() });
+
+  // 动态更新 loading 提示（跟随 Agent 实际动作）
+  if (data.type === 'round_start') {
+    loadingHint.value = `第 ${data.round}/${data.maxRounds ?? maxRounds.value} 轮进行中...`;
+  } else if (data.type === 'tool_call') {
+    loadingHint.value = `正在${formatToolName(data.toolName || '')}...`;
+  } else if (data.type === 'frame_generated') {
+    loadingHint.value = `帧「${data.frameTitle ?? ''}」已生成`;
+  }
 
   // finished 事件：3 秒后自动收起面板
   if (data.type === 'finished') {
     agentFinished.value = true;
+    llmBusy.value = false;
+    loadingHint.value = data.success ? '任务处理完成' : (data.message || 'Agent 已结束');
     // 安全保障：如果 Agent 结束时仍无帧（失败场景），关闭 loading
     if (!data.success && frames.value.length === 0) {
       loading.value = false;
+      progressPanelDismissed.value = false;
     }
-    panelHideTimer = setTimeout(() => {
-      progressVisible.value = false;
-    }, 3000);
+    // silent 模式面板本就未打开，无需安排自动收起
+    if (!opts?.silent) {
+      panelHideTimer = setTimeout(() => {
+        progressVisible.value = false;
+      }, 3000);
+    }
   }
 }
 
-/** 手动关闭工作流面板 */
+/**
+ * 拉取任务的 Agent 进度历史（挂载时调用，补齐订阅前丢失的早期事件）
+ *
+ * 分两种模式：
+ * - Agent 仍在工作（缓冲无 finished）：正常回放，面板打开实时跟进
+ * - Agent 已结束（缓冲含 finished）：静默回放，只填充条目不打开面板——
+ *   切换任务再切回、或挂载晚于 Agent 完成时，弹出已完成面板毫无意义
+ */
+async function loadAgentProgressHistory() {
+  try {
+    const history = await window.electron.taskWorkspace.getAgentProgress(props.task.id);
+    if (Array.isArray(history) && history.length > 0) {
+      const agentDone = history.some(ev => ev.type === 'finished');
+      // 逐条走 onAgentProgress（含去重），保证与实时事件同一套合并/展示逻辑
+      for (const ev of history) {
+        onAgentProgress(ev, { silent: agentDone });
+      }
+    }
+  } catch {
+    // 历史拉取失败不阻塞主流程（实时订阅仍在工作）
+  }
+}
+
+/**
+ * 手动关闭工作流面板
+ *
+ * 两种场景：
+ * 1. 正常事件驱动打开（progressVisible=true）→ 直接关闭
+ * 2. 0 帧 loading 强制展开 → 记录 dismissed，本次 loading 周期不再弹出
+ */
 function closeProgressPanel() {
+  if (!progressVisible.value && progressPanelShown.value) {
+    // 处于强制展开状态：标记用户主动关闭
+    progressPanelDismissed.value = true;
+    return;
+  }
   progressVisible.value = false;
   if (panelHideTimer) {
     clearTimeout(panelHideTimer);
@@ -354,11 +483,23 @@ function closeProgressPanel() {
   }
 }
 
+/** 格式化时长（毫秒 → "3s" / "1m 24s"） */
+function formatDuration(ms: number): string {
+  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+  const m = Math.floor(ms / 60_000);
+  const s = Math.round((ms % 60_000) / 1000);
+  return `${m}m ${s}s`;
+}
+
 /** 清空进度记录（切换任务时调用） */
 function resetProgress() {
   progressEntries.value = [];
   currentRound.value = 0;
   agentFinished.value = false;
+  llmBusy.value = false;
+  llmElapsed.value = 0;
+  progressPanelDismissed.value = false;
+  seenEventKeys.clear();
   if (panelHideTimer) {
     clearTimeout(panelHideTimer);
     panelHideTimer = null;
@@ -500,7 +641,12 @@ onMounted(() => {
   // 订阅任务完成事件（用户点击"任务完成"按钮触发）
   unsubscribeTaskCompleted = window.electron.taskWorkspace.onTaskCompleted(onTaskCompleted);
   // 订阅 Agent 工作进度事件（实时工作流面板）
+  // ★ 反馈链修复：先同步订阅再异步拉取主进程缓冲的历史事件——
+  // 创建任务 IPC 返回后 Agent 立即开始工作，round_start 等早期事件
+  // 在本组件挂载前就已发出，仅靠订阅必然丢失。拉取历史经
+  // seenEventKeys 去重，与实时事件双路径安全合并。
   unsubscribeAgentProgress = window.electron.taskWorkspace.onAgentProgress(onAgentProgress);
+  loadAgentProgressHistory();
 });
 
 onBeforeUnmount(() => {
@@ -532,7 +678,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="tw-workbench"
-    :class="{ 'panel-visible': progressVisible }"
+    :class="{ 'panel-visible': progressPanelShown }"
     @click="closeFrameMenu"
   >
     <!-- 任务标题栏 -->
@@ -623,7 +769,7 @@ onBeforeUnmount(() => {
       <div v-if="loading && frames.length === 0" class="wb-generating">
         <div class="wb-gen-spinner"></div>
         <p class="wb-gen-text">{{ loadingHint }}</p>
-        <p class="wb-gen-subtext">Agent 正在分析任务并收集信息，请稍候</p>
+        <p class="wb-gen-subtext">右侧工作流面板实时展示 Agent 行动，可随时查看进展</p>
       </div>
 
       <!-- 帧渲染 -->
@@ -702,7 +848,7 @@ onBeforeUnmount(() => {
     <!-- Agent 实时工作流面板（从右侧滑出） -->
     <Teleport to="body">
       <Transition name="wb-progress-slide">
-        <div v-if="progressVisible" class="wb-progress-panel">
+        <div v-if="progressPanelShown" class="wb-progress-panel">
           <!-- 面板头部 -->
           <header class="wb-progress-header">
             <div class="wb-progress-title">
@@ -710,10 +856,18 @@ onBeforeUnmount(() => {
               <span>Agent 工作流</span>
             </div>
             <div class="wb-progress-meta">
+              <!-- 推理中状态：LLM 推理期此前是反馈真空期，单独标示让用户明确"在思考" -->
+              <span v-if="llmBusy && !agentFinished" class="wb-progress-llm">
+                推理中 · {{ formatDuration(llmElapsed) }}
+              </span>
               <span v-if="!agentFinished" class="wb-progress-round">
                 第 {{ currentRound }}/{{ maxRounds }} 轮
               </span>
               <span v-else class="wb-progress-done">已完成</span>
+              <!-- 任务总耗时：比轮次更直观地回答"是不是卡住了" -->
+              <span v-if="taskElapsedMs > 0" class="wb-progress-elapsed">
+                ⏱ {{ formatDuration(taskElapsedMs) }}
+              </span>
               <button class="wb-progress-close" @click="closeProgressPanel">×</button>
             </div>
           </header>
@@ -734,12 +888,13 @@ onBeforeUnmount(() => {
                 </div>
               </template>
 
-              <!-- 工具调用 -->
+              <!-- 工具调用（tool_progress 心跳就地刷新 elapsed，条目数不膨胀） -->
               <template v-else-if="entry.type === 'tool_call'">
                 <div class="wb-entry-tool">
                   <span class="wb-entry-bullet calling">▸</span>
                   <span class="wb-entry-tool-name">{{ formatToolName(entry.toolName || '') }}</span>
                   <span v-if="entry.toolArgs" class="wb-entry-tool-args">{{ entry.toolArgs }}</span>
+                  <span v-if="entry.elapsed != null" class="wb-entry-tool-elapsed">{{ formatDuration(entry.elapsed) }}</span>
                 </div>
               </template>
 
@@ -1453,6 +1608,29 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-lg);
 }
 
+/* LLM 推理中徽标：紫色系与轮次/耗时区分，闪烁动画传达"正在思考" */
+.wb-progress-llm {
+  color: #a855f7;
+  font-weight: 500;
+  font-size: var(--fs-sm);
+  padding: 2px 8px;
+  background: rgba(168, 85, 247, 0.12);
+  border-radius: var(--radius-lg);
+  animation: wb-llm-pulse 2s ease-in-out infinite;
+}
+
+@keyframes wb-llm-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* 任务总耗时：弱化色，只做参考信息 */
+.wb-progress-elapsed {
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .wb-progress-done {
   color: var(--ok);
   font-weight: 500;
@@ -1541,6 +1719,15 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 200px;
+}
+
+/* 工具调用已执行时长（tool_progress 心跳就地刷新） */
+.wb-entry-tool-elapsed {
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 /* 工具结果 */
