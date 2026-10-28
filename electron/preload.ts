@@ -896,6 +896,9 @@ contextBridge.exposeInMainWorld('electron', {
     /** 控制所有 AAA 应用的 Agent 工具是否自动启用（onEnable/onDisable 调用） */
     setToolsEnabled: (enabled: boolean) =>
       ipcRenderer.invoke('aaa:set-tools-enabled', { enabled }),
+    /** 控制单个 AAA 应用的 Agent CRUD 工具是否对 Agent 暴露（前端运行时不受影响） */
+    setAppToolsEnabled: (appId: string, enabled: boolean) =>
+      ipcRenderer.invoke('aaa:set-app-tools-enabled', { appId, enabled }),
 
     // ── 事件监听 ──
     /** 应用注册事件（返回取消监听函数） */

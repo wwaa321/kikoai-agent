@@ -119,6 +119,21 @@ async function deleteApp(appId: string) {
   }
 }
 
+/**
+ * 切换单个应用的 Agent 工具暴露开关
+ *
+ * 停用后该应用的 6 个 CRUD 工具不对 Agent 可见（省上下文 token），
+ * 前端运行时不受影响。成功后刷新列表以同步卡片徽章状态。
+ */
+async function toggleAgentTools(app: AAAApp, enabled: boolean) {
+  try {
+    await window.electron.aaa.setAppToolsEnabled(app.id, enabled);
+    await loadApps();
+  } catch (err: any) {
+    showAlert('操作失败', `更新应用「${app.name}」的 Agent 工具开关失败: ${err.message}`);
+  }
+}
+
 // ── 事件监听 ──
 function onAppRegistered() {
   loadApps();
@@ -157,6 +172,7 @@ onUnmounted(() => {
       :loading="loading"
       @select="selectApp"
       @delete="deleteApp"
+      @toggle-agent-tools="toggleAgentTools"
     />
 
     <!-- 删除确认弹窗 -->

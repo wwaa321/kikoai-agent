@@ -324,6 +324,13 @@ export interface AAAApp {
   layout: LayoutDef;
   /** 能力声明 */
   capability: CapabilityDef;
+  /**
+   * 该应用的 Agent CRUD 工具是否对 Agent 暴露（应用级开关，与模块级开关 AND 叠加）
+   *
+   * - undefined / true：暴露（默认，旧数据视为启用）
+   * - false：不暴露——6 个 CRUD 工具不对 Agent 可见（省 token），前端运行时不受影响
+   */
+  agentToolsEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }

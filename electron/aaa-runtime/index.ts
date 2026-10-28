@@ -1143,8 +1143,9 @@ function registerIPCHandlers(registry: AppRegistry, db: sqlite3.Database): void 
     // 应用级工具（aaa_app_* 等）与 CRUD 工具同步移除/恢复标记，
     // 否则模块关闭后 Agent 仍可调用 aaa_app_create 等工具绕过禁用状态
     if (payload.enabled) {
-      // 重新自动启用所有应用的 CRUD 工具
+      // 重新自动启用应用的 CRUD 工具（尊重应用级开关：停用的应用不恢复）
       for (const app of apps) {
+        if (app.agentToolsEnabled === false) continue;
         for (const suffix of toolSuffixes) {
           dynamicToolRegistry.addAutoEnabledFunction(`${app.id}_${suffix}`);
         }
@@ -1166,6 +1167,20 @@ function registerIPCHandlers(registry: AppRegistry, db: sqlite3.Database): void 
       console.log(`[AAA Runtime] Tools disabled for ${apps.length} app(s)`);
     }
   });
+
+  /**
+   * 应用级 Agent 工具开关：设置单个应用的 CRUD 工具是否对 Agent 暴露
+   *
+   * 语义：停用后该应用的 6 个 CRUD 工具不对 Agent 可见（省 token），
+   * 前端运行时走 aaa:crud-* IPC 直连存储，不受影响。
+   * 与模块级开关（aaa:set-tools-enabled）为 AND 叠加关系。
+   */
+  ipcMain.handle(
+    'aaa:set-app-tools-enabled',
+    async (_event, payload: { appId: string; enabled: boolean }) => {
+      return registry.setAgentToolsEnabled(payload.appId, payload.enabled);
+    },
+  );
 }
 
 // ─────────────────────────── 事件推送 ───────────────────────────

@@ -442,6 +442,7 @@ export function initDB() {
       schema TEXT NOT NULL,            -- SchemaDef JSON
       layout TEXT NOT NULL,            -- LayoutDef JSON
       capability TEXT NOT NULL,        -- CapabilityDef JSON
+      agent_tools_enabled INTEGER NOT NULL DEFAULT 1,  -- 该应用的 Agent CRUD 工具是否暴露给 Agent（0=仅前端可用，不占 Agent 上下文）
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -567,6 +568,7 @@ export function initDB() {
       migrateMaxTokensUnlimited();
       migrateNoteVaultDefault();
       migrateConversationsMcpMounted();
+      migrateAAAppsAgentToolsEnabled();
     }
   });
 
@@ -592,6 +594,35 @@ export function initDB() {
               console.error('[DB] Failed to add mcp_mounted column:', alterErr);
             } else {
               console.log('[DB] Migrated conversations table: added mcp_mounted column');
+            }
+          }
+        );
+      }
+    });
+  }
+
+  /**
+   * 列迁移：aaa_apps 表新增 agent_tools_enabled 列（应用级 Agent 工具开关）
+   *
+   * - 语义：0 = 该应用的 6 个 CRUD Agent 工具不对 Agent 暴露（前端照常可用）
+   * - 旧库升级不丢数据：ALTER TABLE ADD COLUMN 带默认值，旧行自动视为启用（1）
+   * - 迁移模式与 migrateConversationsMcpMounted 保持一致（PRAGMA table_info 探测）
+   */
+  function migrateAAAppsAgentToolsEnabled() {
+    dbInstance.all("PRAGMA table_info(aaa_apps)", (err, columns: any[]) => {
+      if (err) {
+        console.error('[DB] Failed to check aaa_apps columns:', err);
+        return;
+      }
+      const columnNames = columns.map(col => col.name);
+      if (!columnNames.includes('agent_tools_enabled')) {
+        dbInstance.run(
+          'ALTER TABLE aaa_apps ADD COLUMN agent_tools_enabled INTEGER NOT NULL DEFAULT 1',
+          (alterErr) => {
+            if (alterErr) {
+              console.error('[DB] Failed to add agent_tools_enabled column:', alterErr);
+            } else {
+              console.log('[DB] Migrated aaa_apps table: added agent_tools_enabled column');
             }
           }
         );

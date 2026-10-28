@@ -24,6 +24,8 @@ withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'select', app: AAAApp): void;
   (e: 'delete', appId: string): void;
+  /** 切换单个应用的 Agent CRUD 工具暴露开关（IPC 由父组件统一处理） */
+  (e: 'toggle-agent-tools', app: AAAApp, enabled: boolean): void;
 }>();
 
 /** 正在导出的应用 ID（用于按钮禁用状态） */
@@ -70,6 +72,11 @@ function getAppIcon(icon: string | undefined): string {
   if (!icon) return '📦';
   // 如果 icon 是纯 ASCII 字符串（如 "Kanban"、"Blocks"），视为 lucide 图标名，不显示
   return isEmoji(icon) ? icon : '📦';
+}
+
+/** 应用 Agent 工具是否对 Agent 暴露（undefined 视为启用，兼容旧数据） */
+function isAgentToolsEnabled(app: AAAApp): boolean {
+  return app.agentToolsEnabled !== false;
 }
 
 /** 导出应用为目录 */
@@ -148,6 +155,13 @@ async function onImport() {
           <span class="app-icon">{{ getAppIcon(app.icon) }}</span>
           <div class="card-actions">
             <button
+              class="agent-toggle-btn"
+              :class="{ 'is-off': !isAgentToolsEnabled(app) }"
+              type="button"
+              :title="isAgentToolsEnabled(app) ? '停用 Agent 工具（应用仍可正常使用）' : '启用 Agent 工具（Agent 可读写该应用数据）'"
+              @click.stop="emit('toggle-agent-tools', app, !isAgentToolsEnabled(app))"
+            >🤖</button>
+            <button
               class="export-btn"
               type="button"
               :disabled="exportingId === app.id"
@@ -168,6 +182,7 @@ async function onImport() {
             <span class="meta-field">{{ app.schema.fields.length }} 个字段</span>
             <span class="meta-sep">·</span>
             <span class="meta-version">v{{ app.version }}</span>
+            <span v-if="!isAgentToolsEnabled(app)" class="agent-off-badge" title="Agent 工具已停用，仅前端可用">Agent 已停</span>
           </p>
           <p class="app-time">创建于 {{ formatTime(app.createdAt) }}</p>
         </div>
@@ -314,6 +329,32 @@ async function onImport() {
   align-items: center;
 }
 
+/* Agent 工具开关按钮（🤖）：启用态正常显示，停用态灰度 + 半透明示意 */
+.agent-toggle-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-md);
+  opacity: 0;
+  transition: opacity 0.15s, filter 0.15s, background 0.15s;
+}
+
+.app-card:hover .agent-toggle-btn,
+.agent-toggle-btn.is-off {
+  opacity: 1;
+}
+
+.agent-toggle-btn.is-off {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.agent-toggle-btn:hover {
+  background: var(--hover);
+}
+
 .export-btn {
   background: none;
   border: none;
@@ -386,6 +427,18 @@ async function onImport() {
 
 .meta-sep {
   opacity: 0.5;
+}
+
+/* Agent 已停徽章：警示色小胶囊，随主题令牌自适应 */
+.agent-off-badge {
+  font-size: var(--fs-xs);
+  color: var(--warning);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-sm);
+  padding: 0 5px;
+  line-height: 16px;
+  opacity: 0.85;
+  white-space: nowrap;
 }
 
 .app-time {

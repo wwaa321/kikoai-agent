@@ -220,6 +220,8 @@ export class AppRegistry {
           schema: JSON.parse(row.schema),
           layout: JSON.parse(row.layout),
           capability: JSON.parse(row.capability),
+          // 应用级 Agent 工具开关（旧库行为 NULL/1 → 启用，0 → 停用）
+          agentToolsEnabled: row.agent_tools_enabled === 0 ? false : true,
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         };
@@ -272,8 +274,8 @@ export class AppRegistry {
     // 5. 写入 aaa_apps 表（捕获 SQLITE_CONSTRAINT 防止并发注册竞态）
     try {
       await this.dbRun(
-        `INSERT INTO aaa_apps (id, name, icon, version, schema, layout, capability, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO aaa_apps (id, name, icon, version, schema, layout, capability, agent_tools_enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
         [
           app.id,
           app.name,
@@ -483,9 +485,9 @@ export class AppRegistry {
    * 为应用生成 Agent 工具并注册到 DynamicAgentToolRegistry
    *
    * 同一应用重复调用会覆盖旧工具（Map 特性）。
-   * 工具定义始终注册（保留暂停语义，重新启用模块后无需重新生成）；
-   * 自动启用标记仅在模块开启（toolsAutoEnabled）时添加，
-   * 否则 Agent 看不到这些工具（模块关闭状态跨重启保持）。
+   * 工具定义始终注册（保留暂停语义，重新启用后无需重新生成）；
+   * 自动启用标记仅在「模块开关 && 应用级开关」同时开启时添加，
+   * 否则 Agent 看不到这些工具（两级开关状态均跨重启保持）。
    */
   private registerAgentTools(app: AAAApp): void {
     const tools = this.toolGen.generate(app, this.storage);
@@ -494,10 +496,53 @@ export class AppRegistry {
       dynamicToolRegistry.registerExtensionTool(tool);
       toolNames.push(tool.definition.function.name);
     }
-    // 模块禁用时跳过自动启用：工具定义保留但 Agent 不可见
-    if (this.toolsAutoEnabled) {
+    // 两级开关 AND 语义：模块禁用 或 应用级停用（agentToolsEnabled === false）时跳过自动启用
+    if (this.toolsAutoEnabled && app.agentToolsEnabled !== false) {
       dynamicToolRegistry.addAutoEnabledFunctions(toolNames);
     }
+  }
+
+  /**
+   * 设置单个应用的 Agent CRUD 工具暴露开关（应用级开关的唯一写入点）
+   *
+   * 行为：
+   * 1. 持久化到 aaa_apps.agent_tools_enabled（不触碰 updated_at，应用定义未变更）
+   * 2. 同步内存缓存
+   * 3. 联动 DynamicAgentToolRegistry 的自动启用标记：
+   *    - 停用：移除 6 个工具的标记（定义保留，Agent 不可见）
+   *    - 启用：仅在模块开关开启时恢复标记（AND 语义，模块关闭时应用级开启不生效）
+   *
+   * @returns 更新后的 AAAApp
+   */
+  async setAgentToolsEnabled(appId: string, enabled: boolean): Promise<AAAApp> {
+    const app = this.apps.get(appId);
+    if (!app) {
+      throw new Error(`应用「${appId}」不存在`);
+    }
+
+    // 1. 持久化（列带 NOT NULL DEFAULT 1，此更新恒有值）
+    await this.dbRun(
+      'UPDATE aaa_apps SET agent_tools_enabled = ? WHERE id = ?',
+      [enabled ? 1 : 0, appId],
+    );
+
+    // 2. 同步内存缓存
+    app.agentToolsEnabled = enabled;
+
+    // 3. 联动工具注册表的自动启用标记（6 个 CRUD 工具）
+    const toolSuffixes = ['create', 'update', 'delete', 'query', 'get', 'count'];
+    const shouldAutoEnable = enabled && this.toolsAutoEnabled;
+    for (const suffix of toolSuffixes) {
+      const toolName = `${appId}_${suffix}`;
+      if (shouldAutoEnable) {
+        dynamicToolRegistry.addAutoEnabledFunction(toolName);
+      } else {
+        dynamicToolRegistry.removeAutoEnabledFunction(toolName);
+      }
+    }
+
+    console.log(`[AAARegistry] Agent tools ${enabled ? 'enabled' : 'disabled'} for app: ${appId}`);
+    return app;
   }
 
   /** 封装 db.all 为 Promise */

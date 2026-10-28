@@ -700,6 +700,8 @@ declare global {
           Promise<{ content: string }>;
         /** 控制所有 AAA 应用的 Agent 工具是否自动启用 */
         setToolsEnabled: (enabled: boolean) => Promise<void>;
+        /** 控制单个 AAA 应用的 Agent CRUD 工具是否对 Agent 暴露（返回更新后的应用） */
+        setAppToolsEnabled: (appId: string, enabled: boolean) => Promise<any>;
         /** 应用注册事件 */
         onAppRegistered: (callback: (app: any) => void) => () => void;
         /** 应用注销事件 */

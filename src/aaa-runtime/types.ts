@@ -252,6 +252,8 @@ export interface AAAApp {
   schema: SchemaDef;
   layout: LayoutDef;
   capability: CapabilityDef;
+  /** 该应用的 Agent CRUD 工具是否对 Agent 暴露（false = 已停用，前端不受影响） */
+  agentToolsEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
