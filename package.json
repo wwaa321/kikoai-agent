@@ -1,6 +1,6 @@
 {
   "name": "kikoai-agent",
-  "version": "2.5.12",
+  "version": "2.5.13",
   "description": "KikoAI Agent - 面向个人知识管理与长期协作的智能体",
   "author": "MOAONO",
   "main": "dist-electron/main.js",

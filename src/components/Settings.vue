@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import ToolboxManager from './ToolboxManager.vue';
 import McpSettings from './McpSettings.vue';
 
-const appVersion = '2.5.12';
+const appVersion = '2.5.13';
 
 interface Provider {
   id: string;
