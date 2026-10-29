@@ -954,6 +954,19 @@ contextBridge.exposeInMainWorld('electron', {
     getState: (taskId: string) =>
       ipcRenderer.invoke('task-workspace:get-state', taskId),
 
+    // ── 导出 ──
+    /** 导出任务为 PDF（主进程离屏渲染 + printToPDF） */
+    exportPdf: (taskId: string) =>
+      ipcRenderer.invoke('task-workspace:export-pdf', { taskId }),
+    /**
+     * 通知主进程「导出页渲染就绪」
+     *
+     * 仅导出窗口（?mode=task-export）使用：图片/Mermaid/Canvas 全部渲染完成后
+     * 才发送，主进程据此决定 printToPDF 时机，避免导出空白图表。
+     */
+    notifyExportReady: () =>
+      ipcRenderer.send('task-export:ready'),
+
     // ── 交互 ──
     clickAction: (taskId: string, frameId: string, actionId: string, preferredModel?: string) =>
       ipcRenderer.invoke('task-workspace:click-action', { taskId, frameId, actionId, preferredModel }),

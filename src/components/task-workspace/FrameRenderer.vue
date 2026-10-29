@@ -28,9 +28,17 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   /** 任务是否已完成（完成后禁用所有交互按钮） */
   taskCompleted?: boolean;
+  /**
+   * 只读导出模式：隐藏 actions 按钮区与底部操作栏
+   *
+   * 导出为 PDF 等静态快照时，交互按钮无意义。
+   * 默认 false，不影响 Task Workbench 现有行为。
+   */
+  readonly?: boolean;
 }>(), {
   loading: false,
   taskCompleted: false,
+  readonly: false,
 });
 
 const emit = defineEmits<{
@@ -119,8 +127,8 @@ function colSpanStyle(colSpan?: number) {
       <span class="fr-note-text">{{ frame.agentNote }}</span>
     </div>
 
-    <!-- 动作按钮区 -->
-    <footer v-if="frame.actions && frame.actions.length > 0" class="fr-actions">
+    <!-- 动作按钮区（只读导出模式下隐藏：静态快照无交互意义） -->
+    <footer v-if="!readonly && frame.actions && frame.actions.length > 0" class="fr-actions">
       <button
         v-for="action in frame.actions"
         :key="action.id"
@@ -134,8 +142,8 @@ function colSpanStyle(colSpan?: number) {
       </button>
     </footer>
 
-    <!-- 帧底部操作栏：仅当前帧显示控制按钮 -->
-    <div v-if="isCurrent" class="fr-footer">
+    <!-- 帧底部操作栏：仅当前帧显示控制按钮（只读导出模式下隐藏） -->
+    <div v-if="!readonly && isCurrent" class="fr-footer">
       <button
         class="fr-complete-btn"
         :disabled="loading || taskCompleted"

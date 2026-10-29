@@ -757,6 +757,12 @@ declare global {
         getFrame: (frameId: string) => Promise<any | null>;
         /** 获取任务状态（Agent 的"记忆"） */
         getState: (taskId: string) => Promise<any | null>;
+        /** 导出任务为 PDF（主进程离屏渲染 + printToPDF） */
+        exportPdf: (taskId: string) => Promise<
+          { success: boolean; path?: string; error?: string; canceled?: boolean }
+        >;
+        /** 通知主进程导出页渲染就绪（仅导出窗口使用） */
+        notifyExportReady: () => void;
         /** 触发帧内按钮动作，Agent 将基于动作生成下一帧 */
         clickAction: (taskId: string, frameId: string, actionId: string, preferredModel?: string) => Promise<void>;
         /** 发送文本指令，Agent 将生成下一帧 */

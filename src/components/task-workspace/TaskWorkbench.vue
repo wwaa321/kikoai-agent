@@ -45,6 +45,56 @@ const state = ref<TaskState | null>(null);
 const loading = ref(false);
 /** 加载提示文案 */
 const loadingHint = ref('Agent 正在生成...');
+/** 是否正在导出 PDF（导出期间禁用按钮，避免重复触发保存对话框） */
+const exporting = ref(false);
+/** 导出结果内联提示文案（空串表示不显示） */
+const exportMsg = ref('');
+/** 导出提示是否为错误态（决定文案配色） */
+const exportMsgIsError = ref(false);
+/** 导出提示自动清除定时器 */
+let exportMsgTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 设置导出结果提示（标题栏内联展示，5s 后自动清除）
+ *
+ * 不使用 NotificationService：该项目未注册任何 UI handler，
+ * 调用不会产生可见反馈，故在此做组件内提示。
+ */
+function setExportMsg(message: string, isError: boolean): void {
+  exportMsg.value = message;
+  exportMsgIsError.value = isError;
+  if (exportMsgTimer) clearTimeout(exportMsgTimer);
+  exportMsgTimer = setTimeout(() => {
+    exportMsg.value = '';
+    exportMsgTimer = null;
+  }, 5000);
+}
+
+/**
+ * 导出当前任务为 PDF
+ *
+ * 主进程会创建隐藏窗口复用本组件渲染后 printToPDF（见 export-service.ts）。
+ * 无帧或 Agent 生成中不允许导出（按钮已禁用，此处再兜底一次）。
+ * 结果处理：成功提示保存路径；用户取消保存属正常操作，静默；其余失败提示错误。
+ */
+async function handleExportPdf() {
+  if (exporting.value || loading.value || frames.value.length === 0) return;
+  exporting.value = true;
+  try {
+    const result = await window.electron.taskWorkspace.exportPdf(props.task.id);
+    if (result.success) {
+      setExportMsg(`已导出 PDF：${result.path}`, false);
+    } else if (!result.canceled) {
+      setExportMsg(result.error || '导出失败', true);
+    }
+  } catch (err) {
+    // IPC 异常兜底，避免未捕获异常打断工作台
+    setExportMsg(`导出失败：${err instanceof Error ? err.message : String(err)}`, true);
+  } finally {
+    exporting.value = false;
+  }
+}
+
 /** 指令输入文本 */
 const commandText = ref('');
 /** State 面板是否展开 */
@@ -672,6 +722,11 @@ onBeforeUnmount(() => {
     clearTimeout(panelHideTimer);
     panelHideTimer = null;
   }
+  // 清理导出提示定时器
+  if (exportMsgTimer) {
+    clearTimeout(exportMsgTimer);
+    exportMsgTimer = null;
+  }
 });
 </script>
 
@@ -691,6 +746,24 @@ onBeforeUnmount(() => {
           <span class="wb-loading-dot"></span>
           <span class="wb-loading-text">{{ loadingHint }}</span>
         </span>
+        <!-- 导出区：结果提示 + 导出按钮（无帧或生成中禁用） -->
+        <div class="wb-export-group">
+          <span
+            v-if="exportMsg"
+            class="wb-export-msg"
+            :class="{ 'is-error': exportMsgIsError }"
+            :title="exportMsg"
+          >{{ exportMsg }}</span>
+          <button
+            class="wb-export-btn"
+            type="button"
+            :disabled="loading || exporting || frames.length === 0"
+            :title="frames.length === 0 ? '暂无帧内容可导出' : '导出为 PDF 文件，便于分享'"
+            @click.stop="handleExportPdf"
+          >
+            {{ exporting ? '导出中…' : '导出 PDF' }}
+          </button>
+        </div>
       </div>
       <!-- 任务描述：默认 2 行截断，溢出时显示「展开/收起」按钮，避免抢占帧渲染区空间 -->
       <div v-if="task.description" class="wb-desc-wrap">
@@ -967,6 +1040,53 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+/* 导出区：靠右对齐，不与标题区左侧内容争抢空间 */
+.wb-export-group {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+/* 导出结果提示：单行截断，完整路径通过 title 悬浮查看 */
+.wb-export-msg {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--ok);
+}
+
+.wb-export-msg.is-error {
+  color: var(--error);
+}
+
+/* 导出 PDF 按钮 */
+.wb-export-btn {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.2s, color 0.2s;
+}
+
+.wb-export-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wb-export-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .wb-title {

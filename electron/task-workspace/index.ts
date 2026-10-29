@@ -16,6 +16,7 @@ import { FrameManager } from './frame-manager';
 import { StateManager } from './state-manager';
 import { TaskWorkspaceAgentRunner } from './agent-runner';
 import { ActionRouter } from './action-router';
+import { exportTaskToPdf } from './export-service';
 import type { TaskStatus } from './types';
 
 /** 单例引用 */
@@ -167,6 +168,25 @@ function registerIpcHandlers(db: sqlite3.Database): void {
         else resolve(row ? { id: row.id, models: row.models } : null);
       });
     });
+  });
+
+  // ── 导出 ──
+
+  /**
+   * 导出任务为 PDF（离屏渲染 + printToPDF）
+   *
+   * 数据依赖注入给导出服务，避免其直接持有 manager 单例；
+   * ownerWindow 取触发导出的窗口，保证保存对话框归属正确。
+   */
+  ipcMain.handle('task-workspace:export-pdf', async (event, args: { taskId: string }) => {
+    return await exportTaskToPdf(
+      BrowserWindow.fromWebContents(event.sender),
+      args.taskId,
+      {
+        getTask: (id) => taskManager!.getTask(id),
+        getFrames: (id) => frameManager!.listFrames(id),
+      },
+    );
   });
 
   // ── 事件监听 ──

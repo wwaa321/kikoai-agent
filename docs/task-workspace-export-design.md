@@ -82,7 +82,7 @@
 |---|---|---|
 | Task | `taskManager.getTask(taskId)` | 标题/描述/状态/帧数/时间 |
 | TaskState | `stateManager.getState(taskId)` | 已完成/当前阶段/待完成/摘要 |
-| Frame[] | `frameManager.getFrames(taskId)` | 帧序列（含 widgets/actions/agentNote） |
+| Frame[] | `frameManager.listFrames(taskId)` | 帧序列（含 widgets/actions/agentNote） |
 
 三层数据均已通过 IPC 暴露（`task-workspace:get-task` / `get-state` / `get-frames`），见 [index.ts#L65-L67](file:///d:/project/kikoai_plus/electron/task-workspace/index.ts#L65-L67) 与 [preload.ts#L929-L955](file:///d:/project/kikoai_plus/electron/preload.ts#L929-L955)。
 
@@ -254,14 +254,31 @@ readonly?: boolean; // 默认 false，不影响现有调用
 
 ---
 
+### 6.6 Widget 注册前置（实测踩坑）
+
+`FrameRenderer` 通过 `taskWorkspaceWidgetRegistry` 动态解析组件，而注册是**副作用函数** `registerTaskWorkspaceWidgets()`（[widgets/index.ts#L33](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/index.ts#L33)），正常路径由 [TaskWorkspace.vue#L207](file:///d:/project/kikoai_plus/src/components/task-workspace/TaskWorkspace.vue#L207) 的 `onMounted` 触发。
+
+导出页不经过 `TaskWorkspace`，**必须在 `TaskExportApp` 入口显式调用注册**，否则 registry 为空，12 种 Widget 全部退化为「未知 Widget 类型」占位（导出页面只剩标题与 State 可读）。
+
+> 该问题与渲染时序无关，是纯初始化缺失；首次实机验证时曾误判为「异步渲染未就绪」。
+
+---
+
 ## 七、IPC 与类型
 
 ### 7.1 新增 IPC handler（`electron/task-workspace/index.ts`）
 
 ```ts
 /** 导出任务为 PDF（离屏渲染 + printToPDF） */
-ipcMain.handle('task-workspace:export-pdf', async (_event, args: { taskId: string }) => {
-  return await exportTaskToPdf(args.taskId);
+ipcMain.handle('task-workspace:export-pdf', async (event, args: { taskId: string }) => {
+  return await exportTaskToPdf(
+    BrowserWindow.fromWebContents(event.sender),   // 保存对话框归属窗口
+    args.taskId,
+    {                                             // 数据依赖注入，避免耦合 manager 单例
+      getTask: (id) => taskManager!.getTask(id),
+      getFrames: (id) => frameManager!.listFrames(id),
+    },
+  );
 });
 ```
 
@@ -333,9 +350,11 @@ notifyExportReady: () => void;
 
 - `frames.length === 0` 或 `loading` 时禁用
 - 导出中显示「导出中…」并禁用
-- 成功：提示路径，可选「打开所在文件夹」（`shell.showItemInFolder`）
+- 成功：标题栏内联提示保存路径（单行截断，`title` 悬浮看全文，5s 自动消失）
 - 取消：静默
-- 失败：提示错误信息
+- 失败：标题栏内联错误提示
+
+> 提示采用**组件内联展示**，不使用 `NotificationService`——该项目未注册任何 UI handler，调用不会产生可见反馈（已核对 `src/services/NotificationService.ts` 仅有 `registerHandler` 定义，无调用方）。
 
 ### 8.3 文案
 
@@ -386,11 +405,11 @@ notifyExportReady: () => void;
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| Phase 1 | `TaskExportApp.vue` + 入口分支 + 单帧静态渲染验证 | ⬜ 未开始 |
-| Phase 2 | `export-service.ts` + 隐藏窗口 + printToPDF + 保存 | ⬜ 未开始 |
-| Phase 3 | 就绪握手（图片/Mermaid/ECharts/vis 轮询） | ⬜ 未开始 |
-| Phase 4 | TaskWorkbench 按钮与状态反馈 | ⬜ 未开始 |
-| Phase 5 | 全场景验证（单帧/多帧/含图表/含 Mermaid/含自定义协议图片/100 帧） | ⬜ 未开始 |
+| Phase 1 | `TaskExportApp.vue` + 入口分支 + `FrameRenderer` readonly 开关 + 单帧静态渲染验证 | ✅ 已实机验证 |
+| Phase 2 | `export-service.ts` + 隐藏窗口 + printToPDF + 保存 | ✅ 已实机验证（PDF 成功生成） |
+| Phase 3 | 就绪握手（图片/Mermaid/ECharts/vis 轮询） | ✅ 已实机验证（12 种 Widget 全部正常渲染） |
+| Phase 4 | TaskWorkbench 按钮与状态反馈 | ✅ 已实现（标题栏按钮 + 导出中禁用态 + 内联结果提示；待交互验证） |
+| Phase 5 | 全场景验证（单帧/多帧/含图表/含 Mermaid/含自定义协议图片/100 帧） | ✅ 基本验证通过（用户实机确认：单帧/多帧/图表/Mermaid/图片均正常） |
 
 ---
 
@@ -453,7 +472,7 @@ notifyExportReady: () => void;
 |---|---|---|
 | `taskManager.getTask` | [task-manager.ts](file:///d:/project/kikoai_plus/electron/task-workspace/task-manager.ts) | 拉取 Task |
 | `stateManager.getState` | [state-manager.ts](file:///d:/project/kikoai_plus/electron/task-workspace/state-manager.ts) | 拉取 TaskState |
-| `frameManager.getFrames` | [frame-manager.ts](file:///d:/project/kikoai_plus/electron/task-workspace/frame-manager.ts) | 拉取 Frame[] |
+| `frameManager.listFrames` | [frame-manager.ts#L141](file:///d:/project/kikoai_plus/electron/task-workspace/frame-manager.ts#L141) | 拉取 Frame[] |
 | `dialog.showSaveDialog` | [aaa-runtime/index.ts#L923](file:///d:/project/kikoai_plus/electron/aaa-runtime/index.ts#L923) | 保存路径选择 |
 | `workspaceService.saveFile` | [workspace-service.ts#L138](file:///d:/project/kikoai_plus/electron/workspace-service.ts#L138) | 备选落盘方式 |
 | `FrameRenderer` | [FrameRenderer.vue](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue) | 帧渲染（加 readonly 开关） |
