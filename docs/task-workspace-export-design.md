@@ -1,10 +1,34 @@
-# Task Workspace 任务导出方案设计（HTML 自包含单文件）
+# Task Workspace 任务导出方案设计（PDF 优先 · 离屏渲染复用）
 
-> 版本: v1.0
-> 日期: 2026-07-29
-> 设计原则: 低侵入 · 复用优先 · 单文件自包含 · 零新依赖
+> 版本: v2.0
+> 日期: 2026-10-29
+> 状态: **方案已定，尚未实现**
+> 设计原则: 复用优先 · 单一事实来源 · 低侵入 · 零新依赖
 > 上游约束: [live-app-design.md](file:///d:/project/kikoai_plus/docs/live-app-design.md)
-> 复用基础: [design-workspace-file-saver.md](file:///d:/project/kikoai_plus/docs/design-workspace-file-saver.md)（workspace-service 文件保存能力）
+> 复用基础: [design-workspace-file-saver.md](file:///d:/project/kikoai_plus/docs/design-workspace-file-saver.md)
+
+---
+
+## 〇、变更记录与同步约定
+
+### 0.1 变更记录
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| v1.0 | 2026-07-29 | 初版：主进程字符串拼装 HTML 自包含单文件；覆盖 8 种 Widget |
+| **v2.0** | **2026-10-29** | **推翻 v1.0 核心方案**：改为「离屏 BrowserWindow 复用 Vue 组件渲染 + `webContents.printToPDF`」；Widget 清单校正为 12 种；补齐自定义协议图片、Mermaid 渲染、异步就绪握手等 v1.0 遗漏的关键约束 |
+
+> v1.0 的具体决策仍保留在第 12 章「决策记录」中并标注为已废弃，便于日后追溯"为什么改"。
+
+### 0.2 同步约定（重要）
+
+本文档是导出功能的**唯一事实来源**。以下任一变更发生时，**必须同步更新本文档**，否则以文档为准排查问题时会产生误判：
+
+1. `src/task-workspace/types.ts` 的 `WidgetType` 增加/删除 Widget → 更新第 2.1 节 Widget 清单
+2. `electron/task-workspace/index.ts` 的 `task-workspace:*` IPC 变更 → 更新第 7 章
+3. `electron/preload.ts` / `src/vite-env.d.ts` 的 `taskWorkspace` 命名空间变更 → 更新第 7 章
+4. `workspace-image://` / `vault-image://` 协议注册方式变更 → 更新第 3.2 节
+5. 导出能力实际落地后 → 更新第 10 章「实现状态」
 
 ---
 
@@ -12,475 +36,427 @@
 
 ### 1.1 需求
 
-用户在 Task Workspace 完成一个任务后，希望将任务成果（Task + State + Frame 序列）导出到外部使用：归档、分享、二次编辑、打印留存。
+用户在 Task Workspace 完成一个任务后，希望把任务成果（Task + State + Frame 序列）导出为文件，用于归档、分享、打印。
 
 ### 1.2 目标
 
-- 导出为**单个自包含 HTML 文件**，双击即可在浏览器打开
-- 保留任务结构、状态面板、所有帧的布局与样式
-- 复用现有 `workspace-service.saveFile` 落地，不引入新依赖
-- 不破坏 Task Workspace 现有架构，纯新增模块
+- 导出为**单个 PDF 文件**，任意 PDF 阅读器/浏览器/打印机可直接打开
+- 忠实呈现任务结构：标题、State 面板、所有帧的 Widget 布局与内容
+- **最大化复用现有 Vue 组件渲染**，不在主进程重写任一 Widget
+- 复用现有 `dialog.showSaveDialog` 落地文件，不引入新依赖
 
 ### 1.3 非目标
 
-- 不开发 PDF 导出（用户可从 HTML 浏览器 `Ctrl+P → 另存为 PDF` 自行完成）
-- 不开发图片导出（多帧拼接性价比低）
-- 不做导入功能（JSON 数据快照预留，见第十四章决策记录）
+- 不做 HTML 单文件导出（原因见第 3.2 节，图片协议问题是硬伤）
+- 不做图片（PNG）导出、不做导入、不做增量更新、不做版本管理
+- 不保留帧间交互（actions 按钮、重新生成等）
 
 ---
 
-## 二、现有能力盘点
+## 二、现有能力盘点（已核对代码）
 
-### 2.1 数据层（已就绪）
+### 2.1 Widget 清单：实际 12 种
 
-| 数据 | 来源 | 说明 |
+`WidgetType` 定义见 [types.ts#L9-L21](file:///d:/project/kikoai_plus/src/task-workspace/types.ts#L9-L21)，注册见 [widgets/index.ts#L36-L47](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/index.ts#L36-L47)，校验白名单见 [frame-validator.ts#L13-L19](file:///d:/project/kikoai_plus/electron/task-workspace/frame-validator.ts#L13-L19)。
+
+| # | Widget | 渲染技术 | 导出关注点 |
+|---|---|---|---|
+| 1 | DataTable | 纯 DOM | 无特殊处理 |
+| 2 | MetricCard | 纯 DOM | 无特殊处理 |
+| 3 | MarkdownText | markdown-it → v-html | 无特殊处理 |
+| 4 | ComparisonGrid | 纯 DOM | `image` 字段走自定义协议 |
+| 5 | InfoCard | 纯 DOM + markdown | `cover` 字段走自定义协议 |
+| 6 | TimelineView | 纯 DOM | 无特殊处理 |
+| 7 | PaperList | 纯 DOM | 外链在 PDF 中不可点，可接受 |
+| 8 | EvidenceBoard | 纯 DOM | 无特殊处理 |
+| 9 | ClaimVerifyCard | 纯 DOM | 无特殊处理 |
+| 10 | DataChart | ECharts **Canvas** | 需要真实 DOM + 容器宽度 |
+| 11 | Diagram | vis-network **Canvas** | 需要真实 DOM，hierarchical 布局 |
+| 12 | Mermaid | **动态 import + 浏览器 DOM 渲染** | 主进程 Node 侧无法渲染 |
+
+> 结论：12 种中 9 种纯 DOM、2 种 Canvas、1 种动态 import 异步渲染。**全部只能在渲染进程（浏览器环境）正确渲染**。
+
+### 2.2 数据层（已就绪）
+
+| 数据 | 获取方式 | 说明 |
 |---|---|---|
 | Task | `taskManager.getTask(taskId)` | 标题/描述/状态/帧数/时间 |
 | TaskState | `stateManager.getState(taskId)` | 已完成/当前阶段/待完成/摘要 |
 | Frame[] | `frameManager.getFrames(taskId)` | 帧序列（含 widgets/actions/agentNote） |
 
-> 三层数据均已有 IPC 暴露（`task-workspace:get-task` / `get-state` / `get-frames`），导出器可直接在主进程复用 manager 方法，无需新增查询逻辑。
+三层数据均已通过 IPC 暴露（`task-workspace:get-task` / `get-state` / `get-frames`），见 [index.ts#L65-L67](file:///d:/project/kikoai_plus/electron/task-workspace/index.ts#L65-L67) 与 [preload.ts#L929-L955](file:///d:/project/kikoai_plus/electron/preload.ts#L929-L955)。
 
-### 2.2 文件保存（已就绪，关键复用）
+### 2.3 规模约束（已核对）
 
-[workspace-service.ts#L138](file:///d:/project/kikoai_plus/electron/workspace-service.ts#L138) `saveFile(filename, data: Buffer, subdir?)`：
+| 约束 | 值 | 出处 |
+|---|---|---|
+| 单任务帧数上限 | 100 | [frame-manager.ts#L13](file:///d:/project/kikoai_plus/electron/task-workspace/frame-manager.ts#L13) |
+| 单帧 Widget 数量上限 | 12 | [frame-validator.ts#L22](file:///d:/project/kikoai_plus/electron/task-workspace/frame-validator.ts#L22) |
+| 单帧 JSON 序列化大小上限 | 512KB | [frame-validator.ts#L25](file:///d:/project/kikoai_plus/electron/task-workspace/frame-validator.ts#L25) |
 
-- 已实现文件名 sanitize、同名冲突自动追加序号、子目录策略
-- 已有 `dialog.showSaveDialog` 使用先例（[aaa-runtime/index.ts#L879](file:///d:/project/kikoai_plus/electron/aaa-runtime/index.ts#L879)、[capability-handlers.ts#L115](file:///d:/project/kikoai_plus/electron/extension-tools/capability-handlers.ts#L115)）
+### 2.4 文件保存（已就绪）
 
-**结论：导出文件的"落地"环节零开发成本。**
+[workspace-service.ts#L138](file:///d:/project/kikoai_plus/electron/workspace-service.ts#L138) `saveFile(filename, data: Buffer, subdir?)`：文件名 sanitize、同名冲突序号、大小限制。`dialog.showSaveDialog` 已有先例（[aaa-runtime/index.ts#L923](file:///d:/project/kikoai_plus/electron/aaa-runtime/index.ts#L923)、[capability-handlers.ts#L115](file:///d:/project/kikoai_plus/electron/extension-tools/capability-handlers.ts#L115)）。
 
-### 2.3 Markdown 渲染（已就绪）
+### 2.5 现有缺口（需新建）
 
-`markdown-it` 已安装（[package.json](file:///d:/project/kikoai_plus/package.json)），[MarkdownText.vue#L27](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/MarkdownText.vue#L27) 已有模块级单例配置（`html: false, linkify: true, typographer: true`），导出器可直接复用相同配置。
-
-### 2.4 IPC 注册模式
-
-[index.ts#L56](file:///d:/project/kikoai_plus/electron/task-workspace/index.ts#L56) `registerIpcHandlers(db)` 集中注册所有 `task-workspace:*` handler，preload 在 [preload.ts#L794](file:///d:/project/kikoai_plus/electron/preload.ts#L794) `taskWorkspace` 命名空间统一桥接。
-
-### 2.5 无现成能力（需新建）
-
-- 无 HTML 文档组装器
-- 无 `printToPDF` / `capturePage` 使用先例（本方案也不依赖它们）
+- 无 `printToPDF` / `capturePage` 使用先例
+- 无独立导出页面（项目**未使用 vue-router**，[App.vue](file:///d:/project/kikoai_plus/src/App.vue#L153-L215) 靠 `activePage` 状态切换视图）
+- 无"渲染完成就绪"信号机制
 
 ---
 
-## 三、格式选型论证
+## 三、关键技术约束（v1.0 遗漏，v2.0 核心依据）
 
-| 格式 | 开发成本 | 侵入性 | 表达力 | 结论 |
-|---|---|---|---|---|
-| **HTML 自包含** | **中低** | **低** | **高** | **✅ 采用** |
-| PDF | 中高 | 中 | 高 | ❌ 用户可从 HTML 自行打印 |
-| 图片 PNG | 中 | 低-中 | 中 | ❌ 多帧拼接性价比低 |
-| Markdown | 低 | 极低 | 低 | ❌ 图表/复杂表格信息丢失 |
-| JSON | 极低 | 零 | 数据完整不可视 | ⚠️ 附带提供（数据备份） |
+### 3.1 渲染必须在渲染进程完成
 
-**选 HTML 的核心理由**：
+- `DataChart` → ECharts Canvas（[BaseChart.vue#L33-L37](file:///d:/project/kikoai_plus/src/shared/charts/BaseChart.vue#L33-L37)）
+- `Diagram` → vis-network Canvas（[Diagram.vue#L86-L126](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/Diagram.vue#L86-L126)）
+- `Mermaid` → `await import('mermaid')` 后调用 `mermaid.render()` 注入 SVG（[Mermaid.vue#L54-L63](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/Mermaid.vue#L54-L63)），**依赖真实 DOM，且异步**
 
-1. 8 种 Widget 中 6 种为纯 DOM，转 HTML 简单
-2. 2 种 Canvas Widget（DataChart/Diagram）可通过"内联库 + 数据驱动"保留渲染，无需截图
-3. 完全复用 `workspace.saveFile` + `markdown-it`，零新依赖
-4. 单文件自包含，用户体验闭环；PDF/打印由用户从 HTML 自行完成
+主进程是 Node 环境，无 DOM/Canvas，**不具备任何 Widget 的渲染能力**。
+
+### 3.2 图片走自定义协议，这是"HTML 单文件"方案的硬伤
+
+Widget 的 `cover` / `image` 字段支持三种 URL（[agent-tools.ts#L103-L107](file:///d:/project/kikoai_plus/electron/task-workspace/agent-tools.ts#L103-L107)）：
+
+1. `workspace-image:///相对路径` —— 任务工作空间图片
+2. `vault-image:///相对路径` —— 笔记仓库附件图片
+3. `https://...` —— 网络图片
+
+协议由主进程在 `app.whenReady` 后通过 `protocol.handle` 注册到**默认 session**（[main.ts#L215](file:///d:/project/kikoai_plus/electron/main.ts#L215)、scheme 特权声明 [main.ts#L64-L78](file:///d:/project/kikoai_plus/electron/main.ts#L64-L78)）。
+
+**后果：**
+
+- 导出成 HTML 后在**普通浏览器**双击打开，`workspace-image://` / `vault-image://` 全部无法解析 → 图片全部失效。要修复必须逐张读盘转 base64 内联，且要处理目录穿越校验与体积膨胀。
+- 导出走 **Electron 内部窗口** 时，默认 session 下这两种协议**天然可用**，图片零处理。
+
+> 这是选择「PDF + Electron 内部渲染」而非「HTML 单文件」的决定性理由。
+
+### 3.3 PDF 能力是 Electron 原生内置
+
+`webContents.printToPDF(options)` 属于 Electron 内置能力，**无需新增任何依赖**。它对隐藏窗口（`show: false`）同样可用，且支持 `printBackground`、`pageSize`、`margins`、`preferCSSPageSize`。
 
 ---
 
-## 四、总体架构
+## 四、方案选型论证
+
+| 维度 | A. 主进程拼 HTML（v1.0，已废弃） | **B. 离屏渲染 + printToPDF（采用）** | C. 渲染进程 DOM 序列化 HTML |
+|---|---|---|---|
+| 渲染逻辑复用 | ❌ 需重写 12 份 `renderXxx` | ✅ 100% 复用现有组件 | ✅ 复用 |
+| 图表/Mermaid 保真 | 需内联 echarts/vis-network/mermaid，Mermaid 仍需浏览器 | ✅ 浏览器原生渲染 | ✅ 原生 |
+| 图片（自定义协议） | ❌ 失效，需 base64 内联 | ✅ 默认 session 直接可用 | ❌ 需逐个转 dataURI |
+| 文件体积 | ~3.5MB+（12 种后更大） | KB–MB 级 | 中 |
+| 维护成本 | 高（Widget 改版需同步两份） | **低（单一实现）** | 中（CSS 内联/画布转图） |
+| 侵入性 | 隐性高（平行实现即隐性侵入） | **低** | 低–中 |
+| 开发复杂度 | 高 | **中** | 中高 |
+| 离线可用 | ✅ | ✅ | ✅ |
+| 分享体验 | 需对方有浏览器 | ✅ PDF 全平台通吃 | 需浏览器 |
+
+**采用 B 的核心理由：** 把"重写渲染"变成"复用渲染"，让 Widget 实现保持单一事实来源；同时原生解决图片协议与 Canvas/Mermaid 渲染三个最难的问题。
+
+---
+
+## 五、总体架构
 
 ```
-┌──────────────────────────────────────────────────────┐
-│ 渲染进程（TaskWorkbench.vue）                         │
-│  ┌──────────────────────────────────────────────┐    │
-│  │ [导出任务] 按钮 → window.electron.taskWorkspace│    │
-│  │                     .exportTask(taskId)       │    │
-│  └──────────────────────────────────────────────┘    │
-└──────────────────┬───────────────────────────────────┘
-                   │ IPC: task-workspace:export-task
-┌──────────────────▼───────────────────────────────────┐
-│ 主进程（task-workspace/index.ts）                     │
-│  ┌──────────────────────────────────────────────┐    │
-│  │ 1. taskManager.getTask / stateManager.getState│    │
-│  │    / frameManager.getFrames  拉取三层数据      │    │
-│  │ 2. dialog.showSaveDialog 选择保存路径          │    │
-│  │ 3. frame-exporter.buildHtml(task,state,frames)│    │
-│  │ 4. workspace.saveFile(name, Buffer) 落地       │    │
-│  └──────────────────────────────────────────────┘    │
-│  ┌──────────────────────────────────────────────┐    │
-│  │ frame-exporter.ts ← 新增                       │    │
-│  │   · buildHtml()  组装完整 HTML 文档字符串       │    │
-│  │   · renderWidget() 8 种 Widget → HTML          │    │
-│  │   · buildStyles()  主题样式内联                 │    │
-│  └──────────────────────────────────────────────┘    │
-└──────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────┐
+│ 渲染进程（TaskWorkbench.vue）                                │
+│   [导出 PDF] 按钮 → window.electron.taskWorkspace.exportPdf  │
+│                       (taskId)                             │
+└──────────────────────────┬────────────────────────────────┘
+                           │ IPC: task-workspace:export-pdf
+┌──────────────────────────▼────────────────────────────────┐
+│ 主进程（electron/task-workspace/export-service.ts 新增）     │
+│  1. 参数校验（taskId 是否存在、frames.length > 0）           │
+│  2. 创建隐藏 BrowserWindow（show:false，默认 session）        │
+│  3. 加载 dist/index.html?mode=task-export&taskId=xxx         │
+│  4. 等待渲染就绪信号（带超时兜底）                            │
+│  5. webContents.printToPDF({ printBackground: true })       │
+│  6. dialog.showSaveDialog → fs.writeFile                    │
+│  7. 销毁隐藏窗口，返回 { success, path }                     │
+└──────────────────────────┬────────────────────────────────┘
+                           │ 隐藏窗口内（与主窗口同一套前端代码）
+┌──────────────────────────▼────────────────────────────────┐
+│ ExportApp.vue（新增）                                        │
+│  · 通过现有 IPC 拉取 task / state / frames                   │
+│  · 复用 FrameRenderer + 12 个 Widget 组件，v-for 渲染全部帧   │
+│  · 强制 light 主题 · 打印样式 · 就绪握手                     │
+└───────────────────────────────────────────────────────────┘
 ```
 
-**关键决策**：导出器运行在**主进程**，纯字符串拼装生成 HTML，不依赖渲染进程的 Vue 组件实例。Canvas Widget 通过"内联库 + 数据驱动"在浏览器打开时渲染（见第六章）。
+**关键决策：渲染完全交给渲染进程，主进程只做「造窗口 → 等就绪 → 打印 → 落盘 → 销毁」。**
 
 ---
 
-## 五、数据契约（8 种 Widget 的 HTML 渲染规则）
+## 六、导出页面设计（ExportApp.vue）
 
-导出器为每种 Widget 实现一个 `renderXxx(data)` 函数，输入为 `widget.data`，输出为 HTML 字符串。
+### 6.1 页面结构
 
-### 5.1 纯 DOM Widget（6 种，简单）
+```
+<header class="ex-header">      任务标题 / 描述 / 状态 · 帧数 · 导出时间
+<section class="ex-state">      State 摘要（已完成 / 当前阶段 / 待完成）
+<main class="ex-frames">        v-for frame → <FrameRenderer :readonly="true">
+<footer class="ex-footer">      由 KikoAI Task Workspace 导出 · {时间}
+```
 
-| Widget | 数据契约 | HTML 渲染规则 |
-|---|---|---|
-| **DataTable** | `{ columns: string[], rows: any[][], cellRenderers?: Record<number, 'text'\|'emoji'\|'image'\|'link'\|'currency'> }` | `<table>` + 表头 + 行；`image` 列渲染 `<img>`，`link` 列渲染 `<a target="_blank">`，`currency` 列加 `¥` 前缀 |
-| **MetricCard** | `{ metrics: Array<{label, value, unit?, icon?, trend?: 'up'\|'down'\|'flat', trendValue?}>, columns? }` | CSS Grid 卡片；`trend=up` 绿色 ↑，`down` 红色 ↓，`flat` 灰色 → |
-| **MarkdownText** | `{ content: string, mode?: 'full'\|'preview' }` | 复用 `markdown-it`（`html:false, linkify:true`）转 HTML；`preview` 模式截前 200 字符 |
-| **InfoCard** | `{ title, icon?, content(markdown), attributes?: Array<{label,value}>, cover? }` | 卡片：标题行 + 可选封面图 + markdown 内容 + 属性键值表 |
-| **TimelineView** | `{ events: Array<{time, title, desc?, icon?}>, direction?: 'vertical'\|'horizontal' }` | 垂直/横向时间线；每节点圆点（或 icon）+ 连接线 |
-| **ComparisonGrid** | `{ items: Array<{name, image?, highlight?, specs: Record<string,string>}> }` | `<table>`：列=对比项，行=specs key 并集；`highlight` 列加边框 |
+- 多帧时可选生成帧目录（TOC）锚点导航，PDF 中锚点可点击。
+- 单帧任务不生成 TOC。
 
-### 5.2 Canvas Widget（2 种，见第六章）
+### 6.2 入口分支（如何进到导出页面）
 
-| Widget | 数据契约 | 处理方式 |
-|---|---|---|
-| **DataChart** | `{ type, xLabels?, series, xLabel?, yLabel?, horizontal?, stacked?, legend?, indicators? }`（ChartData 契约） | 内联 echarts 库 + 数据，浏览器打开时渲染 |
-| **Diagram** | `{ layout: 'mindmap'\|'flowchart', direction?, nodes: Array<{id,label,group?}>, edges: Array<{from,to,label?}> }` | 内联 vis-network 库 + 数据，浏览器打开时渲染 |
+项目未使用 vue-router，因此用**查询参数分支**，改动集中在两个入口：
 
-### 5.3 未知 Widget 类型
+1. **主进程**：隐藏窗口加载
+   - dev：`${devUrl}?mode=task-export&taskId=xxx`
+   - prod：`loadFile(dist/index.html, { query: { mode: 'task-export', taskId } })`
+2. **渲染进程** [src/main.ts](file:///d:/project/kikoai_plus/src/main.ts)：挂载前读取 `location.search`，`mode === 'task-export'` 时挂 `TaskExportApp`，否则挂 `App`。
 
-渲染为占位提示框（沿用 [FrameRenderer.vue#L107](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue#L107) 的设计）：`未知 Widget 类型：{type}`，确保导出不崩溃。
+> 这样导出页面与主应用共享同一份 Vite 构建产物、同一份 preload，**无需新增构建入口**。
+
+### 6.3 数据获取
+
+复用现有 IPC，不新增查询接口：
+
+```ts
+const [task, state, frames] = await Promise.all([
+  window.electron.taskWorkspace.getTask(taskId),
+  window.electron.taskWorkspace.getState(taskId),
+  window.electron.taskWorkspace.getFrames(taskId),
+]);
+```
+
+### 6.4 复用 FrameRenderer 的唯一改动
+
+[FrameRenderer.vue](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue) 当前会渲染 `actions` 按钮区（L123-L135）与底部操作栏（L138-L155）。导出是静态快照，这两块应隐藏。
+
+新增一个可选 prop：
+
+```ts
+/** 只读导出模式：隐藏 actions 按钮区与底部操作栏（导出静态快照用） */
+readonly?: boolean; // 默认 false，不影响现有调用
+```
+
+模板上用 `v-if="!props.readonly"` 包裹两处即可，**约 5 行改动，不改变现有行为**。
+
+### 6.5 主题与打印样式
+
+- 导出页根节点强制 `data-theme="light"`（`Mermaid` / `BaseChart` / `Diagram` 均从 `document.documentElement` 读主题），保证打印可读
+- 打印样式：
+
+```css
+@page { size: A4; margin: 12mm; }
+.ex-frames .fr-widget-cell { break-inside: avoid; } /* 单个 Widget 尽量不跨页 */
+.ex-header, .ex-state { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+```
+
+- 12 栅格沿用 [FrameRenderer.vue#L219-L223](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue#L219-L223)，导出页容器固定宽度（建议 1120px），窄屏堆叠规则不参与打印。
 
 ---
 
-## 六、Canvas Widget 静态化策略（核心技术决策）
+## 七、IPC 与类型
 
-### 6.1 问题背景
+### 7.1 新增 IPC handler（`electron/task-workspace/index.ts`）
 
-DataChart 基于 ECharts Canvas（[BaseChart.vue#L53](file:///d:/project/kikoai_plus/src/shared/charts/BaseChart.vue#L53)），Diagram 基于 vis-network Canvas（[Diagram.vue#L51](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/Diagram.vue#L51)）。两者实例均为组件内局部变量，**未通过 defineExpose 暴露**。
+```ts
+/** 导出任务为 PDF（离屏渲染 + printToPDF） */
+ipcMain.handle('task-workspace:export-pdf', async (_event, args: { taskId: string }) => {
+  return await exportTaskToPdf(args.taskId);
+});
+```
 
-更关键的约束：TaskWorkbench 一次只渲染当前帧（`currentFrame`），导出多帧时 DOM 中只有当前帧的 canvas，无法直接截图所有帧。
+具体实现放 `electron/task-workspace/export-service.ts`，职责单一：
 
-### 6.2 三种策略对比
-
-| 策略 | 实现 | 文件大小 | 交互保留 | 离线可用 | 实现复杂度 |
-|---|---|---|---|---|---|
-| **A. 内联库 + 数据驱动**（推荐） | HTML 内联 echarts/vis-network 库 + widget.data，浏览器打开时实时渲染 | 大（~1.5-2MB） | ✅ 完整保留 | ✅ | 低 |
-| B. 转静态 PNG | 渲染进程离屏渲染每个图表 → `getDataURL()`/`toDataURL()` → base64 内联 | 小 | ❌ 丢失 | ✅ | 高 |
-| C. CDN 引用 + 数据驱动 | HTML 通过 `<script src="cdn">` 引用库 | 小 | ✅ | ❌ 离线不可用 | 低 |
-
-### 6.3 推荐：策略 A（内联库 + 数据驱动）
-
-**理由**：
-
-1. **实现最简**：导出器只需把 `widget.data` 序列化为 JSON 内联到 HTML，配合一段初始化 JS，无需截图逻辑
-2. **体验最佳**：图表保留缩放/悬浮等交互，远胜静态图
-3. **离线可用**：单文件自包含，不依赖网络
-4. **避开核心约束**：不依赖当前帧是否渲染、不需要改 Widget 组件暴露实例、无需离屏渲染协调
-
-**代价**：HTML 文件约 1.5-2MB（echarts 按需构建约 600KB-1MB，vis-network 约 500KB）。桌面应用导出场景可接受。
-
-### 6.4 库内联实现方式
-
-主进程构建时读取 `node_modules` 下已安装的库文件，内联为 `<script>` 标签：
-
-```typescript
-// frame-exporter.ts（示意）
-import * as fs from 'fs';
-import * as path from 'path';
-
-/** 读取并内联 JS 库为 <script> 标签 */
-function inlineLib(libPath: string): string {
-  const abs = path.resolve(__dirname, libPath);
-  const code = fs.readFileSync(abs, 'utf-8');
-  return `<script>${code}</script>`;
+```ts
+export async function exportTaskToPdf(taskId: string): Promise<ExportResult> {
+  // 1. 数据存在性前置校验，避免白开窗口
+  // 2. 创建隐藏窗口（必须默认 session，自定义图片协议才生效）
+  // 3. 加载导出页 + 等待 ready 信号（超时兜底）
+  // 4. printToPDF
+  // 5. showSaveDialog + writeFile
+  // 6. finally：destroy 隐藏窗口
 }
 ```
 
-**库文件选择**：
-- ECharts：从 `node_modules/echarts/dist/echarts.min.js` 读取（完整版，确保 6 种图表类型都可用；若需精简可按需构建）
-- vis-network：从 `node_modules/vis-network/standalone/umd/vis-network.min.js` 读取（standalone 包含 vis-data）
+返回契约：
 
-### 6.5 浏览器端渲染初始化
-
-HTML 末尾追加一段初始化脚本，遍历所有 `[data-widget="DataChart"]` 和 `[data-widget="Diagram"]` 容器，用内联库渲染：
-
-```javascript
-// 内联到 HTML 末尾的初始化脚本（示意）
-document.querySelectorAll('[data-widget="DataChart"]').forEach(el => {
-  const data = JSON.parse(el.getAttribute('data-chart-data'));
-  echarts.init(el).setOption(buildEChartsOption(data));
-});
-document.querySelectorAll('[data-widget="Diagram"]').forEach(el => {
-  const data = JSON.parse(el.getAttribute('data-diagram-data'));
-  new vis.Network(el, { nodes: new vis.DataSet(data.nodes), edges: new vis.DataSet(data.edges) }, buildVisOptions(data));
-});
+```ts
+type ExportResult =
+  | { success: true; path: string }
+  | { success: false; canceled?: true; error?: string };
 ```
 
-> `buildEChartsOption` / `buildVisOptions` 需内联到 HTML（可从现有 [chart-options-builder.ts](file:///d:/project/kikoai_plus/src/shared/charts/chart-options-builder.ts) 和 [Diagram.vue#L78](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/Diagram.vue#L78) `buildOptions` 提取纯函数版本）。
+### 7.2 就绪握手（本方案唯一真正的难点）
 
-### 6.6 主题色处理
+Widget 异步渲染完成时间不可控，直接 `printToPDF` 会打出空白图表。握手流程：
 
-现有 BaseChart 通过 `getComputedStyle` 读取 CSS 变量（[BaseChart.vue#L65](file:///d:/project/kikoai_plus/src/shared/charts/BaseChart.vue#L65)）。导出 HTML 中主题色已硬编码为 CSS 变量，初始化脚本可直接读取同一套变量，保持一致。
+1. `ExportApp.vue` 完成 `getFrames` → 渲染 → `await nextTick()`
+2. **图片**：统计所有 `<img>`，`load`/`error` 计数 + 上限超时（如 10s）
+3. **Mermaid**：轮询 DOM，直至不存在 `.mm-loading`（[Mermaid.vue#L118](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/Mermaid.vue#L118)），且每个 `.tw-mermaid` 内已有 `svg` 或错误降级节点
+4. **ECharts / vis-network**：轮询容器内是否已出现 `canvas`，出现后再等一个短暂稳定期（如 300ms）
+5. 通过 preload 专用通道 `task-export:ready` 通知主进程
+6. 主进程 `Promise.race([readyEvent, timeout(20s)])`；超时则记录告警**仍然尝试打印**（避免永久挂起）
+
+> 不采用"给每个 Widget 加 ready 事件"，因为那会侵入 12 个组件的公共接口；用 DOM 轮询把侵入性锁死在导出页内部。
+
+### 7.3 preload 桥接（`electron/preload.ts`，`taskWorkspace` 命名空间，L929 起）
+
+```ts
+/** 导出任务为 PDF */
+exportPdf: (taskId: string) =>
+  ipcRenderer.invoke('task-workspace:export-pdf', { taskId }),
+/** 导出页就绪信号（仅导出窗口使用） */
+notifyExportReady: () =>
+  ipcRenderer.send('task-export:ready'),
+```
+
+### 7.4 类型声明（`src/vite-env.d.ts`，L739 起）
+
+```ts
+/** 导出任务为 PDF（离屏渲染） */
+exportPdf: (taskId: string) => Promise<
+  { success: boolean; path?: string; error?: string; canceled?: boolean }
+>;
+/** 导出页渲染就绪通知（仅导出窗口使用） */
+notifyExportReady: () => void;
+```
 
 ---
 
-## 七、HTML 文档结构设计
+## 八、UI 集成
 
-```
-┌─────────────────────────────────────────────────┐
-│ <!DOCTYPE html>                                 │
-│ <html><head>                                    │
-│   <meta charset="utf-8">                        │
-│   <title>{任务标题} — Task Workspace 导出</title>│
-│   <style>{内联主题样式}</style>                  │
-│   <script>{内联 echarts.min.js}</script>         │
-│   <script>{内联 vis-network.min.js}</script>     │
-│   <script>{内联 option 构建函数}</script>        │
-│ </head><body>                                   │
-│   <header>                                      │
-│     <h1>{任务标题}</h1>                          │
-│     <p>{任务描述}</p>                            │
-│     <div class="meta">{状态} · {帧数} · {时间}</div>│
-│   </header>                                     │
-│   <section class="state-panel">                 │
-│     {已完成 / 当前阶段 / 待完成 / 摘要}           │
-│   </section>                                    │
-│   <main>                                        │
-│     <article class="frame" id="frame-{i}">      │ ← 每帧一个锚点
-│       <header>{icon} {title} {重构标记}</header> │
-│       <div class="widgets">{12栅格}</div>        │
-│       <div class="agent-note">{agentNote}</div> │
-│       <nav class="frame-toc">第 i/N 帧</nav>    │
-│     </article>                                  │
-│     ...                                         │
-│   </main>                                       │
-│   <footer>由 KikoAI Task Workspace 导出 · {时间}</footer>│
-│   <script>{图表初始化脚本}</script>              │
-│ </body></html>                                  │
-└─────────────────────────────────────────────────┘
-```
+### 8.1 按钮位置
 
-### 7.1 帧目录（TOC）
+[TaskWorkbench.vue#L685-L694](file:///d:/project/kikoai_plus/src/components/task-workspace/TaskWorkbench.vue#L685-L694) 标题栏 `wb-title-area` 右侧追加「导出 PDF」按钮。
 
-多帧任务时，顶部生成可点击的帧目录，跳转到对应锚点 `#frame-{i}`。提升长任务的导航体验。
+### 8.2 交互规则
 
-### 7.2 12 栅格布局
+- `frames.length === 0` 或 `loading` 时禁用
+- 导出中显示「导出中…」并禁用
+- 成功：提示路径，可选「打开所在文件夹」（`shell.showItemInFolder`）
+- 取消：静默
+- 失败：提示错误信息
 
-沿用 [FrameRenderer.vue#L216](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue#L216) 的 `grid-template-columns: repeat(12, 1fr)`，每个 widget cell 用 `grid-column: span {colSpan}` 控制宽度。
+### 8.3 文案
 
-### 7.3 动作按钮的处理
-
-帧的 `actions` 是交互按钮（触发下一帧生成），在静态导出中无意义。**导出时不渲染 actions**，只保留 widgets + agentNote + 标题。
+固定「导出 PDF」，**不提供格式下拉**（只承诺一种格式，避免虚假期望）。
 
 ---
 
-## 八、主题与样式策略
-
-### 8.1 单主题硬编码
-
-导出 HTML 不做主题切换，固定使用**亮色主题**（保证打印/分享可读性）。主题色从项目现有 CSS 变量提取为硬编码值：
-
-| 变量 | 亮色值 | 用途 |
-|---|---|---|
-| `--text` | `#1f2937` | 主文字 |
-| `--muted` | `#6b7280` | 次要文字 |
-| `--line` | `#e5e7eb` | 分隔线 |
-| `--accent` | `#3b82f6` | 强调色 |
-| `--card-bg` | `#ffffff` | 卡片背景 |
-| `--card-border` | `#e2e8f0` | 卡片边框 |
-
-### 8.2 打印优化
-
-追加 `@media print` 规则：
-- 隐藏帧目录 TOC
-- 每帧 `break-inside: avoid` 尽量不跨页
-- 背景色强制打印（`-webkit-print-color-adjust: exact`）
-
-### 8.3 响应式
-
-- 桌面：12 栅格
-- 窄屏（<768px）：widgets 自动堆叠为单列（`grid-template-columns: 1fr`）
-
----
-
-## 九、IPC 与 preload 设计
-
-### 9.1 新增 IPC handler
-
-在 [index.ts](file:///d:/project/kikoai_plus/electron/task-workspace/index.ts) `registerIpcHandlers` 中追加：
-
-```typescript
-/** 导出任务为 HTML 自包含文件 */
-ipcMain.handle('task-workspace:export-task', async (_event, args: { taskId: string }) => {
-  // 1. 拉取三层数据（复用现有 manager）
-  const task = await taskManager!.getTask(args.taskId);
-  if (!task) throw new Error(`任务「${args.taskId}」不存在`);
-  const [state, frames] = await Promise.all([
-    stateManager!.getState(args.taskId),
-    frameManager!.getFrames(args.taskId),
-  ]);
-
-  // 2. 弹出保存对话框（复用 showSaveDialog 先例）
-  const defaultName = `${task.title.replace(/[\\/:*?"<>|]/g, '-')} - Task导出.html`;
-  const result = await dialog.showSaveDialog({
-    title: `导出任务「${task.title}」`,
-    defaultPath: defaultName,
-    filters: [{ name: 'HTML', extensions: ['html'] }],
-  });
-  if (result.canceled || !result.filePath) {
-    return { success: false, canceled: true };
-  }
-
-  // 3. 构建 HTML
-  const html = buildHtml(task, state, frames);
-
-  // 4. 直接写入用户选择的路径（showSaveDialog 已给完整路径，无需走 workspace.saveFile）
-  await fs.promises.writeFile(result.filePath, html, 'utf-8');
-
-  return { success: true, path: result.filePath };
-});
-```
-
-> 注：因 `showSaveDialog` 返回用户指定的完整路径，直接 `fs.writeFile` 即可，无需经 `workspace.saveFile`（后者用于工作空间目录归类场景）。`workspace.saveFile` 作为备选方案保留。
-
-### 9.2 preload 桥接
-
-在 [preload.ts#L794](file:///d:/project/kikoai_plus/electron/preload.ts#L794) `taskWorkspace` 命名空间追加：
-
-```typescript
-// ── 导出 ──
-exportTask: (taskId: string) =>
-  ipcRenderer.invoke('task-workspace:export-task', { taskId }),
-```
-
-### 9.3 类型声明
-
-在 `src/vite-env.d.ts` 的 `taskWorkspace` 接口追加 `exportTask(taskId: string): Promise<{ success: boolean; path?: string; error?: string; canceled?: boolean }>`。
-
----
-
-## 十、UI 集成
-
-### 10.1 导出按钮位置
-
-在 [TaskWorkbench.vue](file:///d:/project/kikoai_plus/src/components/task-workspace/TaskWorkbench.vue) 标题栏（[L480-L492](file:///d:/project/kikoai_plus/src/components/task-workspace/TaskWorkbench.vue#L480-L492)）右侧追加导出按钮：
-
-```
-┌─────────────────────────────────────────────────┐
-│  📋 任务标题  [active]              [导出 HTML]  │  ← 标题栏右侧
-│  任务描述...                                     │
-└─────────────────────────────────────────────────┘
-```
-
-### 10.2 交互逻辑
-
-- 仅在 `frames.length > 0` 时启用（无帧任务无可导出内容）
-- 导出期间 `loading` 禁用按钮，显示"导出中..."
-- 成功后用项目内 toast/通知提示路径；用户确认后可选择打开所在文件夹（复用 `shell.showItemInFolder`）
-- 失败提示错误信息
-
-### 10.3 按钮文案
-
-固定为"导出 HTML"，不提供格式下拉（本方案只做 HTML，避免给用户虚假期望）。
-
----
-
-## 十一章、边界与异常处理
+## 九、边界与异常处理
 
 | 场景 | 处理 |
 |---|---|
-| 任务不存在 | IPC 返回 `{ success: false, error: '任务不存在' }` |
-| 任务无帧 | 按钮禁用；即使强行调用，生成仅含 Task+State 的 HTML（空 main 区） |
-| 0 帧任务 | 不允许导出（按钮禁用） |
-| 单帧任务 | 正常导出，不生成帧目录 TOC |
-| 未知 Widget 类型 | 渲染占位提示框，不中断导出 |
-| widget.data 字段缺失 | 各 `renderXxx` 内部 `?? ''` / `?? []` 兜底，不抛错 |
-| 库文件读取失败（node_modules 缺失） | 图表容器显示降级提示"图表库缺失，无法渲染"，其余内容正常 |
-| 用户取消保存对话框 | 返回 `{ success: false, canceled: true }`，前端静默处理 |
-| 文件写入失败（权限/磁盘） | 捕获异常，返回 `{ success: false, error: err.message }` |
-| 任务标题含非法字符 | `showSaveDialog` 的 `defaultPath` 已做 sanitize |
-| 超大任务（100 帧） | HTML 体积可能达数 MB；可接受，不做分片 |
+| 任务不存在 | 前置校验直接返回 `{ success:false, error:'任务不存在' }` |
+| 任务无帧 | 按钮禁用；强行调用则返回错误 |
+| 单帧任务 | 正常导出，不生成 TOC |
+| 未知 Widget 类型 | 沿用 [FrameRenderer.vue#L110](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue#L110) 占位提示，不中断 |
+| widget.data 字段缺失 | Widget 组件自身已有 `withDefaults` 兜底 |
+| 图片加载失败 | Widget 内已有降级（如 [DataTable.vue#L63-L66](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/DataTable.vue#L63-L66)） |
+| Mermaid 语法错误 | 组件内降级显示源码（[Mermaid.vue#L111-L115](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/Mermaid.vue#L111-L115)） |
+| 渲染就绪超时 | 记录告警，仍尝试打印 |
+| 用户取消保存 | `{ success:false, canceled:true }`，前端静默 |
+| 写文件失败 | 捕获并返回 `error: err.message` |
+| 隐藏窗口崩溃 | `render-process-gone` 监听 → 返回错误并销毁 |
+| 100 帧大任务 | 一次性渲染可能内存吃紧；超阈值（建议 >50 帧）时提示或分批，见第 10 章风险 |
 
 ---
 
-## 十二、变更清单
+## 十、变更清单与实现状态
 
-| 序号 | 文件 | 变更类型 | 说明 |
+### 10.1 变更清单
+
+| # | 文件 | 类型 | 说明 |
 |---|---|---|---|
-| 1 | `electron/task-workspace/frame-exporter.ts` | **新建** | 导出器核心：`buildHtml` + 8 种 `renderXxx` + 库内联 + 初始化脚本生成 |
-| 2 | `electron/task-workspace/index.ts` | 修改 | `registerIpcHandlers` 追加 `export-task` handler |
-| 3 | `electron/preload.ts` | 修改 | `taskWorkspace` 命名空间追加 `exportTask` |
-| 4 | `src/vite-env.d.ts` | 修改 | `taskWorkspace` 接口追加 `exportTask` 类型 |
-| 5 | `src/components/task-workspace/TaskWorkbench.vue` | 修改 | 标题栏追加"导出 HTML"按钮 + handler |
+| 1 | `electron/task-workspace/export-service.ts` | **新建** | 隐藏窗口创建 / 就绪等待 / printToPDF / 落盘 / 销毁 |
+| 2 | `electron/task-workspace/index.ts` | 修改 | 注册 `task-workspace:export-pdf`、`task-export:ready` |
+| 3 | `electron/preload.ts` | 修改 | `taskWorkspace` 追加 `exportPdf` / `notifyExportReady` |
+| 4 | `src/vite-env.d.ts` | 修改 | 追加类型声明 |
+| 5 | `src/components/task-workspace/TaskExportApp.vue` | **新建** | 导出页：拉数据 + 渲染全部帧 + 打印样式 + 就绪握手 |
+| 6 | `src/main.ts` | 修改 | `mode=task-export` 时挂载 `TaskExportApp` |
+| 7 | `src/components/task-workspace/FrameRenderer.vue` | 修改 | 新增 `readonly` prop 隐藏 actions 与底部操作栏（~5 行） |
+| 8 | `src/components/task-workspace/TaskWorkbench.vue` | 修改 | 标题栏导出按钮 + 交互状态 |
+| 9 | 12 个 Widget 组件 | **零改动** | — |
 
-**侵入性总结**：4 处小改 + 1 个新文件。不触碰任何 Widget 组件、不改数据层、不改 Agent Runner、不破坏现有渲染逻辑。
+**侵入性总结**：新增 2 个文件，修改 6 处（其中 3 处为声明/桥接），唯一涉及共享组件的是 `FrameRenderer` 的一个可选 prop，默认值不改变现有行为。
+
+### 10.2 实现状态
+
+> 维护要求：下述状态在实现推进时逐项更新。
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| Phase 1 | `TaskExportApp.vue` + 入口分支 + 单帧静态渲染验证 | ⬜ 未开始 |
+| Phase 2 | `export-service.ts` + 隐藏窗口 + printToPDF + 保存 | ⬜ 未开始 |
+| Phase 3 | 就绪握手（图片/Mermaid/ECharts/vis 轮询） | ⬜ 未开始 |
+| Phase 4 | TaskWorkbench 按钮与状态反馈 | ⬜ 未开始 |
+| Phase 5 | 全场景验证（单帧/多帧/含图表/含 Mermaid/含自定义协议图片/100 帧） | ⬜ 未开始 |
 
 ---
 
-## 十三、实现顺序
+## 十一、风险与取舍
 
-1. **Phase 1 — 导出器核心**：`frame-exporter.ts`，实现 6 种纯 DOM Widget 的 `renderXxx` + `buildHtml` + 样式内联。先用单帧任务验证 HTML 结构正确。
-2. **Phase 2 — Canvas Widget**：内联 echarts/vis-network 库 + 数据驱动初始化脚本。提取 `buildEChartsOption` / `buildVisOptions` 纯函数版本。
-3. **Phase 3 — IPC 集成**：index.ts handler + preload + 类型声明。
-4. **Phase 4 — UI 集成**：TaskWorkbench 导出按钮 + loading + 成功/失败提示。
-5. **Phase 5 — 验证**：单帧/多帧/含图表/含 Diagram/超大任务全场景测试；浏览器打开验证布局；`Ctrl+P` 验证打印效果。
+### 11.1 风险
+
+| 风险 | 等级 | 缓解 |
+|---|---|---|
+| 异步渲染未就绪导致空白图 | **高** | 第 7.2 节就绪握手 + 超时兜底 |
+| 隐藏窗口宽度影响 ECharts 尺寸 | 中 | 窗口固定宽度（如 1200）+ 导出容器定宽 |
+| 100 帧大任务内存/耗时 | 中 | 超阈值提示或分批导出 |
+| 打印分页断裂 | 低 | `break-inside: avoid` + `@page` |
+| 窗口 session 选错导致图片失效 | **高** | **强制默认 session**，代码内加注释与断言 |
+| 打印后台背景被剔除 | 低 | `printBackground: true` + `print-color-adjust: exact` |
+| 隐藏窗口残留 | 低 | `try/finally` 中 `destroy()`，并监听 `render-process-gone` |
+
+### 11.2 明确取舍
+
+- **不追求像素级一致**：PDF 是"A4 版式的忠实呈现"，不保证与屏幕 1:1
+- **不做 HTML**：只要出现图片自定义协议，HTML 单文件的成本就会反超 PDF
+- **不保留交互**：actions、重新生成、帧导航菜单均不导出
+- **不做版本化快照**：导出为一次性产物
 
 ---
 
-## 十四、决策记录
+## 十二、决策记录
 
-| # | 问题 | 决策 | 理由 |
+| # | 问题 | 决策 | 理由 | 状态 |
+|---|---|---|---|---|
+| 1 | 导出格式 | **PDF** | 分享/打印全平台通吃；HTML 受自定义图片协议制约 | ✅ v2.0 采用 |
+| 2 | 渲染位置 | **渲染进程（离屏窗口）** | 主进程无 DOM/Canvas，无法渲染 ECharts/vis/Mermaid | ✅ v2.0 采用 |
+| 3 | Widget 渲染 | **复用现有组件** | 避免 12 份平行实现与持续漂移 | ✅ v2.0 采用 |
+| 4 | PDF 生成方式 | `webContents.printToPDF` | Electron 内置，零新依赖 | ✅ v2.0 采用 |
+| 5 | 就绪判定 | DOM 轮询 + IPC 信号 + 超时 | 不给 12 个 Widget 加公共接口，侵入最小 | ✅ v2.0 采用 |
+| 6 | 导出入口 | 查询参数分支（无 router） | 复用同一份构建产物与 preload | ✅ v2.0 采用 |
+| 7 | actions 是否渲染 | 不渲染 | 静态快照中无意义 | ✅ 沿用 v1.0 |
+| 8 | 主题 | 固定亮色 | 保证打印/分享可读性 | ✅ 沿用 v1.0 |
+| 9 | 主进程拼 HTML 字符串 | **废弃** | 12 份 renderXxx + 3 个库内联 + 图片 base64，成本被低估且逻辑重复 | ❌ v1.0 废弃 |
+| 10 | Canvas 内联库 + 数据驱动 | **废弃** | 与"复用组件"路线冲突，体积 ~3.5MB 且 Mermaid 仍难处理 | ❌ v1.0 废弃 |
+| 11 | 帧目录 TOC | 多帧时生成 | 长文档导航 | ✅ 沿用 v1.0 |
+| 12 | JSON 快照导出 | 暂不实现 | 无导入需求 | ⬜ 保持预留 |
+
+---
+
+## 十三、后续可选扩展（不在本期）
+
+| 扩展 | 价值 | 成本 | 备注 |
 |---|---|---|---|
-| 1 | 导出格式 | HTML 自包含单文件 | 性价比最高，PDF/图片可由用户从 HTML 自行完成 |
-| 2 | Canvas Widget 处理 | 内联库 + 数据驱动（策略 A） | 实现最简、保留交互、离线可用；文件 ~2MB 可接受 |
-| 3 | 导出器运行位置 | 主进程 | 纯字符串拼装，无需渲染进程 Vue 实例；可直接复用 manager 方法 |
-| 4 | 是否提供 JSON 导出 | 预留不实现 | 成本极低但当前无导入需求；本方案聚焦 HTML |
-| 5 | 是否渲染 actions 按钮 | 不渲染 | 交互按钮在静态导出中无意义 |
-| 6 | 主题 | 固定亮色 | 保证打印/分享可读性，不做主题切换 |
-| 7 | 文件落地方式 | `showSaveDialog` + 直接 `fs.writeFile` | 用户指定完整路径，无需经 workspace.saveFile 归类 |
-| 8 | 库版本 | echarts 完整 min + vis-network standalone | 确保 6 种图表类型全覆盖；后续可按需精简 echarts 体积 |
-| 9 | 帧目录 TOC | 多帧时生成 | 提升长任务导出的导航体验 |
+| Markdown 导出 | 高（可二次编辑） | 低 | 纯文本拼装，图表降级为表格 / mermaid 源码 |
+| HTML 单文件 | 中 | 高 | 需补图片 base64 内联 + 画布转 dataURL |
+| 图片（PNG）导出 | 低 | 中 | 多帧拼接性价比低 |
+| 分享直传（邮件/IM） | 中 | 中 | 复用现有 nodemailer / 通信能力 |
 
 ---
 
-## 十五章、风险与取舍
-
-### 15.1 已知风险
-
-| 风险 | 等级 | 缓解措施 |
-|---|---|---|
-| HTML 文件较大（~2MB） | 低 | 桌面导出场景可接受；后续可提供"精简版"（CDN 引用）选项 |
-| 图表初始化脚本与现有 option 构建逻辑重复 | 中 | 提取纯函数版本内联，后续若 option 逻辑变更需同步 |
-| 内联库随项目依赖升级需手动同步 | 低 | 在 frame-exporter 中集中管理库路径，便于维护 |
-| 复杂帧跨页打印可能断裂 | 低 | `break-inside: avoid` 尽量避免；用户可自行调整 |
-| vis-network 层次布局在窄屏可能溢出 | 低 | 导出 HTML 固定宽度容器，配置 `autoResize: true` |
-
-### 15.2 明确取舍
-
-- **不追求像素级还原**：导出 HTML 是"忠实于数据结构的可读呈现"，不保证与 Electron 内渲染 100% 像素一致（CSS 变量体系不同）
-- **不保留帧间交互**：导出是静态快照，actions 按钮、重新生成等交互能力不保留
-- **不做版本管理**：导出是一次性快照，不记录导出版本号、不支持增量更新
-
----
-
-## 附录 A：8 种 Widget 数据契约速查表
-
-| Widget | 关键 props | 渲染要点 |
-|---|---|---|
-| DataTable | `columns, rows, cellRenderers?` | `<table>`，image/link/currency 列特殊处理 |
-| MetricCard | `metrics[{label,value,unit?,icon?,trend?,trendValue?}], columns?` | Grid 卡片，trend 箭头着色 |
-| MarkdownText | `content, mode?` | markdown-it 转 HTML |
-| InfoCard | `title, icon?, content, attributes?[{label,value}], cover?` | 卡片 + markdown 内容 + 属性表 |
-| TimelineView | `events[{time,title,desc?,icon?}], direction?` | 垂直/横向时间线 |
-| ComparisonGrid | `items[{name,image?,highlight?,specs}]` | 对比表，highlight 列高亮 |
-| DataChart | `type, xLabels?, series, xLabel?, yLabel?, horizontal?, stacked?, legend?, indicators?` | ECharts 内联渲染 |
-| Diagram | `layout, direction?, nodes[{id,label,group?}], edges[{from,to,label?}]` | vis-network 内联渲染 |
-
----
-
-## 附录 B：复用接口清单
+## 附录 A：复用接口清单
 
 | 复用项 | 位置 | 用途 |
 |---|---|---|
-| `taskManager.getTask` | task-manager.ts | 拉取 Task |
-| `stateManager.getState` | state-manager.ts | 拉取 TaskState |
-| `frameManager.getFrames` | frame-manager.ts | 拉取 Frame[] |
-| `dialog.showSaveDialog` | electron 内置 | 保存路径选择 |
-| `markdown-it` | node_modules | MarkdownText 转 HTML |
-| `echarts/dist/echarts.min.js` | node_modules | DataChart 内联渲染 |
-| `vis-network/standalone` | node_modules | Diagram 内联渲染 |
-| `chart-options-builder.ts` | src/shared/charts/ | 提取 option 纯函数 |
-| `Diagram.vue buildOptions` | widgets/Diagram.vue | 提取 vis 配置纯函数 |
+| `taskManager.getTask` | [task-manager.ts](file:///d:/project/kikoai_plus/electron/task-workspace/task-manager.ts) | 拉取 Task |
+| `stateManager.getState` | [state-manager.ts](file:///d:/project/kikoai_plus/electron/task-workspace/state-manager.ts) | 拉取 TaskState |
+| `frameManager.getFrames` | [frame-manager.ts](file:///d:/project/kikoai_plus/electron/task-workspace/frame-manager.ts) | 拉取 Frame[] |
+| `dialog.showSaveDialog` | [aaa-runtime/index.ts#L923](file:///d:/project/kikoai_plus/electron/aaa-runtime/index.ts#L923) | 保存路径选择 |
+| `workspaceService.saveFile` | [workspace-service.ts#L138](file:///d:/project/kikoai_plus/electron/workspace-service.ts#L138) | 备选落盘方式 |
+| `FrameRenderer` | [FrameRenderer.vue](file:///d:/project/kikoai_plus/src/components/task-workspace/FrameRenderer.vue) | 帧渲染（加 readonly 开关） |
+| 12 个 Widget 组件 | [widgets/](file:///d:/project/kikoai_plus/src/components/task-workspace/widgets/index.ts) | 直接复用 |
+| `protocol.handle` 图片协议 | [main.ts#L215](file:///d:/project/kikoai_plus/electron/main.ts#L215) | 默认 session 下图片可用 |
+| `printToPDF` | Electron 内置 | PDF 生成（本方案新增使用） |
