@@ -141,16 +141,23 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="vision-config">
-    <div class="config-header">
-      <h2>视觉识别配置</h2>
-      <p class="hint">
+    <!-- 顶部栏（页头范式：brand-label + h2 竖排） -->
+    <header class="vision-topbar">
+      <div class="vision-brand">
+        <span class="brand-label">VISION CONFIG</span>
+        <h2>视觉识别</h2>
+      </div>
+    </header>
+
+    <!-- 表单主体：窄列居中（Settings 同款列宽语言），独立滚动区 -->
+    <div class="vision-body">
+      <!-- 功能说明：置于页头下方独占一行，避免挤在页头右侧空间不足导致换行 -->
+      <p class="body-note">
         配置专用视觉模型，Agent 将通过此模型识别图片内容。独立于主对话模型。
       </p>
-    </div>
+      <div v-if="loading" class="loading">加载中...</div>
 
-    <div v-if="loading" class="loading">加载中...</div>
-
-    <template v-else>
+      <template v-else>
       <!-- 常用预设 -->
       <div class="preset-section">
         <label class="section-label">常用预设</label>
@@ -241,6 +248,7 @@ onBeforeUnmount(() => {
         <p v-else>错误: {{ testResult.error }}</p>
       </div>
     </template>
+    </div>
 
     <!-- 消息提示 -->
     <div v-if="message" class="message" :class="message.type">{{ message.text }}</div>
@@ -248,28 +256,61 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 布局骨架（阶段3 页头范式归一）：视图顶 padding-top 38px 精确让位浮层 TitleBar，
+   左右留白由 App main-content 28px 统一提供；页头固定、表单主体独立滚动 */
 .vision-config {
-  /* 顶部避让绝对定位的 TitleBar（36px）+ 12px 呼吸空间，详见 design-system.md 3.1 节 */
-  padding: var(--space-12) var(--space-6) var(--space-6);
-  max-width: 640px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-top: 38px;
 }
 
-.config-header {
-  margin-bottom: var(--space-6);
+/* 页头范式：20px 顶距 + 14px 底距 + 底部分隔线（与 MemoView/NoteVaultView 同规格） */
+.vision-topbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
-.config-header h2 {
-  margin: 0 0 var(--space-2) 0;
+.vision-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-label {
+  font-size: var(--fs-xs);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.vision-brand h2 {
+  margin: 0;
   font-size: var(--fs-xl);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
-.config-header .hint {
-  margin: 0;
-  font-size: var(--fs-base);
+/* 功能说明：页头下方独占一行的弱化文字（640px 窄列内单行可容纳，不再换行） */
+.body-note {
+  margin: 0 0 var(--space-4) 0;
+  font-size: var(--fs-sm);
   color: var(--text-3);
   line-height: 1.5;
+}
+
+/* 表单主体：640px 窄列居中（Settings section 列宽语言），独立滚动区 */
+.vision-body {
+  flex: 1;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-6) 0;
 }
 
 .loading {

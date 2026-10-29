@@ -637,11 +637,17 @@ onMounted(async () => {
 
 <template>
   <div class="heartbeat-view">
-    <!-- 页头：标题 + 阶段胶囊 + 模式/运行 chip -->
+    <!-- 页头（页头范式：brand-label + h2 竖排，右侧阶段胶囊/计数/模式 chip）：
+         标题 + 阶段胶囊 + 计数说明 + chip 操作 -->
     <div class="heartbeat-header">
-      <div class="page-title">Agent 心跳</div>
-      <span class="state-pill" :style="{ color: phaseColor }"><i :style="{ background: phaseColor }"></i>{{ phaseLabel }}</span>
-      <span class="header-note">今日 {{ store.state.todayTriggerCount }} 次</span>
+      <div class="heartbeat-brand">
+        <span class="brand-label">AGENT HEARTBEAT</span>
+        <div class="title-row">
+          <h2>心跳</h2>
+          <span class="state-pill" :style="{ color: phaseColor }"><i :style="{ background: phaseColor }"></i>{{ phaseLabel }}</span>
+          <span class="header-note">今日 {{ store.state.todayTriggerCount }} 次</span>
+        </div>
+      </div>
       <div class="header-right">
         <button
           class="chip"
@@ -1358,19 +1364,29 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* ═══════ 视图骨架：顶部 38px 精确让位 TitleBar，左右留白由 App main-content 提供 ═══════ */
+/* ═══════ 布局骨架（阶段3 页头范式归一）：视图顶 38px 让位 TitleBar，页头固定、标签内容独立滚动 ═══════ */
 .heartbeat-view {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 38px 0 24px;
-  gap: 12px;
-  overflow-y: auto;
+  padding: 38px 0 0;
+  overflow: hidden;
 }
 
-/* ═══════ 页头（demo page-header 语言：标题 + 阶段胶囊 + 说明 + chip 操作） ═══════ */
-.heartbeat-header { display: flex; align-items: center; gap: 10px; }
-.page-title { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+/* ═══════ 页头（页头范式：20px 顶距 + 14px 底距 + 底部分隔线，与 MemoView 同规格） ═══════ */
+.heartbeat-header {
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.heartbeat-brand { display: flex; flex-direction: column; gap: 2px; }
+.brand-label {
+  font-size: var(--fs-xs); letter-spacing: 1.5px;
+  text-transform: uppercase; color: var(--text-3);
+}
+.title-row { display: flex; align-items: center; gap: 10px; }
+.heartbeat-brand h2 { margin: 0; font-size: var(--fs-xl); font-weight: 500; color: var(--text); }
 /* state-pill 中性底全局提供，阶段色由模板内联覆盖（动态色无法静态收编） */
 .state-pill { background: var(--neutral-soft); }
 .header-note { font-size: 12px; color: var(--text-3); }
@@ -1418,8 +1434,10 @@ onMounted(async () => {
 .tab-btn:hover { color: var(--text); }
 .tab-btn.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
 
-/* ═══════ 标签内容 ═══════ */
-.tab-content { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+/* ═══════ 标签内容（页头固定后的独立滚动区：min-height 0 允许 flex 收缩，上下留白补回原根容器间距） ═══════ */
+.tab-content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 0 24px; }
+/* 定高滚动容器内的直接子卡片禁止收缩：否则内容超高时卡片被纵向压扁（ECG 曲线不可见的问题根因） */
+.tab-content > * { flex-shrink: 0; }
 /* 分组标签（demo card-label 语言） */
 .section-title {
   font-size: 11px; font-weight: 500; color: var(--text-3);

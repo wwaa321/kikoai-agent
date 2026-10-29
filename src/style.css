@@ -272,3 +272,38 @@ a {
 a:hover {
   opacity: 0.8;
 }
+
+/* ============================================================
+   页头范式公共类（阶段3 定型值的收编版）：列表页/表单页顶部栏统一语言。
+   视图根容器：padding-top: 38px（TitleBar 让位），左右留白由 App main-content 28px 提供；
+   页头放 .page-topbar，标题区放 .page-brand（英文 label + 中文 h2 竖排）。
+   供新页面直接复用；存量页面各自的 scoped 同名样式值与此一致，可渐进迁移。
+   ============================================================ */
+.page-topbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.page-brand h2 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.brand-label {
+  font-size: var(--fs-xs);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--text-3);
+}

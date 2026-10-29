@@ -760,20 +760,23 @@ watch(() => props.app, (newApp) => {
 </template>
 
 <style scoped>
+/* 布局骨架（阶段3 页头范式归一）：视图顶 padding-top 38px 精确让位浮层 TitleBar，
+   左右留白由 App main-content 28px 统一提供，视图内部各层左右归零 */
 .runtime-view {
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 48px;
+  padding-top: 38px;
 }
 
+/* 页头范式：20px 顶距 + 14px 底距 + 底部分隔线（与 MemoView/NoteVaultView 同规格） */
 .view-topbar {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 24px;
+  padding: 20px 0 14px;
   border-bottom: 1px solid var(--border);
   gap: 16px;
 }
@@ -813,18 +816,20 @@ watch(() => props.app, (newApp) => {
   font-size: var(--fs-xs);
   letter-spacing: 1.5px;
   text-transform: uppercase;
-  color: var(--text-2);
+  color: var(--text-3); /* 与 MemoView 等 brand-label 同色阶 */
 }
 
+/* 页头标题：18px · 500 字重（页头范式定型值，与各列表页一致） */
 .view-brand h2 {
+  margin: 0;
   font-size: var(--fs-xl);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
 .view-toolbar {
   flex-shrink: 0;
-  padding: 12px 24px;
+  padding: 12px 0; /* 左右归零，横向留白统一由 App main-content 提供 */
 }
 
 /* 视图切换标签 */
@@ -832,14 +837,14 @@ watch(() => props.app, (newApp) => {
   flex-shrink: 0;
   display: flex;
   gap: 4px;
-  padding: 0 24px;
+  padding: 0;
   border-bottom: 1px solid var(--border);
 }
 
 /* 数据截断提示 banner */
 .truncation-banner {
   flex-shrink: 0;
-  padding: 8px 24px;
+  padding: 8px 0;
   background: var(--warn-bg, rgba(246, 168, 54, 0.12));
   color: var(--warn-text);
   font-size: var(--fs-sm);
@@ -871,11 +876,11 @@ watch(() => props.app, (newApp) => {
 .view-content {
   flex: 1;
   overflow-y: auto;
-  padding: 0 24px;
+  padding: 0;
 }
 
 .view-empty {
-  padding: 48px 24px;
+  padding: 48px 0;
   text-align: center;
   color: var(--text-2);
   font-size: var(--fs-md);
@@ -887,7 +892,7 @@ watch(() => props.app, (newApp) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 24px;
+  padding: 12px 0;
   border-top: 1px solid var(--border);
   font-size: var(--fs-base);
   color: var(--text-2);

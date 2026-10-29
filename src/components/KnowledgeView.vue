@@ -465,7 +465,11 @@ onUnmounted(() => {
     <div class="kb-container">
       <!-- 顶部统计 -->
       <div class="kb-header">
-        <h2>知识库管理</h2>
+        <!-- 页头范式：brand-label + h2 竖排（标题与侧栏「知识」入口文案对齐） -->
+        <div class="kb-brand">
+          <span class="brand-label">KNOWLEDGE BASE</span>
+          <h2>知识库</h2>
+        </div>
         <div class="kb-stats-bar">
           <div class="stat-badge">
             <span class="stat-num">{{ stats.folderCount }}</span>
@@ -878,12 +882,24 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border);
 }
 
-/* 页头标题：与 HistoryView/Settings 同规格（17px · 600 · 收紧字距） */
+/* 页头范式：brand-label + h2 竖排，标题规格与 MemoView 等一致（18px · 500） */
+.kb-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-label {
+  font-size: var(--fs-xs);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
 .kb-header h2 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-xl);
+  font-weight: 500;
   color: var(--text);
 }
 

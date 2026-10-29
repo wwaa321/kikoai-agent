@@ -267,9 +267,12 @@ onUnmounted(() => {
 
 <template>
   <div class="history-view">
-    <!-- 页头（规范：padding 20px · 14px；左右 28px 由 App main-content 统一提供） -->
+    <!-- 页头（页头范式：brand-label + h2 竖排；20px 顶距 + 底部分隔线；左右 28px 由 App main-content 统一提供） -->
     <div class="history-header">
-      <h2>对话历史</h2>
+      <div class="history-brand">
+        <span class="brand-label">CHAT HISTORY</span>
+        <h2>对话历史</h2>
+      </div>
       <div class="header-actions">
         <button class="chip btn-new" @click="emit('select-session', null)">+ 新对话</button>
         <button class="chip btn-danger" @click="clearHistory">清空所有</button>
@@ -382,7 +385,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* ========== 页头 ========== */
+/* ========== 页头（页头范式：20px 顶距 + 14px 底距；与 MemoView 同规格） ========== */
 .history-header {
   display: flex;
   justify-content: space-between;
@@ -391,11 +394,24 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+.history-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* brand-label：10px 大写英文副标（页头范式定型值，与 MemoView 等一致） */
+.brand-label {
+  font-size: var(--fs-xs);
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
 .history-header h2 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-xl);
+  font-weight: 500;
   color: var(--text);
 }
 
