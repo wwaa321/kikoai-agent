@@ -11,6 +11,7 @@ import { isCapabilityRegistrationIntent, CAPABILITY_REGISTRATION_KNOWLEDGE, cons
 import { getConversationMountedServers } from './mcp/mcp-db';
 import { HITLType, HITL_DEFAULT_TIMEOUT } from './hitl-types';
 import type { HITLRequest, HITLResponse, HITLDeclaration, HITLDetailBlock, HITLDetailDeclaration } from './hitl-types';
+import { estimateMessagesTokens, resolveContextWindow, type ContextUsageEvent } from './context-usage';
 
 /** 浏览器管理器获取函数，由 main.ts 在初始化后注入，避免循环依赖 */
 let _getBrowserManager: (() => BrowserWindowManager | null) | null = null;
@@ -88,6 +89,67 @@ function sendContextLimitOrError(sender: Electron.WebContents, errMsg: string): 
     sender.send('llm-chunk', '\n\n⚠️ 对话内容过长，已超出模型上下文窗口。建议开启新对话窗口继续，以保证响应质量。');
   } else {
     sender.send('llm-chunk', `\n[Agent 错误: ${errMsg}]`);
+  }
+}
+
+/**
+ * 向前端推送上下文用量（tokens / 窗口）。
+ * 实时估算来自请求体（含 system prompt、注入内容、工具 schema、工具结果），
+ * 服务商返回真实 usage 时用 promptTokens 覆盖估算值。
+ */
+function sendContextUsage(
+  sender: Electron.WebContents,
+  model: string,
+  opts: {
+    messages?: any[];
+    tools?: any[];
+    conversationId?: string;
+    source: 'estimate' | 'usage';
+    iteration?: number;
+    promptTokens?: number;
+  }
+): void {
+  try {
+    const tokens = opts.promptTokens ?? estimateMessagesTokens(opts.messages || [], opts.tools);
+    const payload: ContextUsageEvent = {
+      conversationId: opts.conversationId,
+      model,
+      tokens,
+      contextWindow: resolveContextWindow(model),
+      source: opts.source,
+      iteration: opts.iteration,
+    };
+    sender.send('context-usage', payload);
+  } catch (err) {
+    // 统计失败不能影响主流程
+    console.error('[LLM] Failed to send context usage:', err);
+  }
+}
+
+/** 服务商不支持 stream_options.include_usage 时的错误特征 */
+const USAGE_UNSUPPORTED_RE = /stream_options|include_usage|unrecognized|unknown (parameter|argument|field)|invalid (parameter|argument|field)|unsupported parameter/i;
+
+/**
+ * 创建流式请求，并尽量要求服务商在末尾返回 usage。
+ * 部分 OpenAI 兼容服务商不认 stream_options，识别到参数类错误后降级重试一次（此时请求尚未产生内容）。
+ */
+async function createChatStreamWithUsage(
+  client: OpenAI,
+  params: Record<string, any>,
+  signal: AbortSignal
+): Promise<any> {
+  try {
+    return await client.chat.completions.create(
+      { ...params, stream_options: { include_usage: true } } as any,
+      { signal }
+    );
+  } catch (err: any) {
+    const message = err?.message || '';
+    if (USAGE_UNSUPPORTED_RE.test(message)) {
+      console.warn('[LLM] stream usage unsupported, retry without stream_options:', message);
+      return await client.chat.completions.create(params as any, { signal });
+    }
+    throw err;
   }
 }
 
@@ -421,22 +483,34 @@ export class LLMService {
           event.sender.send('system-state-update', { state: 'thinking', timestamp: Date.now() });
 
           // 普通聊天：max_tokens=0 表示不限制（不传该字段，由模型/服务商决定输出上限）
-          const stream = await client.chat.completions.create(applyMaxTokens({
-            model: finalModel || 'gpt-4o-mini',
+          const requestModel = finalModel || 'gpt-4o-mini';
+          // 请求前先回传估算用量（含 system prompt / 记忆注入 / 引用内容）
+          sendContextUsage(event.sender, requestModel, {
+            messages: finalMessages,
+            conversationId,
+            source: 'estimate',
+          });
+          const stream = await createChatStreamWithUsage(client, applyMaxTokens({
+            model: requestModel,
             messages: finalMessages,
             stream: true,
             temperature: settings.temperature,
-          }, settings.max_tokens), { signal: abortSignal });
+          }, settings.max_tokens), abortSignal);
 
           // 通知前端：系统状态切换为 speaking
           event.sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
 
           // 记录流式响应中最后一个非空 finish_reason，用于检测输出是否触及模型上限
           let streamFinishReason: string | null = null;
+          // 记录服务商返回的真实 prompt_tokens（末尾 usage 块），用于覆盖估算值
+          let usagePromptTokens: number | undefined;
           for await (const chunk of stream) {
             // 检查是否已被用户中断
             if (abortSignal.aborted) break;
-            const choice = chunk.choices[0];
+            if ((chunk as any).usage?.prompt_tokens) {
+              usagePromptTokens = (chunk as any).usage.prompt_tokens;
+            }
+            const choice = chunk.choices?.[0];
             const content = choice?.delta?.content || '';
             if (choice?.finish_reason) {
               streamFinishReason = choice.finish_reason;
@@ -444,6 +518,15 @@ export class LLMService {
             if (content) {
               event.sender.send('llm-chunk', content);
             }
+          }
+
+          // 拿到真实 usage 时用它刷新指示器，比字符估算更准确
+          if (usagePromptTokens) {
+            sendContextUsage(event.sender, requestModel, {
+              conversationId,
+              source: 'usage',
+              promptTokens: usagePromptTokens,
+            });
           }
 
           // 截断检测：finish_reason 为 length 说明触及输出上限（含模型自身上限），按用户配置给出对应指引
@@ -734,23 +817,37 @@ export class LLMService {
         // Agent 路径：用户"不限制"时不传 max_tokens（真正由模型决定上限）；
         // 显式设置值时取与 8192 的较大值，防止工具参数 JSON 被截断导致任务失败。
         // 截断发生时由"tool_calls 解析失败自愈"机制恢复，Agent 不会中途终止
-        const stream = await client.chat.completions.create(applyMaxTokens({
+        // ★ 每轮请求前回传用量估算：messages 含上一轮工具结果，tools 含全部 schema，
+        //   这是胶囊过去完全看不到的上下文峰值来源
+        sendContextUsage(sender, model, {
+          messages,
+          tools: toolDefinitions,
+          conversationId,
+          source: 'estimate',
+          iteration: i + 1,
+        });
+        const stream = await createChatStreamWithUsage(client, applyMaxTokens({
           model,
           messages,
           tools: toolDefinitions,
           tool_choice: 'auto',
           temperature: settings.temperature,
           stream: true, // ★ 真流式：delta 实时下发，主进程不再整块等待
-        }, resolveAgentMaxTokens(settings.max_tokens)), { signal: abortSignal });
+        }, resolveAgentMaxTokens(settings.max_tokens)), abortSignal);
 
         // 流式消费：reasoning 增量节流推送；content 仅累积不转发。
         // 流中无法预知是否工具轮——tool_calls 可能在 content 之后到达，
         // 乐观转发会把工具轮前置的实质回复正文误清空（V1 实测内容丢失）。
         // 修订为保守方案：content 统一在流结束后处理（纯回复轮打字机播放/工具轮静默丢弃），
         // 首字延迟与非流式一致（content 播放起点本就是"全文到手"），思维链流式收益完整保留。
+        // 末尾 usage 块（choices 为空）单独捕获，用于覆盖本轮估算值
+        let usagePromptTokens: number | undefined;
         for await (const chunk of stream) {
           // 用户中断：跳出循环后走下方统一中断处理
           if (abortSignal.aborted) break;
+          if ((chunk as any).usage?.prompt_tokens) {
+            usagePromptTokens = (chunk as any).usage.prompt_tokens;
+          }
           const choice = chunk.choices?.[0];
           if (!choice) continue;
           if (choice.finish_reason) acc.finishReason = choice.finish_reason;
@@ -763,6 +860,14 @@ export class LLMService {
             contentStepSent = true;
             sender.send('agent-status', { type: 'content', step: i + 1 } as AgentStep);
           }
+        }
+        if (usagePromptTokens) {
+          sendContextUsage(sender, model, {
+            conversationId,
+            source: 'usage',
+            iteration: i + 1,
+            promptTokens: usagePromptTokens,
+          });
         }
 
         // 用户在流消费期间中断：flush 已缓冲增量后正常收尾（与改造前中断语义一致）
@@ -810,6 +915,15 @@ export class LLMService {
             const fallbackChoice = response.choices[0];
             if (!fallbackChoice) {
               throw new Error('LLM 未返回有效响应');
+            }
+            // 降级（非流式）路径同样能拿到真实 usage，用于刷新指示器
+            if (response.usage?.prompt_tokens) {
+              sendContextUsage(sender, model, {
+                conversationId,
+                source: 'usage',
+                iteration: i + 1,
+                promptTokens: response.usage.prompt_tokens,
+              });
             }
             finishReason = fallbackChoice.finish_reason;
             assistantMessage = fallbackChoice.message;

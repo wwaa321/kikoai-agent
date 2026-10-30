@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.on('llm-done', () => callback()),
     onAgentStatus: (callback: (status: any) => void) =>
       ipcRenderer.on('agent-status', (_event, status) => callback(status)),
+    /** 上下文用量事件：主进程在每次请求前估算、拿到服务商 usage 后覆盖 */
+    onContextUsage: (callback: (data: { conversationId?: string; model: string; tokens: number; contextWindow: number; source: 'estimate' | 'usage'; iteration?: number }) => void) =>
+      ipcRenderer.on('context-usage', (_event, data) => callback(data)),
     removeListener: (channel: string) => ipcRenderer.removeAllListeners(channel),
     chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) =>
       ipcRenderer.invoke('llm-chat-once', { providerId, messages, model, agentMode }),

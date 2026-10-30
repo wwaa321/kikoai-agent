@@ -127,6 +127,8 @@ declare global {
         onChunk: (callback: (chunk: string) => void) => void;
         onDone: (callback: () => void) => void;
         onAgentStatus: (callback: (status: AgentStepStatus) => void) => void;
+        /** 上下文用量事件：tokens 为估算值或服务商返回的真实 prompt_tokens */
+        onContextUsage: (callback: (data: { conversationId?: string; model: string; tokens: number; contextWindow: number; source: 'estimate' | 'usage'; iteration?: number }) => void) => void;
         removeListener: (channel: string) => void;
         chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; content?: string; error?: string }>;
         chatAbort: () => Promise<{ success: boolean; error?: string }>;

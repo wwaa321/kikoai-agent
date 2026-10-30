@@ -834,46 +834,108 @@ const hitlSelectedOption = ref('');
 const isWaitingHITL = computed(() => hitlRequest.value !== null);
 
 // ========== 上下文容量管理（L1 被动预警）==========
-// 实时统计当前对话所有消息的字符总数，用于胶囊指示器展示
-// Vue 响应式自动更新，发送/接收消息后无需刷新即可看到变化
+// 展示口径以主进程的 context-usage 事件为准：它统计的是真实请求体
+// （含 system prompt、记忆注入、工具 schema、Agent 工具结果），远大于界面可见文本；
+// 尚未收到事件时退回「可见文本字符数」的保守估算（1 字≈1 token、128K 窗口）。
+const contextUsage = ref<{ tokens: number; contextWindow: number; source: 'estimate' | 'usage'; iteration?: number } | null>(null);
+
+/** 可见文本字符数：仅在主进程数据到达前作为兜底口径 */
 const contextCharCount = computed(() => {
   return messages.value.reduce((sum, m) => sum + (m.content?.length || 0), 0);
 });
 
-// 上下文容量级别（基于字符数估算，宽泛设定适配 1M 上下文模型）
-// 30 万字符 ≈ 128K 模型安全线；80 万字符 ≈ 1M 模型 25-30%
+/** 占窗口百分比；无数据时返回 null */
+const contextPercent = computed(() => {
+  const usage = contextUsage.value;
+  if (!usage || !(usage.contextWindow > 0)) return null;
+  return Math.round((usage.tokens / usage.contextWindow) * 100);
+});
+
+// 容量级别：有主进程用量时按窗口百分比（50% 提示 / 75% 警告）
+// 兜底口径按保守假设判断（6.4 万字符≈50%、9.6 万≈75% 的 128K 窗口）
 const contextLevel = computed<'normal' | 'notice' | 'warning'>(() => {
-  const count = contextCharCount.value;
-  if (count > 800000) return 'warning';
-  if (count > 300000) return 'notice';
+  const percent = contextPercent.value;
+  if (percent === null) {
+    const count = contextCharCount.value;
+    if (count > 96000) return 'warning';
+    if (count > 64000) return 'notice';
+    return 'normal';
+  }
+  if (percent >= 75) return 'warning';
+  if (percent >= 50) return 'notice';
   return 'normal';
 });
 
-// 胶囊右侧的警示文案
-const contextWarningText = computed(() => {
-  switch (contextLevel.value) {
-    case 'warning': return '· 建议新建对话';
-    case 'notice': return '· 对话较长';
-    default: return '';
-  }
+// 兜底口径使用的窗口假设（与主进程对未知模型的默认值保持一致）
+const FALLBACK_CONTEXT_WINDOW = 128000;
+
+/**
+ * 会话内上下文用量的历史峰值。
+ * 工具调用结果只存在于当轮 Agent 循环、不会写入会话历史，因此下一轮的真实请求可能更小；
+ * 记录峰值可避免指示器出现「倒退」错觉，也更接近用户对「对话累计变长」的直觉。
+ */
+const contextPeakTokens = ref(0);
+
+/** 环形指示器的占用比例（0–100）：优先真实用量，无数据时按可见文本兜底 */
+const contextRingPercent = computed(() => {
+  const percent = contextPercent.value;
+  if (percent !== null) return Math.min(100, Math.max(0, percent));
+  return Math.min(100, Math.max(0, (contextCharCount.value / FALLBACK_CONTEXT_WINDOW) * 100));
 });
 
-// 格式化字符数显示（万为单位，保持简洁）
-const contextCharDisplay = computed(() => {
-  const count = contextCharCount.value;
-  if (count >= 10000) {
-    return (count / 10000).toFixed(1) + '万';
+/** token 数紧凑显示：12.3K / 1M */
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1000000) return (tokens / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (tokens >= 1000) return (tokens / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+  return String(tokens);
+}
+
+/**
+ * 悬浮说明文案：默认不展示任何数字（避免上下文焦虑），
+ * 仅在鼠标移入 / 键盘聚焦时给出用量、口径、轮次与峰值。
+ */
+const contextTooltip = computed(() => {
+  const usage = contextUsage.value;
+  if (!usage) {
+    return '发送消息后按真实上下文用量统计';
   }
-  return count.toString();
+
+  const percent = Math.round((usage.tokens / usage.contextWindow) * 100);
+  const parts = [
+    `上下文 ${formatCompactTokens(usage.tokens)} / ${formatCompactTokens(usage.contextWindow)}（${percent}%）`,
+    usage.source === 'usage' ? '实测' : '估算',
+  ];
+  if (usage.iteration) parts.push(`第 ${usage.iteration} 轮`);
+  // 峰值只在高于当前值时展示，避免重复信息
+  if (contextPeakTokens.value > usage.tokens) {
+    parts.push(`峰值 ${formatCompactTokens(contextPeakTokens.value)}`);
+  }
+
+  const prefix = contextLevel.value === 'warning'
+    ? '上下文偏满，建议新建对话 · '
+    : contextLevel.value === 'notice'
+      ? '对话较长 · '
+      : '';
+  return `${prefix}${parts.join(' · ')}`;
 });
 
-/** 胶囊点击处理：根据级别给出不同的提示 */
-function handleContextCapsuleClick() {
-  if (contextLevel.value === 'warning') {
-    showNotification('当前对话较长，建议开启新对话窗口以保证响应质量', 'error');
-  } else if (contextLevel.value === 'notice') {
-    showNotification('对话内容较多，如需可开启新对话', 'success');
-  }
+// ========== 说明气泡（悬浮/聚焦显示）==========
+// composer 容器带 overflow: hidden，气泡必须 Teleport 到 body 才能不被裁剪
+const contextTipVisible = ref(false);
+const contextTipPos = ref({ left: 0, top: 0 });
+
+/** 显示说明气泡：按指示器位置向上居中定位 */
+function showContextTip(e: Event) {
+  const target = e.currentTarget as HTMLElement | null;
+  if (!target) return;
+  const rect = target.getBoundingClientRect();
+  contextTipPos.value = { left: rect.left + rect.width / 2, top: rect.top - 8 };
+  contextTipVisible.value = true;
+}
+
+/** 隐藏说明气泡 */
+function hideContextTip() {
+  contextTipVisible.value = false;
 }
 
 /** 用户响应 HITL 请求 */
@@ -963,6 +1025,10 @@ const toastType = ref<'success' | 'error'>('success');
 watch(() => props.sessionId, async (newId) => {
   // 切换对话时清空附件列表
   attachments.value = [];
+  // 切换对话：上下文用量属于会话级数据，先清空（收到该会话首次请求事件后重新填充）
+  contextUsage.value = null;
+  // 峰值同样按会话隔离，避免把上一个会话的水位带到新会话
+  contextPeakTokens.value = 0;
   // T1.6b：切换对话时重新加载该对话的 MCP 挂载列表（与附件清理同惯例）
   loadMountedServers(newId);
   if (newId) {
@@ -1728,6 +1794,24 @@ onMounted(() => {
     }
   });
 
+  // 上下文用量广播：主进程每次请求前估算、拿到服务商 usage 后覆盖
+  // 仅接受当前会话的数据，避免其它会话/后台调用污染指示器
+  window.electron.llm.onContextUsage((data) => {
+    if (data.conversationId && data.conversationId !== props.sessionId) {
+      return;
+    }
+    contextUsage.value = {
+      tokens: data.tokens,
+      contextWindow: data.contextWindow,
+      source: data.source,
+      iteration: data.iteration,
+    };
+    // 记录会话峰值：工具结果不入历史导致下一轮数值回落时，仍能反映历史最高水位
+    if (data.tokens > contextPeakTokens.value) {
+      contextPeakTokens.value = data.tokens;
+    }
+  });
+
   // 收件箱实时推送：新交接事项到达时更新徽标（popover 打开中则同步刷新列表）
   window.electron.handoff.onNew(() => {
     refreshHandoffCount();
@@ -1751,6 +1835,7 @@ onMounted(() => {
     window.electron.llm.removeListener('llm-chunk');
     window.electron.llm.removeListener('llm-done');
     window.electron.llm.removeListener('agent-status');
+    window.electron.llm.removeListener('context-usage');
     // T1.6b：退订 MCP 状态广播，防监听器泄漏
     unsubscribeMcpStatus?.();
     unsubscribeMcpStatus = null;
@@ -2881,16 +2966,43 @@ function toggleAgentSteps(msg: Message) {
           <!-- kbd 快捷提示（规范 5.3 键帽语言） -->
           <span class="composer-hint"><kbd>/</kbd> 快捷指令 · <kbd>#</kbd> 引用笔记</span>
           <div class="composer-right">
-            <!-- 上下文容量胶囊（T7-5）：normal 中性灰 / notice warn / warning danger + 脉动 -->
+            <!-- 上下文容量指示器（T7-5）：默认只呈现环形进度，不显示数字以减少上下文焦虑；
+                 用量/口径/峰值仅在悬浮或键盘聚焦时通过说明气泡展示 -->
             <div
               class="context-capsule"
               :class="'level-' + contextLevel"
-              @click="handleContextCapsuleClick"
-              :title="contextLevel === 'normal' ? '当前对话字符数' : '点击查看建议'"
+              role="img"
+              tabindex="0"
+              :aria-label="contextTooltip"
+              @mouseenter="showContextTip"
+              @mouseleave="hideContextTip"
+              @focus="showContextTip"
+              @blur="hideContextTip"
             >
-              <span class="capsule-dot"></span>
-              <span class="capsule-text">{{ contextCharDisplay }}字<span v-if="contextWarningText" class="capsule-warning"> {{ contextWarningText }}</span></span>
+              <svg class="capsule-ring" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                <circle class="ring-track" cx="10" cy="10" r="7.5" />
+                <circle
+                  class="ring-value"
+                  cx="10"
+                  cy="10"
+                  r="7.5"
+                  pathLength="100"
+                  stroke-dasharray="100"
+                  :stroke-dashoffset="100 - contextRingPercent"
+                />
+              </svg>
             </div>
+            <!-- 上下文说明气泡：Teleport 到 body，避免被 composer 的 overflow: hidden 裁剪 -->
+            <Teleport to="body">
+              <div
+                v-if="contextTipVisible"
+                class="context-tooltip"
+                :style="{ left: contextTipPos.left + 'px', top: contextTipPos.top + 'px' }"
+                role="tooltip"
+              >
+                {{ contextTooltip }}
+              </div>
+            </Teleport>
             <!-- 字数统计：mono 数字，min-width 防位数增长时发送键位移 -->
             <span class="char-count">{{ inputValue.length }} 字</span>
             <!-- 发送键：32×32 赭橙实心 = 对话页唯一实心强调；Enter 仍可发送 -->
@@ -4602,77 +4714,90 @@ function toggleAgentSteps(msg: Message) {
   cursor: not-allowed;
 }
 
-/* 上下文容量胶囊指示器（T7-5）：嵌入 composer 操作条行尾，三级语义 = normal 中性 / notice warn / warning danger */
+/* 上下文容量指示器（T7-5）：环形进度弧 + 三级颜色语义（normal 中性 / notice warn / warning danger）。
+   默认不显示任何数字以减少上下文焦虑，用量与口径仅在悬浮/聚焦时通过说明气泡展示 */
 .context-capsule {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  cursor: default;
-  transition: border-color 0.18s, background 0.18s;
-  user-select: none;
-}
-
-/* 纯 CSS 圆点指示器，颜色随级别变化 */
-.capsule-dot {
-  width: 6px;
-  height: 6px;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
-  background: var(--text-3);
-  flex-shrink: 0;
+  cursor: default;
+  outline: none;
+  user-select: none;
   transition: background 0.18s;
 }
 
-/* normal 级别：半透明灰点，不可点击 */
-.context-capsule.level-normal {
-  cursor: default;
+/* 悬浮/键盘聚焦时给一个极轻的底盘反馈，暗示可查看说明 */
+.context-capsule:hover,
+.context-capsule:focus-visible {
+  background: var(--chip-bg);
 }
 
-.context-capsule.level-normal .capsule-dot {
-  opacity: 0.5;
+.context-capsule:focus-visible {
+  box-shadow: 0 0 0 1px var(--border);
 }
 
-/* notice 级别：warn 琥珀点（--warn 别名映射），可点击查看建议 */
-.context-capsule.level-notice {
-  cursor: pointer;
+.capsule-ring {
+  display: block;
 }
 
-.context-capsule.level-notice .capsule-dot {
-  background: var(--warn);
+/* 空心轨道环：弱化底环，只做参考刻度 */
+.ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 2;
 }
 
-.context-capsule.level-notice:hover {
-  background: var(--hover);
+/* 进度弧：pathLength=100，dashoffset 直接等于剩余百分比；颜色随级别过渡 */
+.ring-value {
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.3s ease, stroke 0.2s;
 }
 
-/* warning 级别：danger 点 + 脉动 + 描边警示（旧 accent 方案废弃，避免与赭橙强调语义混淆） */
-.context-capsule.level-warning {
-  font-weight: 600;
-  border-color: var(--danger);
-  cursor: pointer;
+/* normal：低占用时保持克制（半透明），不喧宾夺主 */
+.level-normal .ring-value {
+  opacity: 0.55;
 }
 
-.context-capsule.level-warning .capsule-dot {
-  background: var(--danger);
-  animation: dot-pulse 1.5s ease-in-out infinite;
+/* notice：对话较长，琥珀色提示（仅颜色变化，不弹文案） */
+.level-notice .ring-value {
+  stroke: var(--warn);
 }
 
-.context-capsule.level-warning:hover {
-  background: var(--hover);
+/* warning：接近窗口上限，danger 色 + 缓慢呼吸，靠视觉而非数字提醒 */
+.level-warning .ring-value {
+  stroke: var(--danger);
+  animation: ring-pulse 1.6s ease-in-out infinite;
 }
 
-/* 建议文案：notice = warn / warning = danger */
-.capsule-warning {
-  color: var(--warn);
+@keyframes ring-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
-.context-capsule.level-warning .capsule-warning {
-  color: var(--danger);
+/* 说明气泡：fixed 定位由 JS 依据指示器位置计算，向上居中展开 */
+.context-tooltip {
+  position: fixed;
+  transform: translate(-50%, -100%);
+  max-width: 280px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  color: var(--text-1);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  z-index: 9999;
 }
 
 /* 底部合规提示条（C-4）：居中弱化排版，弱于主内容两个层级 */
