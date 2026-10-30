@@ -231,7 +231,7 @@ const searchVaultTool: AgentTool = {
     type: 'function',
     function: {
       name: 'search_vault',
-      description: '在笔记仓库中搜索笔记。返回匹配的笔记列表和内容预览。支持标题和正文搜索。',
+      description: '在「当前配置的笔记仓库」中全文搜索笔记，返回标题、路径与命中位置附近的预览。适合查找实时写入、尚未进入知识库索引的笔记；如需带摘要/关键词的知识库检索结果，用 search_knowledge_base。',
       parameters: {
         type: 'object',
         properties: {
@@ -254,7 +254,8 @@ const searchVaultTool: AgentTool = {
         return '笔记仓库未配置，请先在设置中配置笔记仓库目录。';
       }
 
-      const limit = args.limit || 10;
+      // 只做合法性校验（NaN/负数回退默认值），不设上限，避免截断丢结果
+      const limit = Number.isFinite(args.limit) && args.limit >= 1 ? Math.floor(args.limit) : 10;
       const results = await vaultSearchEngine.search(args.query, limit);
 
       if (results.length === 0) {
@@ -765,7 +766,7 @@ const searchKnowledgeBaseTool: AgentTool = {
     type: 'function',
     function: {
       name: 'search_knowledge_base',
-      description: '搜索本地知识库中的笔记。知识库包含用户已索引的笔记。当用户询问与知识库相关的问题时，使用此工具搜索相关内容。',
+      description: '搜索「已建立索引的知识库」（SQLite FTS5），结果附带摘要、关键词与内容片段。与 search_vault 的区别：本工具只覆盖已索引笔记，适合查阅整理过的摘要；读取仓库中实时原文或未索引笔记请用 search_vault。',
       parameters: {
         type: 'object',
         properties: {
@@ -784,7 +785,8 @@ const searchKnowledgeBaseTool: AgentTool = {
   },
   execute: async (args, db) => {
     try {
-      const limit = args.limit || 5;
+      // 只做合法性校验（NaN/负数回退默认值），不设上限，避免截断丢结果
+      const limit = Number.isFinite(args.limit) && args.limit >= 1 ? Math.floor(args.limit) : 5;
       
       const indexedCount = await dbGet<{ count: number }>(db, 'SELECT COUNT(*) as count FROM kb_notes WHERE is_indexed = 1');
       if (!indexedCount || indexedCount.count === 0) {
@@ -856,7 +858,8 @@ ${contentPreview}
       }
       // FTS5 MATCH 语法错误时，降级到 LIKE 模糊搜索
       try {
-        const limit = args.limit || 5;
+        // 只做合法性校验（NaN/负数回退默认值），不设上限，避免截断丢结果
+      const limit = Number.isFinite(args.limit) && args.limit >= 1 ? Math.floor(args.limit) : 5;
         const likeSql = `
           SELECT id, path, title, content, summary, keywords, word_count
           FROM kb_notes
@@ -1135,7 +1138,8 @@ const searchConversationsTool: AgentTool = {
   },
   execute: async (args, db) => {
     try {
-      const limit = args.limit || 5;
+      // 只做合法性校验（NaN/负数回退默认值），不设上限，避免截断丢结果
+      const limit = Number.isFinite(args.limit) && args.limit >= 1 ? Math.floor(args.limit) : 5;
       const conditions: string[] = ['1=1'];
       const params: any[] = [];
 

@@ -23,6 +23,30 @@ export interface VaultSearchResult {
   score: number;
 }
 
+/**
+ * 生成以首个命中位置为中心的预览片段
+ * - 索引时保存的 preview 固定取正文开头，命中词在文档中后部时模型看不到相关内容，
+ *   容易再次整篇读取；这里改为围绕命中位置截取（返回长度不变，只是取哪一段不同）
+ * - 未命中时退回开头截取，避免空预览
+ */
+function buildSearchPreview(text: string, keyword: string, maxLen: number = 200): string {
+  // 折叠空白：避免原文换行/多个空格导致关键词定位偏移
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const flatKeyword = keyword.replace(/\s+/g, ' ').trim();
+  const hitIndex = flatKeyword ? flat.toLowerCase().indexOf(flatKeyword.toLowerCase()) : -1;
+  if (hitIndex < 0) {
+    return flat.slice(0, maxLen);
+  }
+
+  // 命中词尽量居中，并保留两侧各约一半的上下文
+  const half = Math.max(0, Math.floor((maxLen - flatKeyword.length) / 2));
+  const start = Math.max(0, hitIndex - half);
+  const end = Math.min(flat.length, start + maxLen);
+  const headEllipsis = start > 0 ? '…' : '';
+  const tailEllipsis = end < flat.length ? '…' : '';
+  return `${headEllipsis}${flat.slice(start, end)}${tailEllipsis}`;
+}
+
 /** FlexSearch 索引创建选项 */
 const INDEX_OPTIONS: any = {
   tokenize: 'forward',    // 支持中文前缀匹配
@@ -191,10 +215,17 @@ class VaultSearchEngine {
         .map(id => {
           const doc = this.docMap.get(String(id));
           if (!doc) return null;
+          // 预览围绕命中位置重新截取；读取失败时退回索引阶段保存的开头预览
+          let preview = doc.preview;
+          try {
+            preview = buildSearchPreview(vaultService.getNotePlainText(doc.path), query);
+          } catch {
+            // 保持原预览，不影响搜索本身
+          }
           return {
             path: doc.path,
             title: doc.title,
-            preview: doc.preview,
+            preview,
             wordCount: doc.wordCount,
             modifiedAt: doc.modifiedAt,
             score: 1.0, // FlexSearch 不直接返回分数，统一设为 1.0
