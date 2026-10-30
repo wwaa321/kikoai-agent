@@ -32,7 +32,7 @@ interface LLMProvider {
 }
 
 // Agent 循环最大迭代次数，防止无限循环
-// 提升至 25 以支持复杂多步任务（工具调用多、上下文长）
+// 50 轮以支持复杂多步任务（工具调用多、上下文长）；到顶时向用户提示可输入「继续」续跑
 const MAX_AGENT_ITERATIONS = 50;
 
 // Agent 路径单轮输出的兜底下限：人格的 max_tokens 语义是"回复长度"，

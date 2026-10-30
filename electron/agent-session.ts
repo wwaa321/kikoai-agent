@@ -61,7 +61,7 @@ export interface RunAgentSessionOptions {
 export async function runAgentSession(
   db: sqlite3.Database,
   options: RunAgentSessionOptions
-): Promise<{ content: string }> {
+): Promise<{ content: string; truncated: boolean }> {
   const { prompt, history = [], excludeTools = [], onDelta } = options;
 
   // 读取激活人格
@@ -123,7 +123,10 @@ export async function runAgentSession(
 
   let result = '';
   const currentMessages = [...messages];
-  const MAX_ITERATIONS = 8;
+  // 邮件/远程通道同样可能跑多步工具编排（查数据→处理→回写），8 轮偏紧；
+  // 到顶后不再静默返回空串，而是追加一次收尾总结（见下方 exhausted 分支）
+  const MAX_ITERATIONS = 40;
+  let exhausted = true;
 
   // P2 流式：onDelta 分片序号，整个会话内单调递增（客户端用于丢片检测，见协议 7.2 节）
   let deltaSeq = 0;
@@ -203,6 +206,7 @@ export async function runAgentSession(
     // 不以 finish_reason === 'tool_calls' 分流：length 截断时 tool_calls 可能仍可用，走工具路径自愈
     if (!assistantMessage.tool_calls?.length) {
       result = assistantMessage.content || '';
+      exhausted = false;
       break;
     }
 
@@ -234,5 +238,34 @@ export async function runAgentSession(
     }
   }
 
-  return { content: result };
+  // 达到轮次上限仍未产出最终文本：补一轮「禁止调用工具」的收尾请求，
+  // 让模型总结已完成/未完成的部分；否则调用方只能拿到空 content，表现为"悄悄没响应"
+  if (exhausted) {
+    try {
+      const wrapUp = await client.chat.completions.create({
+        model,
+        messages: [
+          ...currentMessages,
+          {
+            role: 'user',
+            content: `已达到本次会话最大工具调用轮次（${MAX_ITERATIONS}）。不要再调用任何工具，请立即用简短文字总结：已完成哪些操作、还有哪些未完成、下一步建议。`,
+          },
+        ],
+        temperature: settings.temperature,
+        max_tokens: resolveAgentMaxTokens(settings.max_tokens),
+      });
+      const summary = wrapUp.choices[0]?.message?.content || '';
+      result = result || summary;
+      // 流式通道：收尾文本一次性补推，客户端最终仍以 chat.done 全文为准
+      if (onDelta && summary) {
+        try {
+          onDelta(summary, deltaSeq++);
+        } catch { /* 回调异常不中断返回 */ }
+      }
+    } catch (wrapErr: any) {
+      console.error('[AgentSession] 收尾总结调用失败:', wrapErr?.message || wrapErr);
+    }
+  }
+
+  return { content: result, truncated: exhausted };
 }

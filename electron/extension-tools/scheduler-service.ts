@@ -175,7 +175,10 @@ async function executeTask(db: sqlite3.Database, task: any): Promise<void> {
 
     let result = '';
     const currentMessages = [...messages];
-    const MAX_ITERATIONS = 15; // 与正常对话 Agent Loop 保持一致，确保复杂多步任务有足够迭代次数
+    // 定时任务常需多步工具编排（查数据→处理→写回→通知），原 15 轮偏紧且到顶无收尾，
+    // 会静默落盘一条 success + 空结果的日志，表现为「任务没完成」
+    const MAX_ITERATIONS = 40;
+    let exhausted = true;
 
     for (let i = 0; i < MAX_ITERATIONS; i++) {
       const response = await client.chat.completions.create({
@@ -197,6 +200,7 @@ async function executeTask(db: sqlite3.Database, task: any): Promise<void> {
       // 不以 finish_reason === 'tool_calls' 分流：length 截断时 tool_calls 可能仍可用，走工具路径自愈
       if (!assistantMessage.tool_calls?.length) {
         result = assistantMessage.content || '';
+        exhausted = false;
         break;
       }
 
@@ -220,11 +224,42 @@ async function executeTask(db: sqlite3.Database, task: any): Promise<void> {
       }
     }
 
-    // 更新日志 (status = success)
+    // 达到轮次上限仍未产出最终文本：补一轮「禁止调用工具」的收尾请求，
+    // 让模型总结已做/未做，避免任务被截断后只留一条空成功日志
+    let truncatedReason: string | null = null;
+    if (exhausted) {
+      truncatedReason = `达到最大工具轮次（${MAX_ITERATIONS}），任务可能未完成`;
+      try {
+        const wrapUp = await client.chat.completions.create({
+          model,
+          messages: [
+            ...currentMessages,
+            {
+              role: 'user',
+              content: `已达到本轮最大工具调用轮次（${MAX_ITERATIONS}）。不要再调用任何工具，请立即用简短文字总结：已完成哪些操作、还有哪些未完成、下一步建议。`,
+            },
+          ],
+          temperature: settings.temperature,
+          max_tokens: resolveAgentMaxTokens(settings.max_tokens),
+        });
+        result = result || (wrapUp.choices[0]?.message?.content || '');
+      } catch (wrapErr: any) {
+        console.error('[Scheduler] 收尾总结调用失败:', wrapErr?.message || wrapErr);
+      }
+    }
+
+    // 更新日志：达上限记 failed 并写明原因（result 保留收尾总结，便于用户看到进度）
     const durationMs = Date.now() - startTime;
     await dbRun(db,
-      `UPDATE scheduled_task_logs SET status = 'success', result = ?, completed_at = ?, duration_ms = ? WHERE id = ?`,
-      [result, new Date().toISOString(), durationMs, logId]
+      `UPDATE scheduled_task_logs SET status = ?, result = ?, error = ?, completed_at = ?, duration_ms = ? WHERE id = ?`,
+      [
+        truncatedReason ? 'failed' : 'success',
+        result,
+        truncatedReason,
+        new Date().toISOString(),
+        durationMs,
+        logId,
+      ]
     );
 
     // 更新任务状态
@@ -241,7 +276,12 @@ async function executeTask(db: sqlite3.Database, task: any): Promise<void> {
       );
     }
 
-    sendNotification('定时任务完成', `「${task.title}」执行成功`);
+    // 通知区分「完成」与「未跑完」，避免把截断结果当成成功告知用户
+    if (truncatedReason) {
+      sendNotification('定时任务未完成', `「${task.title}」${truncatedReason}`);
+    } else {
+      sendNotification('定时任务完成', `「${task.title}」执行成功`);
+    }
 
   } catch (err: any) {
     // 更新日志 (status = failed)

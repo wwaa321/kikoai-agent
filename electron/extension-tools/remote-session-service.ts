@@ -351,13 +351,18 @@ async function handleChatSend(ws: WebSocket, info: ConnInfo, msg: any): Promise<
     // - P2 流式：onDelta 逐分片推 chat.delta（seq 单调递增），客户端以 chat.done 全文自愈丢分片（7.2 节）
     // - replyMsgId 需在生成前确定：delta 与 done 共用同一 message_id，客户端据此定位同一条消息
     const replyMsgId = randomUUID();
-    const { content: reply } = await runAgentSession(dbRef!, {
+    const { content: reply, truncated } = await runAgentSession(dbRef!, {
       prompt: content,
       history,
       onDelta: (delta, seq) => {
         sendSafe(ws, { v: 1, type: 'chat.delta', message_id: replyMsgId, session_id: sessionId, seq, delta });
       },
     });
+
+    // 达到轮次上限时为进度总结而非最终答复，留一条日志便于排查「回复不完整」
+    if (truncated) {
+      console.warn(`[RemoteSession] Agent 达到工具轮次上限，回复为进度总结（会话: ${sessionId}）`);
+    }
 
     // 写 assistant 消息并落定 user 消息状态
     const doneAt = new Date().toISOString();

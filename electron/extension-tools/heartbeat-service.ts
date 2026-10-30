@@ -482,12 +482,13 @@ async function writeLog(
   result: string,
   status: 'success' | 'failed' | 'idle',
   durationMs: number,
-  model: string = ''
+  model: string = '',
+  skipReason: string | null = null
 ): Promise<void> {
   await dbRun(db,
-    `INSERT INTO heartbeat_logs (id, rule_id, rule_name, thinking, status, duration_ms, model, created_at, archived)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-    [randomUUID(), rule.id, rule.name, result.substring(0, 4000), status, durationMs, model, new Date().toISOString()]
+    `INSERT INTO heartbeat_logs (id, rule_id, rule_name, thinking, status, skip_reason, duration_ms, model, created_at, archived)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+    [randomUUID(), rule.id, rule.name, result.substring(0, 4000), status, skipReason, durationMs, model, new Date().toISOString()]
   );
 }
 
@@ -516,8 +517,16 @@ function buildHeartbeatSystemSuffix(rule: HeartbeatRule): string {
   return suffix;
 }
 
+/** 心跳 Agent 单轮执行结果 */
+interface HeartbeatAgentResult {
+  /** Agent 最终输出文本（达到轮次上限时为强制收尾的总结） */
+  text: string;
+  /** 是否因达到工具轮次上限而提前结束（任务可能未完成） */
+  truncated: boolean;
+}
+
 /** 执行一次心跳 Agent */
-async function runHeartbeatAgent(db: sqlite3.Database, rule: HeartbeatRule): Promise<string> {
+async function runHeartbeatAgent(db: sqlite3.Database, rule: HeartbeatRule): Promise<HeartbeatAgentResult> {
   // 获取 Provider
   const provider = rule.modelConfig?.providerId
     ? await dbGet<any>(db, 'SELECT * FROM llm_providers WHERE id = ?', [rule.modelConfig.providerId])
@@ -626,7 +635,9 @@ async function runHeartbeatAgent(db: sqlite3.Database, rule: HeartbeatRule): Pro
 
   let result = '';
   const currentMessages = [...messages];
-  const MAX_ITERATIONS = 15;
+  // 心跳任务常需多步工具编排（读数据→写数据→校验→通知），15 轮偏紧，放宽到 40 轮
+  const MAX_ITERATIONS = 40;
+  let exhausted = true;
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
     // 广播波形数据（思考阶段）
@@ -660,6 +671,7 @@ async function runHeartbeatAgent(db: sqlite3.Database, rule: HeartbeatRule): Pro
     // 不以 finish_reason === 'tool_calls' 分流：length 截断时 tool_calls 可能仍可用，走工具路径自愈
     if (!assistantMessage.tool_calls?.length) {
       result = assistantMessage.content || '';
+      exhausted = false;
       break;
     }
 
@@ -705,7 +717,37 @@ async function runHeartbeatAgent(db: sqlite3.Database, rule: HeartbeatRule): Pro
     }
   }
 
-  return result;
+  // 达到轮次上限仍未产出最终文本：补一轮「禁止调用工具」的收尾请求，
+  // 让模型总结已完成/未完成的部分，避免任务被静默截断后只记一条空 idle 日志
+  if (exhausted) {
+    broadcastAgentStep({
+      type: 'thinking',
+      step: MAX_ITERATIONS + 1,
+      content: '已达工具调用轮次上限，正在收尾总结',
+      timestamp: Date.now(),
+    });
+    try {
+      const wrapUp = await client.chat.completions.create({
+        model,
+        messages: [
+          ...currentMessages,
+          {
+            role: 'user',
+            content: `已达到本轮最大工具调用轮次（${MAX_ITERATIONS}）。不要再调用任何工具，请立即用简短文字总结：已完成哪些操作、还有哪些未完成、下一步建议。`,
+          },
+        ],
+        temperature,
+        max_tokens: maxTokens,
+      });
+      const summary = wrapUp.choices[0]?.message?.content || '';
+      result = result || summary;
+    } catch (wrapErr: any) {
+      console.error('[Heartbeat] 收尾总结调用失败:', wrapErr?.message || wrapErr);
+    }
+    return { text: result, truncated: true };
+  }
+
+  return { text: result, truncated: false };
 }
 
 /** 执行一次心跳 */
@@ -726,11 +768,14 @@ async function executeHeartbeat(db: sqlite3.Database, rule: HeartbeatRule): Prom
   try {
     // Agent 自主执行
     broadcastPhase('thinking', rule.id);
-    const result = await runHeartbeatAgent(db, rule);
+    const runResult = await runHeartbeatAgent(db, rule);
 
-    // 记录日志
+    // 记录日志：达上限 → failed（带原因，界面上可解释「任务没完成」）；
+    // 有输出 → success；无输出且未达上限 → idle
     const durationMs = Date.now() - startTime;
-    await writeLog(db, rule, result, result ? 'success' : 'idle', durationMs);
+    const status = runResult.truncated ? 'failed' : (runResult.text ? 'success' : 'idle');
+    const skipReason = runResult.truncated ? '达到最大工具轮次（40），任务可能未完成' : null;
+    await writeLog(db, rule, runResult.text, status, durationMs, '', skipReason);
 
     // 更新触发计数
     todayTriggerCount++;
@@ -744,8 +789,8 @@ async function executeHeartbeat(db: sqlite3.Database, rule: HeartbeatRule): Prom
 
     // 交接类事项由 handoff_to_user 工具负责（收件箱 + ask 通知），
     // 此处仅对有实际输出的外出模式补发摘要通知
-    if (result && rule.execMode === 'away') {
-      sendNotification(`心跳: ${rule.name}`, result.substring(0, 200));
+    if (runResult.text && rule.execMode === 'away') {
+      sendNotification(`心跳: ${rule.name}`, runResult.text.substring(0, 200));
     }
 
   } catch (err: any) {

@@ -354,11 +354,16 @@ async function callAgent(db: sqlite3.Database, from: string, subject: string, co
   // 委托共享会话执行：
   // - 排除邮件发送工具（本流程处理完成后会自动发送回复，防止 Agent 再发一封造成回复环）
   // - 不传 onDelta（P0 邮件场景无流式需求）
-  const { content: agentResponse } = await runAgentSession(db, {
+  const { content: agentResponse, truncated } = await runAgentSession(db, {
     prompt,
     history,
     excludeTools: ['communication_send_email'],
   });
+
+  // 达到轮次上限时为进度总结而非最终答复，留一条日志便于排查「回复不完整」
+  if (truncated) {
+    console.warn(`[Communication] Agent 达到工具轮次上限，回复为进度总结（发件人: ${from}）`);
+  }
 
   return agentResponse;
 }
