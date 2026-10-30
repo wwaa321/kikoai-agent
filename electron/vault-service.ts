@@ -55,6 +55,34 @@ export interface SearchResult {
 
 class VaultService {
   private config: VaultConfig | null = null;
+  /** 仓库路径变更回调：供主进程重启文件监听、重建搜索索引（避免继续监听旧目录） */
+  private vaultPathChangeCallbacks: ((vaultPath: string) => void)[] = [];
+  /** 目录/标题等列表类缓存的有效期（毫秒）：外部改动在 TTL 内可见 */
+  private static readonly LIST_CACHE_TTL_MS = 5000;
+  /** 笔记元数据缓存：path + mtime + size 未变化时直接复用，避免每次列表都读取正文算字数 */
+  private noteMetaCache = new Map<string, { mtimeMs: number; size: number; meta: NoteMeta }>();
+  /** 文件夹列表缓存（写操作会显式失效） */
+  private folderCache: { builtAt: number; folders: string[] } | null = null;
+  /** 标题索引缓存：wikilink 查找不再每次递归全库 */
+  private titleIndexCache: {
+    builtAt: number;
+    byTitle: Map<string, string>;
+    byFileName: Map<string, string>;
+    notes: { title: string; path: string }[];
+  } | null = null;
+
+  /** 清空所有列表类缓存（切换仓库时调用，避免新旧仓库数据串用） */
+  private clearCaches(): void {
+    this.noteMetaCache.clear();
+    this.folderCache = null;
+    this.titleIndexCache = null;
+  }
+
+  /** 写入/删除等变更后失效缓存（文件夹结构或标题可能变化） */
+  private invalidateListCaches(): void {
+    this.folderCache = null;
+    this.titleIndexCache = null;
+  }
 
   /** 清理文件名中的非法字符（Windows 不允许 \ / : * ? " < > |） */
   private sanitizeFileName(name: string): string {
@@ -64,18 +92,20 @@ class VaultService {
       .trim();
   }
 
-  /** 带重试的文件写入（防止文件被其他进程临时锁定导致 EPERM） */
-  private writeFileWithRetry(fullPath: string, content: string, retries: number = 3): void {
+  /**
+   * 带重试的异步文件写入（防止文件被其他进程临时锁定导致 EPERM）
+   * 使用 await + setTimeout 让出事件循环，不再忙等空转阻塞主进程
+   */
+  private async writeFileWithRetry(fullPath: string, content: string, retries: number = 3): Promise<void> {
     for (let attempt = 1; attempt <= retries; attempt++) {
       try {
-        fs.writeFileSync(fullPath, content, 'utf-8');
+        await fs.promises.writeFile(fullPath, content, 'utf-8');
         return;
       } catch (err: any) {
         if (err.code === 'EPERM' || err.code === 'EBUSY') {
           if (attempt < retries) {
-            // 等待 200ms 后重试
-            const waitUntil = Date.now() + 200;
-            while (Date.now() < waitUntil) { /* busy wait */ }
+            // 等待 200ms 后重试（非阻塞等待）
+            await new Promise(resolve => setTimeout(resolve, 200));
             continue;
           }
         }
@@ -87,12 +117,28 @@ class VaultService {
   /** 设置仓库路径（由设置页面调用） */
   setVaultPath(vaultPath: string, kikoFolder: string = 'KikoAI'): void {
     this.config = { vaultPath, kikoFolder };
+    // 仓库已切换：清空缓存，避免继续命中旧仓库的元数据/目录/标题
+    this.clearCaches();
     /* 确保仓库根目录存在（引导向导的"默认建议路径"此时尚未创建；
        与 workspace-service.setPath 的既有模式保持一致。
        创建失败（如盘符不存在/权限不足）由调用方 handler 的 try/catch 兜底） */
     if (!fs.existsSync(vaultPath)) {
       fs.mkdirSync(vaultPath, { recursive: true });
     }
+
+    // 通知监听者（主进程据此重启 chokidar 监听与 FlexSearch 索引）
+    for (const cb of this.vaultPathChangeCallbacks) {
+      try {
+        cb(vaultPath);
+      } catch (err: any) {
+        console.error('[VaultService] 仓库路径变更回调执行失败:', err?.message || err);
+      }
+    }
+  }
+
+  /** 注册仓库路径变更回调（只应由主进程注册一次） */
+  onVaultPathChanged(callback: (vaultPath: string) => void): void {
+    this.vaultPathChangeCallbacks.push(callback);
   }
 
   /** 获取当前仓库路径 */
@@ -110,10 +156,20 @@ class VaultService {
     return !!this.config?.vaultPath && fs.existsSync(this.config.vaultPath);
   }
 
-  /** 将相对路径解析为绝对路径 */
+  /**
+   * 将相对路径解析为绝对路径
+   * - 统一在此做目录穿越校验：目标必须等于仓库根目录或位于其下
+   * - 比较时补上 path.sep，避免 C:\notes 与 C:\notes-evil 这类前缀误判
+   * - 所有文件读写/删除/重命名都经过这里，防止渲染进程或 Agent 传入 ../ 越界
+   */
   resolvePath(notePath: string): string {
     if (!this.config) throw new Error('笔记仓库未配置');
-    return path.join(this.config.vaultPath, notePath);
+    const vaultRoot = path.resolve(this.config.vaultPath);
+    const fullPath = path.resolve(vaultRoot, notePath || '');
+    if (fullPath !== vaultRoot && !fullPath.startsWith(vaultRoot + path.sep)) {
+      throw new Error(`非法路径：不允许访问笔记仓库之外的路径 (${notePath})`);
+    }
+    return fullPath;
   }
 
   /** 将绝对路径转换为相对路径 */
@@ -179,6 +235,15 @@ class VaultService {
     const addNoteEntry = (fullPath: string, relPath: string) => {
       try {
         const stat = fs.statSync(fullPath);
+        const normalizedPath = relPath.replace(/\\/g, '/');
+
+        // 命中元数据缓存：mtime 与文件大小都没变，无需再读正文算字数
+        const cached = this.noteMetaCache.get(normalizedPath);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          notes.push({ ...cached.meta });
+          return;
+        }
+
         // 快速读取 frontmatter 获取元数据
         const rawContent = fs.readFileSync(fullPath, 'utf-8');
         const parsed = matter(rawContent);
@@ -189,15 +254,18 @@ class VaultService {
         const plainText = parsed.content.replace(/\s+/g, '');
         const wordCount = plainText.length;
 
-        notes.push({
+        const meta: NoteMeta = {
           title,
-          path: relPath.replace(/\\/g, '/'),
+          path: normalizedPath,
           tags,
           aliases: [],
           wordCount,
           modifiedAt: stat.mtime.toISOString(),
           createdAt: stat.birthtime.toISOString(),
-        });
+        };
+        // 写入缓存，后续列表/刷新直接复用
+        this.noteMetaCache.set(normalizedPath, { mtimeMs: stat.mtimeMs, size: stat.size, meta });
+        notes.push(meta);
       } catch (err) {
         // 跳过无法解析的文件
         console.warn(`[VaultService] 跳过无法解析的文件: ${relPath}`, err);
@@ -238,6 +306,10 @@ class VaultService {
   /** 列出所有子目录 */
   listFolders(): string[] {
     if (!this.isReady()) return [];
+    // TTL 内复用缓存，避免每次列表刷新都递归遍历整库
+    if (this.folderCache && Date.now() - this.folderCache.builtAt < VaultService.LIST_CACHE_TTL_MS) {
+      return this.folderCache.folders;
+    }
 
     const result: string[] = [];
 
@@ -254,23 +326,53 @@ class VaultService {
     };
 
     walk(this.config!.vaultPath, '');
-    return result.sort();
+    result.sort();
+    this.folderCache = { builtAt: Date.now(), folders: result };
+    return result;
+  }
+
+  /**
+   * 构建/复用标题索引（wikilink 查找使用）
+   * - 避免每次点击 wikilink 都递归全库 + 读取所有正文
+   * - TTL 内复用；写操作会主动失效
+   */
+  private ensureTitleIndex(): {
+    byTitle: Map<string, string>;
+    byFileName: Map<string, string>;
+    notes: { title: string; path: string }[];
+  } {
+    if (this.titleIndexCache && Date.now() - this.titleIndexCache.builtAt < VaultService.LIST_CACHE_TTL_MS) {
+      return this.titleIndexCache;
+    }
+
+    const byTitle = new Map<string, string>();
+    const byFileName = new Map<string, string>();
+    // listNotes 内部有元数据缓存，这里不会重复读取正文
+    const allNotes = this.listNotes();
+    const notes = allNotes.map(n => ({ title: n.title, path: n.path }));
+    for (const note of notes) {
+      if (!byTitle.has(note.title)) byTitle.set(note.title, note.path);
+      const fileName = path.basename(note.path, '.md');
+      if (!byFileName.has(fileName)) byFileName.set(fileName, note.path);
+    }
+
+    this.titleIndexCache = { builtAt: Date.now(), byTitle, byFileName, notes };
+    return this.titleIndexCache;
   }
 
   /** 根据标题查找笔记路径（用于 wikilink 等标题引用场景） */
   findNoteByTitle(title: string): string | null {
     if (!this.isReady()) return null;
-    const allNotes = this.listNotes();
+    const index = this.ensureTitleIndex();
     // 优先精确匹配标题
-    const exact = allNotes.find(n => n.title === title);
-    if (exact) return exact.path;
+    const exact = index.byTitle.get(title);
+    if (exact) return exact;
     // 其次匹配文件名（不含扩展名）
-    const byName = allNotes.find(n => path.basename(n.path, '.md') === title);
-    if (byName) return byName.path;
+    const byName = index.byFileName.get(title);
+    if (byName) return byName;
     // 最后模糊匹配标题包含
-    const fuzzy = allNotes.find(n => n.title.includes(title) || title.includes(n.title));
-    if (fuzzy) return fuzzy.path;
-    return null;
+    const fuzzy = index.notes.find(n => n.title.includes(title) || title.includes(n.title));
+    return fuzzy ? fuzzy.path : null;
   }
 
   /** 获取笔记的纯文本内容（用于搜索索引） */
@@ -285,7 +387,7 @@ class VaultService {
   // ---- 写入操作 ----
 
   /** 创建新笔记 */
-  createNote(title: string, content: string, folder?: string): string {
+  async createNote(title: string, content: string, folder?: string): Promise<string> {
     if (!this.isReady()) throw new Error('笔记仓库未配置');
 
     // 确定保存目录
@@ -314,12 +416,14 @@ class VaultService {
     }
 
     // 写入文件（带重试，防止文件被临时锁定）
-    this.writeFileWithRetry(finalFullPath, content);
+    await this.writeFileWithRetry(finalFullPath, content);
+    // 可能新建了 KikoAI 目录、新增了笔记：失效目录/标题缓存
+    this.invalidateListCaches();
     return finalPath.replace(/\\/g, '/');
   }
 
   /** 追加内容到笔记末尾 */
-  appendToNote(notePath: string, content: string): void {
+  async appendToNote(notePath: string, content: string): Promise<void> {
     const fullPath = this.resolvePath(notePath);
     if (!fs.existsSync(fullPath)) {
       throw new Error(`笔记不存在: ${notePath}`);
@@ -328,11 +432,11 @@ class VaultService {
     const existing = fs.readFileSync(fullPath, 'utf-8');
     // 确保追加内容前有换行
     const separator = existing.endsWith('\n') ? '' : '\n';
-    this.writeFileWithRetry(fullPath, existing + separator + content);
+    await this.writeFileWithRetry(fullPath, existing + separator + content);
   }
 
   /** 保存笔记（全量覆盖，含 frontmatter 处理） */
-  saveNote(notePath: string, content: string, frontmatter?: Record<string, any>): void {
+  async saveNote(notePath: string, content: string, frontmatter?: Record<string, any>): Promise<void> {
     const fullPath = this.resolvePath(notePath);
     const dir = path.dirname(fullPath);
     if (!fs.existsSync(dir)) {
@@ -346,7 +450,9 @@ class VaultService {
       finalContent = matter.stringify(content, frontmatter);
     }
 
-    this.writeFileWithRetry(fullPath, finalContent);
+    await this.writeFileWithRetry(fullPath, finalContent);
+    // frontmatter 中的 title 可能变化，失效标题索引
+    this.invalidateListCaches();
   }
 
   /** 删除笔记 */
@@ -356,6 +462,9 @@ class VaultService {
       throw new Error(`笔记不存在: ${notePath}`);
     }
     fs.unlinkSync(fullPath);
+    // 删除会让标题索引与元数据缓存失效
+    this.noteMetaCache.delete(notePath.replace(/\\/g, '/'));
+    this.invalidateListCaches();
   }
 
   /** 移动/重命名笔记 */
@@ -374,6 +483,9 @@ class VaultService {
     }
 
     fs.renameSync(fullOldPath, fullNewPath);
+    // 路径变化：清掉旧路径缓存，并失效标题/目录索引
+    this.noteMetaCache.delete(oldPath.replace(/\\/g, '/'));
+    this.invalidateListCaches();
   }
 
   /** 创建文件夹 */
@@ -384,17 +496,13 @@ class VaultService {
     const parts = folderPath.split('/').map(p => this.sanitizeFileName(p)).filter(Boolean);
     if (parts.length === 0) throw new Error('文件夹名称不能为空');
     const safeName = parts.join('/');
+    // resolvePath 内部已做目录穿越校验（含分隔符级前缀判断），此处无需重复检查
     const fullPath = this.resolvePath(safeName);
-    // 安全检查：确保路径在仓库内，防止 ../ 目录穿越
-    const vaultPath = path.resolve(this.config!.vaultPath);
-    const resolvedPath = path.resolve(fullPath);
-    if (!resolvedPath.startsWith(vaultPath)) {
-      throw new Error('不允许在仓库外创建文件夹');
-    }
     if (fs.existsSync(fullPath)) {
       throw new Error(`文件夹已存在: ${safeName}`);
     }
     fs.mkdirSync(fullPath, { recursive: true });
+    this.invalidateListCaches();
     return safeName;
   }
 
@@ -405,13 +513,11 @@ class VaultService {
     if (!fs.existsSync(fullPath)) {
       throw new Error(`文件夹不存在: ${folderPath}`);
     }
-    // 安全检查：确保路径在仓库内
-    const vaultPath = path.resolve(this.config!.vaultPath);
-    const resolvedPath = path.resolve(fullPath);
-    if (!resolvedPath.startsWith(vaultPath)) {
-      throw new Error('不允许删除仓库外的文件夹');
-    }
+    // resolvePath 内部已做目录穿越校验，无需重复检查
     fs.rmSync(fullPath, { recursive: true, force: true });
+    // 目录内笔记一并删除：清空元数据缓存并失效标题/目录索引
+    this.noteMetaCache.clear();
+    this.invalidateListCaches();
   }
 
   /** 重命名文件夹 */
@@ -435,6 +541,9 @@ class VaultService {
     }
 
     fs.renameSync(fullOldPath, fullNewPath);
+    // 目录改名会影响内部所有笔记的路径：清空元数据缓存并失效索引
+    this.noteMetaCache.clear();
+    this.invalidateListCaches();
     return newPath;
   }
 
@@ -615,20 +724,20 @@ export function registerVaultHandlers() {
       if (!vaultService.isReady()) {
         return { success: false, error: '笔记仓库未配置' };
       }
-      const notePath = vaultService.createNote(title, content, folder);
+      const notePath = await vaultService.createNote(title, content, folder);
       return { success: true, path: notePath };
     } catch (err: any) {
       return { success: false, error: err.message };
     }
   });
 
-  // 保存笔记
-  ipcMain.handle('vault:save-note', async (_event, notePath: string, content: string) => {
+  // 保存笔记（frontmatter 由渲染层原样回传，避免只写正文导致 YAML 元数据丢失）
+  ipcMain.handle('vault:save-note', async (_event, notePath: string, content: string, frontmatter?: Record<string, any>) => {
     try {
       if (!vaultService.isReady()) {
         return { success: false, error: '笔记仓库未配置' };
       }
-      vaultService.saveNote(notePath, content);
+      await vaultService.saveNote(notePath, content, frontmatter);
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -641,7 +750,7 @@ export function registerVaultHandlers() {
       if (!vaultService.isReady()) {
         return { success: false, error: '笔记仓库未配置' };
       }
-      vaultService.appendToNote(notePath, content);
+      await vaultService.appendToNote(notePath, content);
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -738,6 +847,9 @@ export function registerVaultHandlers() {
           .map(n => ({
             path: n.path,
             title: n.title,
+            // 补上列表元数据，避免搜索结果卡片丢失字数/修改时间
+            wordCount: n.wordCount,
+            modifiedAt: n.modifiedAt,
             preview: '',
             score: n.title.toLowerCase() === lowerQuery ? 1.0 : 0.8,
           }));

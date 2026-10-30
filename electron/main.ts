@@ -191,6 +191,25 @@ app.on('activate', () => {
   }
 });
 
+/**
+ * 按当前仓库路径启动/重启文件监听并重建搜索索引
+ * - vaultWatcher.start 内部会比对路径：同一目录直接跳过，变化时先停旧监听再启动
+ * - 切换仓库后必须重建索引，否则搜索仍命中旧仓库内容
+ */
+function restartVaultServices(): void {
+  const vaultPath = vaultService.getVaultPath();
+  if (!vaultPath) return;
+  try {
+    vaultWatcher.start(vaultPath);
+  } catch (err: any) {
+    // 监听启动失败不应阻断索引重建与后续初始化
+    console.error('[Main] 启动仓库监听失败:', err?.message || err);
+  }
+  vaultSearchEngine.buildIndex().catch((err: any) => {
+    console.error('[Main] 构建搜索索引失败:', err?.message || err);
+  });
+}
+
 app.whenReady().then(async () => {
   // 单实例锁兜底：未拿到锁的进程正处于退出流程，此处跳过全部初始化，
   // 确保第二个实例不会打开数据库、启动服务或创建窗口
@@ -365,21 +384,18 @@ app.whenReady().then(async () => {
     console.warn('[Main] 恢复工作空间配置失败:', err);
   }
 
-  // 初始化 Vault 监听和搜索（如果已配置仓库路径）
-  const vaultPath = vaultService.getVaultPath();
-  if (vaultPath) {
-    vaultWatcher.start(vaultPath);
-    // 搜索索引变更回调：当文件变动时自动更新索引
-    vaultWatcher.onChange(async (event, filePath) => {
-      if (event === 'add' || event === 'change') {
-        await vaultSearchEngine.updateNote(filePath);
-      } else if (event === 'unlink') {
-        await vaultSearchEngine.removeNote(filePath);
-      }
-    });
-    // 异步构建搜索索引
-    vaultSearchEngine.buildIndex();
-  }
+  // 初始化 Vault 监听和搜索
+  // 回调只注册一次（不受启动时是否已配置仓库影响，首次在设置页配置也要能生效）
+  vaultWatcher.onChange(async (event, filePath) => {
+    if (event === 'add' || event === 'change') {
+      await vaultSearchEngine.updateNote(filePath);
+    } else if (event === 'unlink') {
+      await vaultSearchEngine.removeNote(filePath);
+    }
+  });
+  vaultService.onVaultPathChanged(() => restartVaultServices());
+  // 已配置仓库时立即启动；未配置时 restartVaultServices 内部会直接返回
+  restartVaultServices();
 
   registerMemoHandlers(db);
   registerTodoHandlers(db);

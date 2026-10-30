@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue';
+import { ref, shallowRef, onMounted, onUnmounted, computed, watch, nextTick } from 'vue';
 import MarkdownIt from 'markdown-it';
 // 代码块语法高亮：复用 ChatWindow 同款 highlight.js + github-dark 主题
 // 使用 lib/common 子集（约 40 种常用语言），与 ChatWindow 保持一致，避免打包全部语言
@@ -154,8 +154,17 @@ interface NoteItem {
 
 const notes = ref<NoteItem[]>([]);
 const folders = ref<string[]>([]);
+/** 列表每批渲染的笔记数量：大仓库分批渲染，避免一次性渲染数百张卡片导致卡顿 */
+const PAGE_SIZE = 60;
+const visibleNoteCount = ref(PAGE_SIZE);
+/** 当前实际渲染的笔记（分页切片） */
+const displayedNotes = computed(() => notes.value.slice(0, visibleNoteCount.value));
+/** 尚未渲染的笔记数量（用于“加载更多”按钮文案与显隐） */
+const hiddenNoteCount = computed(() => Math.max(0, notes.value.length - visibleNoteCount.value));
 const currentFolder = ref('');
 const searchQuery = ref('');
+/** 是否处于搜索结果态（用于切换筛选栏展示、空状态文案与结果计数） */
+const isSearchActive = ref(false);
 const isLoading = ref(false);
 const selectedNotePath = ref<string | null>(null);
 const selectedNoteContent = ref('');
@@ -167,6 +176,42 @@ const isPreview = ref(false);
 const editContent = ref('');
 const isSaving = ref(false);
 const editorTextarea = ref<HTMLTextAreaElement | null>(null);
+/**
+ * 当前笔记的 YAML frontmatter（只读展示 + 保存时原样回传，防止编辑保存丢失元数据）
+ * 注意：必须用 shallowRef，不能用 ref——ref 会把对象转成响应式 Proxy，
+ * Proxy 无法通过 IPC 的结构化克隆（会报 "An object could not be cloned"）
+ */
+const selectedNoteFrontmatter = shallowRef<Record<string, any>>({});
+/** 属性区是否展开 */
+const showFrontmatter = ref(false);
+
+/** 当前编辑内容是否与已保存内容不同（用于离开前二次确认） */
+const isDirty = computed(() => isEditMode.value && editContent.value !== selectedNoteContent.value);
+
+/** frontmatter 标签：兼容数组与逗号分隔字符串，供详情页标签胶囊展示 */
+const noteTags = computed(() => {
+  const tags = (selectedNoteFrontmatter.value || {}).tags;
+  if (Array.isArray(tags)) {
+    return tags.map(t => String(t).trim()).filter(Boolean);
+  }
+  if (typeof tags === 'string') {
+    return tags.split(',').map(t => t.trim()).filter(Boolean);
+  }
+  return [] as string[];
+});
+
+/** frontmatter 属性条目：过滤空值，数组/对象转为可读文本 */
+const frontmatterEntries = computed(() => {
+  const fm = selectedNoteFrontmatter.value || {};
+  return Object.entries(fm)
+    .filter(([, value]) => value !== null && value !== undefined && value !== '')
+    .map(([key, value]) => ({
+      key,
+      display: Array.isArray(value)
+        ? value.join(', ')
+        : (typeof value === 'object' ? JSON.stringify(value) : String(value)),
+    }));
+});
 
 /** Toast 通知 */
 const showToast = ref(false);
@@ -245,11 +290,25 @@ function onInputCancel() {
 
 /** 右键菜单 */
 const contextMenu = ref<{ x: number; y: number; type: 'folder' | 'note'; name: string; path: string } | null>(null);
+/** 右键菜单 DOM 引用：用于测量尺寸并收敛到视口内 */
+const contextMenuRef = ref<HTMLElement | null>(null);
 
-function onContextMenu(e: MouseEvent, type: 'folder' | 'note', name: string, itemPath: string) {
+async function onContextMenu(e: MouseEvent, type: 'folder' | 'note', name: string, itemPath: string) {
   e.preventDefault();
   e.stopPropagation();
+  // 先按点击位置渲染，再测量真实尺寸后收敛，避免靠近窗口右下角时溢出屏幕
   contextMenu.value = { x: e.clientX, y: e.clientY, type, name, path: itemPath };
+  await nextTick();
+  const el = contextMenuRef.value;
+  if (!el || !contextMenu.value) return;
+  const margin = 8;
+  const maxX = window.innerWidth - el.offsetWidth - margin;
+  const maxY = window.innerHeight - el.offsetHeight - margin;
+  contextMenu.value = {
+    ...contextMenu.value,
+    x: Math.max(margin, Math.min(contextMenu.value.x, maxX)),
+    y: Math.max(margin, Math.min(contextMenu.value.y, maxY)),
+  };
 }
 
 function closeContextMenu() {
@@ -365,9 +424,9 @@ async function handleDeleteNote() {
   const res = await window.electron.vault.deleteNote(path);
   if (res.success) {
     notify('笔记已删除');
-    // 如果当前正在查看该笔记，返回列表
+    // 如果当前正在查看该笔记，返回列表（文件已删除，无需未保存确认）
     if (selectedNotePath.value === path) {
-      backToList();
+      resetDetail();
     }
     await loadNotes();
   } else {
@@ -375,9 +434,11 @@ async function handleDeleteNote() {
   }
 }
 
-/** 渲染后的 Markdown HTML（预览模式下渲染编辑中内容） */
+/** 渲染后的 Markdown HTML（仅浏览/预览模式渲染；编辑态展示纯文本编辑器，无需渲染） */
 const renderedContent = computed(() => {
-  const source = (isEditMode.value && isPreview.value) ? editContent.value : selectedNoteContent.value;
+  const source = isEditMode.value
+    ? (isPreview.value ? editContent.value : '') // 编辑态未预览时无需渲染
+    : selectedNoteContent.value;
   if (!source) return '';
   return md.render(source);
 });
@@ -513,6 +574,8 @@ async function handleDetailClick(e: MouseEvent) {
 watch(
   [renderedContent, isEditMode, isPreview],
   () => {
+    // 编辑态没有渲染容器（v-html 内容为空），跳过 TOC 提取避免无效查询
+    if (isEditMode.value && !isPreview.value) return;
     extractTocFromDom();
   },
 );
@@ -529,6 +592,10 @@ async function checkVaultStatus() {
 /** 加载当前目录的笔记和文件夹 */
 async function loadNotes() {
   isLoading.value = true;
+  // 重新加载/切换目录时重置分页，回到首批
+  visibleNoteCount.value = PAGE_SIZE;
+  // 加载目录列表即退出搜索态
+  isSearchActive.value = false;
   try {
     // 加载当前目录下的笔记
     const notesRes = await window.electron.vault.listNotes(currentFolder.value || undefined, true);
@@ -582,30 +649,52 @@ async function navigateBreadcrumb(index: number) {
 
 /** 搜索笔记 */
 async function searchNotes() {
-  if (!searchQuery.value.trim()) {
+  const keyword = searchQuery.value.trim();
+  if (!keyword) {
+    // 清空关键词后直接恢复目录列表
     await loadNotes();
     return;
   }
   isLoading.value = true;
+  isSearchActive.value = true;
+  // 新搜索从第一批开始渲染
+  visibleNoteCount.value = PAGE_SIZE;
   try {
-    const res = await window.electron.vault.search(searchQuery.value);
+    const res = await window.electron.vault.search(keyword);
     if (res.success) {
       notes.value = (res.results || []).map((r: any) => ({
         title: r.title,
         path: r.path,
-        wordCount: 0,
-        modifiedAt: '',
+        // 后端已返回真实字数/修改时间，不再硬置空值
+        wordCount: r.wordCount ?? 0,
+        modifiedAt: r.modifiedAt || '',
         // 保留 FlexSearch 返回的正文预览，用于卡片高亮展示
         preview: r.preview || '',
       }));
       // 搜索时清空文件夹（搜索是全局的）
       folders.value = [];
+    } else {
+      notify(res.error || '搜索失败', 'error');
+      isSearchActive.value = false;
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error('搜索失败:', err);
+    notify('搜索失败: ' + (err?.message || err), 'error');
+    isSearchActive.value = false;
   } finally {
     isLoading.value = false;
   }
+}
+
+/** 清除搜索并返回当前目录列表 */
+async function clearSearch() {
+  searchQuery.value = '';
+  await loadNotes();
+}
+
+/** 追加渲染下一批笔记卡片 */
+function loadMoreNotes() {
+  visibleNoteCount.value += PAGE_SIZE;
 }
 
 /** 转义 HTML 特殊字符，防止 XSS（preview 内容来自笔记正文，不可直接 v-html） */
@@ -639,6 +728,10 @@ function highlightPreview(preview: string): string {
 
 /** 选中笔记查看内容 */
 async function selectNote(notePath: string) {
+  // 切换到另一篇笔记前，先确认是否放弃未保存的修改（同一篇重新加载不提示）
+  if (selectedNotePath.value && selectedNotePath.value !== notePath) {
+    if (!(await confirmDiscardIfDirty())) return;
+  }
   selectedNotePath.value = notePath;
   isEditMode.value = false;
   isPreview.value = false;
@@ -648,12 +741,16 @@ async function selectNote(notePath: string) {
       selectedNoteContent.value = res.data.content;
       selectedNoteTitle.value = res.data.title;
       selectedNoteModifiedAt.value = res.data.modifiedAt;
+      // 记录 frontmatter：详情页只读展示 + 保存时原样回写
+      selectedNoteFrontmatter.value = res.data.frontmatter || {};
+      showFrontmatter.value = false;
     } else {
       // 读取失败：回退到列表视图，避免停留在空白详情页
       console.warn('读取笔记失败:', res.error);
       selectedNotePath.value = null;
       selectedNoteContent.value = '';
       selectedNoteTitle.value = '';
+      selectedNoteFrontmatter.value = {};
     }
   } catch (err) {
     // 异常时同样回退到列表视图
@@ -661,6 +758,7 @@ async function selectNote(notePath: string) {
     selectedNotePath.value = null;
     selectedNoteContent.value = '';
     selectedNoteTitle.value = '';
+    selectedNoteFrontmatter.value = {};
   }
 }
 
@@ -695,19 +793,63 @@ async function saveEdit() {
   if (!selectedNotePath.value) return;
   isSaving.value = true;
   try {
-    const res = await window.electron.vault.saveNote(selectedNotePath.value, editContent.value);
+    // 并发校验：打开后文件被外部修改时，先让用户确认是否覆盖
+    // 没有读取时间戳（异常场景）时跳过，避免误报
+    try {
+      if (selectedNoteModifiedAt.value) {
+        const check = await window.electron.vault.checkConcurrentEdit(
+          selectedNotePath.value,
+          selectedNoteModifiedAt.value,
+        );
+        if (check.success && check.isModified) {
+          const ok = await showConfirm(
+            '笔记已被外部修改',
+            '该笔记在你打开后被外部修改，继续保存将覆盖外部内容，确定覆盖？',
+            false,
+          );
+          if (!ok) return; // 放弃保存，编辑内容保留在编辑器中
+        }
+      }
+    } catch (checkErr: any) {
+      // 校验本身失败不阻断保存，仅记录（避免外部修改检测故障导致无法保存）
+      console.warn('并发编辑校验失败:', checkErr?.message || checkErr);
+    }
+
+    // frontmatter 非空时原样回传，由主进程用 gray-matter 序列化写回，
+    // 避免只写正文把 YAML 元数据（tags/aliases/title 等）覆盖丢失
+    const fm = selectedNoteFrontmatter.value;
+    const res = await window.electron.vault.saveNote(
+      selectedNotePath.value,
+      editContent.value,
+      Object.keys(fm || {}).length > 0 ? fm : undefined,
+    );
     if (res.success) {
-      selectedNoteContent.value = editContent.value;
-      isEditMode.value = false;
-      isPreview.value = false;
-      // 记录本次保存，供 onChanged 过滤自身触发的 change 事件
+      // 记录本次保存，供 onChanged 过滤自身触发的 change 事件（先标记再回读）
       lastSelfSavePath = selectedNotePath.value;
       lastSelfSaveTime = Date.now();
+      selectedNoteContent.value = editContent.value;
+      // 回读文件刷新修改时间/frontmatter，保证下次并发校验的基准是真实 mtime
+      try {
+        const refreshed = await window.electron.vault.readNote(selectedNotePath.value);
+        if (refreshed.success && refreshed.data) {
+          selectedNoteModifiedAt.value = refreshed.data.modifiedAt;
+          selectedNoteContent.value = refreshed.data.content;
+          selectedNoteFrontmatter.value = refreshed.data.frontmatter || {};
+        }
+      } catch (readErr: any) {
+        console.warn('保存后刷新笔记信息失败:', readErr?.message || readErr);
+      }
+      isEditMode.value = false;
+      isPreview.value = false;
+      notify('已保存');
     } else {
       console.error('保存失败:', res.error);
+      // 保存失败必须让用户看到，否则会误以为已保存而继续丢弃修改
+      notify(res.error || '保存失败', 'error');
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error('保存出错:', err);
+    notify('保存失败: ' + (err?.message || err), 'error');
   } finally {
     isSaving.value = false;
   }
@@ -809,17 +951,19 @@ async function handleEditorPaste(event: ClipboardEvent) {
   const items = event.clipboardData.items;
   if (!items || items.length === 0) return;
 
-  // 收集所有图片项（避免在循环中异步操作导致 clipboardData 失效）
-  const imageItems: { kind: string; type: string }[] = [];
+  // 收集所有图片 File（必须在同步阶段取好，clipboardData 在事件回调结束后会失效）
+  // 直接保存 File 对象，避免之后再按 type 去重新查找——否则多张同类型图片会重复命中第一张
+  const imageFiles: File[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item.kind === 'file' && item.type.startsWith('image/')) {
-      imageItems.push({ kind: item.kind, type: item.type });
+      const file = item.getAsFile();
+      if (file) imageFiles.push(file);
     }
   }
 
   // 没有图片则放行，让原生粘贴处理文本
-  if (imageItems.length === 0) return;
+  if (imageFiles.length === 0) return;
 
   // 有图片时阻止默认粘贴（避免插入二进制乱码文本）
   event.preventDefault();
@@ -827,24 +971,13 @@ async function handleEditorPaste(event: ClipboardEvent) {
   const textarea = editorTextarea.value;
   if (!textarea) return;
 
-  // 逐张保存并插入
-  for (const itemMeta of imageItems) {
-    // 重新从 clipboardData 取 file 对象（避免引用失效）
-    let file: File | null = null;
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      if (it.kind === 'file' && it.type === itemMeta.type) {
-        file = it.getAsFile();
-        break;
-      }
-    }
-    if (!file) continue;
-
+  // 逐张保存并插入（每张图使用自己的 File，格式从 File.type 推断）
+  for (const file of imageFiles) {
     try {
       // 读取为 base64
       const base64 = await readFileAsBase64(file);
       // 推断格式：从 mime 提取（image/png → png）
-      const format = itemMeta.type.split('/')[1] || 'png';
+      const format = file.type.split('/')[1] || 'png';
 
       const res = await window.electron.vault.saveClipboardImage(base64, format);
       if (!res.success) {
@@ -892,13 +1025,31 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-/** 返回列表 */
-function backToList() {
+/** 返回列表前的未保存确认：有修改时弹确认框，返回是否允许离开 */
+async function confirmDiscardIfDirty(): Promise<boolean> {
+  if (!isDirty.value) return true;
+  return showConfirm(
+    '未保存的修改',
+    '当前笔记还有未保存的修改，离开后这些修改会丢失，确定继续？',
+    true,
+  );
+}
+
+/** 重置详情视图状态（不提示，供删除等已确认场景复用） */
+function resetDetail() {
   selectedNotePath.value = null;
   selectedNoteContent.value = '';
   selectedNoteTitle.value = '';
+  selectedNoteFrontmatter.value = {};
+  showFrontmatter.value = false;
   isEditMode.value = false;
   isPreview.value = false;
+}
+
+/** 返回列表：有未保存修改时先二次确认 */
+async function backToList() {
+  if (!(await confirmDiscardIfDirty())) return;
+  resetDetail();
 }
 
 /** 格式化时间 */
@@ -920,9 +1071,13 @@ onMounted(async () => {
   // 订阅仓库文件变更事件：外部修改/删除时同步 UI
   // path 为相对 vault 根目录的路径（与 selectedNotePath 格式一致，可直接比较）
   window.electron.vault.onChanged(async ({ event, path: changedPath }) => {
-    // 当前在列表视图：刷新列表即可
+    // 当前在列表视图：搜索态刷新搜索结果，否则刷新当前目录列表
     if (!selectedNotePath.value) {
-      await loadNotes();
+      if (isSearchActive.value) {
+        await searchNotes();
+      } else {
+        await loadNotes();
+      }
       return;
     }
     // 当前打开的笔记被外部修改：弹自定义 modal 询问是否重新加载
@@ -946,10 +1101,10 @@ onMounted(async () => {
       }
       return;
     }
-    // 当前打开的笔记被外部删除：回退到列表
+    // 当前打开的笔记被外部删除：回退到列表（文件已不存在，无需未保存确认）
     if (event === 'unlink' && changedPath === selectedNotePath.value) {
       notify('笔记已被外部删除', 'error');
-      backToList();
+      resetDetail();
       await loadNotes();
     }
   });
@@ -1009,7 +1164,36 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           </div>
         </div>
         <h3 class="detail-title">{{ selectedNoteTitle }}</h3>
-        <span class="detail-path">{{ selectedNotePath }}</span>
+        <div class="detail-meta-row">
+          <span class="detail-path">{{ selectedNotePath }}</span>
+          <!-- 修改时间：详情页基础信息 -->
+          <span v-if="selectedNoteModifiedAt" class="detail-time">修改于 {{ formatDate(selectedNoteModifiedAt) }}</span>
+          <!-- 存在未保存修改时的提示，配合离开前二次确认 -->
+          <span v-if="isDirty" class="dirty-hint">未保存</span>
+        </div>
+        <!-- 标签胶囊：从 frontmatter.tags 读取，快速浏览笔记分类 -->
+        <div v-if="noteTags.length > 0" class="detail-tags">
+          <span v-for="tag in noteTags" :key="tag" class="detail-tag chip">{{ tag }}</span>
+        </div>
+        <!-- YAML frontmatter 属性区：只读可折叠，没有属性时整块隐藏 -->
+        <div v-if="frontmatterEntries.length > 0" class="fm-section">
+          <button
+            class="fm-toggle"
+            :class="{ open: showFrontmatter }"
+            @click="showFrontmatter = !showFrontmatter"
+            :aria-expanded="showFrontmatter"
+            title="展开/收起笔记属性"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            属性 · {{ frontmatterEntries.length }}
+          </button>
+          <div v-if="showFrontmatter" class="fm-grid">
+            <template v-for="entry in frontmatterEntries" :key="entry.key">
+              <span class="fm-key">{{ entry.key }}</span>
+              <span class="fm-value">{{ entry.display }}</span>
+            </template>
+          </div>
+        </div>
       </div>
       <div class="detail-body">
         <!-- 编辑模式（非预览） -->
@@ -1112,21 +1296,36 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
               placeholder="搜索笔记..."
               class="search-input"
               @keydown.enter="searchNotes"
+              @keydown.esc="clearSearch"
             />
+            <!-- 有内容时显示清除按钮：一键退出搜索态，无需再按一次 Enter -->
+            <button
+              v-if="searchQuery"
+              class="search-clear"
+              @click="clearSearch"
+              title="清除搜索"
+              aria-label="清除搜索"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
           </div>
         </div>
       </header>
 
-      <!-- 面包屑导航 + 统计 -->
+      <!-- 面包屑导航 + 统计（搜索态改为显示搜索范围，避免与目录状态混淆） -->
       <div class="filter-bar">
-        <div class="breadcrumb">
+        <div v-if="isSearchActive" class="search-scope">
+          <span class="chip active">搜索结果</span>
+          <span class="search-scope-text">“{{ searchQuery.trim() }}”</span>
+        </div>
+        <div v-else class="breadcrumb">
           <button class="breadcrumb-chip chip" :class="{ active: !currentFolder }" @click="navigateBreadcrumb(-1)">根目录</button>
           <template v-for="(seg, idx) in breadcrumbSegments" :key="idx + '-' + seg">
             <span class="breadcrumb-sep">/</span>
             <button class="breadcrumb-chip chip" :class="{ active: idx === breadcrumbSegments.length - 1 }" @click="navigateBreadcrumb(idx)">{{ seg }}</button>
           </template>
         </div>
-        <span class="note-count">{{ notes.length }} 篇笔记</span>
+        <span class="note-count">{{ notes.length }} {{ isSearchActive ? '条结果' : '篇笔记' }}</span>
       </div>
 
       <!-- 内容区 -->
@@ -1137,11 +1336,18 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           <p>加载中...</p>
         </div>
 
-        <!-- 空状态（全局 empty-state 结构） -->
+        <!-- 空状态（全局 empty-state 结构）：区分“搜索无结果”与“目录为空” -->
         <div v-else-if="notes.length === 0 && folders.length === 0" class="empty-state">
           <div class="face">·︿·</div>
-          <p class="title">暂无笔记</p>
-          <p class="hint">在仓库目录中添加 .md 文件即可自动识别</p>
+          <template v-if="isSearchActive">
+            <p class="title">没有找到匹配的笔记</p>
+            <p class="hint">换个关键词试试，或点搜索框的 × 返回目录列表</p>
+            <button class="clear-search-btn chip" @click="clearSearch">返回目录列表</button>
+          </template>
+          <template v-else>
+            <p class="title">暂无笔记</p>
+            <p class="hint">在仓库目录中添加 .md 文件即可自动识别</p>
+          </template>
         </div>
 
         <!-- 卡片网格 -->
@@ -1161,7 +1367,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
           </div>
           <!-- 笔记卡片 -->
           <div
-            v-for="note in notes"
+            v-for="note in displayedNotes"
             :key="note.path"
             class="note-card card card-hover"
             @click="selectNote(note.path)"
@@ -1183,6 +1389,12 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
               <span class="card-path">{{ note.path }}</span>
             </div>
           </div>
+          <!-- 分页：剩余卡片按需加载，避免首次渲染全部内容 -->
+          <div v-if="hiddenNoteCount > 0" class="load-more-wrap">
+            <button class="chip load-more-btn" @click="loadMoreNotes">
+              加载更多（剩余 {{ hiddenNoteCount }} 篇）
+            </button>
+          </div>
         </div>
       </main>
     </div>
@@ -1190,7 +1402,7 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
     <!-- 右键菜单 -->
     <Teleport to="body">
       <div v-if="contextMenu" class="context-overlay" @click="closeContextMenu" @contextmenu.prevent="closeContextMenu">
-        <div class="context-menu" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }">
+        <div ref="contextMenuRef" class="context-menu" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }">
           <template v-if="contextMenu.type === 'folder'">
             <button class="ctx-item" @click="handleRenameFolder">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -1348,6 +1560,28 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   color: var(--text-3);
 }
 
+/* 搜索框内的清除按钮 */
+.search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.search-clear:hover {
+  color: var(--text);
+  background: var(--border);
+}
+
 /* ========== 筛选栏（面包屑+统计） ========== */
 .filter-bar {
   flex-shrink: 0;
@@ -1364,6 +1598,27 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
   gap: 4px;
   overflow-x: auto;
   white-space: nowrap;
+}
+
+/* 搜索态筛选栏：用“搜索结果 + 关键词”替代目录面包屑 */
+.search-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.search-scope-text {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 空结果时的返回按钮 */
+.clear-search-btn {
+  margin-top: 12px;
 }
 
 /* 面包屑层级 chip：已挂全局 .chip；
@@ -1516,7 +1771,9 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 .detail-header {
-  padding: 0 0 12px;
+  /* 顶部留白与列表页 .vault-topbar 的 20px 保持一致，
+     避免返回/编辑按钮紧贴 TitleBar 浮层下沿 */
+  padding: 20px 0 12px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
 }
@@ -1573,6 +1830,95 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 .detail-path {
   font-size: var(--fs-sm);
   color: var(--text-3);
+}
+
+/* 路径 + 未保存提示的元信息行 */
+.detail-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dirty-hint {
+  font-size: var(--fs-xs);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  border-radius: 99px;
+  padding: 1px 8px;
+  flex-shrink: 0;
+}
+
+.detail-time {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+}
+
+/* 详情页标签胶囊行 */
+.detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.detail-tag {
+  font-size: var(--fs-xs);
+  color: var(--accent);
+}
+
+/* ========== frontmatter 属性区（只读折叠） ========== */
+.fm-section {
+  margin-top: 10px;
+}
+
+.fm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.fm-toggle:hover {
+  color: var(--accent);
+}
+
+.fm-toggle svg {
+  transition: transform 0.15s ease;
+}
+
+/* 展开时箭头由右转下 */
+.fm-toggle.open svg {
+  transform: rotate(90deg);
+}
+
+.fm-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  font-size: var(--fs-sm);
+}
+
+.fm-key {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.fm-value {
+  color: var(--text-2);
+  word-break: break-word;
 }
 
 /* ========== 编辑器 ========== */
@@ -1823,6 +2169,18 @@ watch([() => props.pendingNotePath, vaultReady], async ([newPath, ready]) => {
 }
 
 /* ========== 右键菜单 ========== */
+/* 分页“加载更多”：横跨整行居中 */
+.load-more-wrap {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  padding: 12px 0 4px;
+}
+
+.load-more-btn {
+  cursor: pointer;
+}
+
 .context-overlay {
   position: fixed;
   inset: 0;

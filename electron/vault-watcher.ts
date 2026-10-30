@@ -14,15 +14,14 @@ class VaultWatcher {
   private watcher: any = null;
   private onChangeCallbacks: ((event: string, filePath: string) => void)[] = [];
   private isRunning = false;
+  /** 当前正在监听的目录，用于切换仓库时判断是否需要重启 */
+  private currentPath: string | null = null;
 
   /** 启动监听 */
   start(vaultPath: string): void {
-    // 如果已在监听同一目录，跳过
-    if (this.isRunning && this.watcher) {
-      const watchedPaths = this.watcher.getWatched();
-      if (Object.keys(watchedPaths).length > 0) {
-        return;
-      }
+    // 已在监听同一目录时跳过；目录变化（如设置页切换仓库）时继续向下重启监听
+    if (this.isRunning && this.watcher && this.currentPath === vaultPath) {
+      return;
     }
 
     // 停止旧的监听
@@ -71,6 +70,7 @@ class VaultWatcher {
     });
 
     this.isRunning = true;
+    this.currentPath = vaultPath;
   }
 
   /** 停止监听 */
@@ -81,6 +81,7 @@ class VaultWatcher {
       this.watcher = null;
     }
     this.isRunning = false;
+    this.currentPath = null;
   }
 
   /** 注册变更回调（用于搜索索引同步） */

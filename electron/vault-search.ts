@@ -16,6 +16,10 @@ export interface VaultSearchResult {
   path: string;
   title: string;
   preview: string;
+  /** 纯文本字数（用于结果卡片展示） */
+  wordCount: number;
+  /** 文件修改时间 ISO 字符串 */
+  modifiedAt: string;
   score: number;
 }
 
@@ -32,7 +36,7 @@ class VaultSearchEngine {
   /** FlexSearch 索引 */
   private index: any;
   /** 文档元数据缓存 */
-  private docMap: Map<string, { title: string; path: string; preview: string }> = new Map();
+  private docMap: Map<string, { title: string; path: string; preview: string; wordCount: number; modifiedAt: string }> = new Map();
   /** 路径 → FlexSearch 文档 ID 的映射 */
   private pathToId: Map<string, number> = new Map();
   /** 自增文档 ID */
@@ -120,14 +124,20 @@ class VaultSearchEngine {
     const content = vaultService.getNotePlainText(notePath);
     const fullPath = vaultService.resolvePath(notePath);
     let title = path.basename(notePath, '.md');
+    // 元数据：读取失败时保持 0/空字符串，不影响索引本身
+    let wordCount = 0;
+    let modifiedAt = '';
 
-    // 尝试从 frontmatter 获取标题
+    // 尝试从 frontmatter 获取标题，同时顺手取字数与修改时间（供搜索结果卡片展示）
     try {
       const rawContent = fs.readFileSync(fullPath, 'utf-8');
+      const stat = fs.statSync(fullPath);
       const parsed = matter(rawContent);
       if (parsed.data.title) {
         title = parsed.data.title;
       }
+      wordCount = parsed.content.replace(/\s+/g, '').length;
+      modifiedAt = stat.mtime.toISOString();
     } catch {
       // 使用文件名作为标题
     }
@@ -144,7 +154,7 @@ class VaultSearchEngine {
     // 添加到索引
     const docId = this.nextId++;
     this.index.add(docId, `${title} ${content}`);
-    this.docMap.set(String(docId), { title, path: notePath, preview });
+    this.docMap.set(String(docId), { title, path: notePath, preview, wordCount, modifiedAt });
     this.pathToId.set(notePath, docId);
   }
 
@@ -185,6 +195,8 @@ class VaultSearchEngine {
             path: doc.path,
             title: doc.title,
             preview: doc.preview,
+            wordCount: doc.wordCount,
+            modifiedAt: doc.modifiedAt,
             score: 1.0, // FlexSearch 不直接返回分数，统一设为 1.0
           };
         })

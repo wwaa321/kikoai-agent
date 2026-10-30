@@ -150,11 +150,11 @@ declare global {
         listNotes: (folder?: string, shallow?: boolean) => Promise<{ success: boolean; notes?: Array<{ title: string; path: string; wordCount: number; modifiedAt: string }>; error?: string }>;
         listFolders: () => Promise<{ success: boolean; folders?: string[]; error?: string }>;
         findByTitle: (title: string) => Promise<{ success: boolean; path?: string | null; error?: string }>;
-        search: (query: string, limit?: number) => Promise<{ success: boolean; results?: Array<{ path: string; title: string; preview: string; score: number }>; error?: string }>;
-        checkConcurrentEdit: (notePath: string, readTimestamp: string) => Promise<boolean>;
+        search: (query: string, limit?: number) => Promise<{ success: boolean; results?: Array<{ path: string; title: string; preview: string; wordCount: number; modifiedAt: string; score: number }>; error?: string }>;
+        checkConcurrentEdit: (notePath: string, readTimestamp: string) => Promise<{ success: boolean; isModified?: boolean; error?: string }>;
         onChanged: (callback: (data: { event: string; path: string }) => void) => void;
         removeChangedListener: () => void;
-        getSearchStatus: () => Promise<{ isInitialized: boolean; totalDocs: number }>;
+        getSearchStatus: () => Promise<{ isInitialized: boolean; docCount: number }>;
         rebuildIndex: () => Promise<{ success: boolean; error?: string }>;
         /** 选择外部图片并插入到 vault 的 attachments 目录，返回相对路径 */
         selectAndInsertImage: () => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>;

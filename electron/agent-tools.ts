@@ -315,7 +315,7 @@ const createNoteTool: AgentTool = {
       if (!vaultService.isReady()) {
         return '笔记仓库未配置，请先在设置中配置笔记仓库目录。';
       }
-      const notePath = vaultService.createNote(args.title, args.content, args.folder);
+      const notePath = await vaultService.createNote(args.title, args.content, args.folder);
       return `已创建笔记: ${notePath}`;
     } catch (err: any) {
       return `创建笔记失败: ${err.message}`;
@@ -358,7 +358,7 @@ const appendToNoteTool: AgentTool = {
       } catch (snapErr: any) {
         snapshotWarning = `\n⚠️ 追加前快照保存失败: ${snapErr.message}（追加已执行，但本次修改无回滚备份）`;
       }
-      vaultService.appendToNote(args.path, args.content);
+      await vaultService.appendToNote(args.path, args.content);
       return `已追加内容到笔记: ${args.path}${snapshotWarning}`;
     } catch (err: any) {
       return `追加内容失败: ${err.message}`;
@@ -472,7 +472,7 @@ const editNoteTool: AgentTool = {
 
       // 执行替换并写回（rawContent 层替换，frontmatter 原样保留）
       const newContent = content.slice(0, first) + newText + content.slice(first + oldText.length);
-      vaultService.saveNote(args.path, newContent);
+      await vaultService.saveNote(args.path, newContent);
 
       // 返回新时间戳，支持 AI 连续编辑时链式传递 read_timestamp（无需重新 read_note）
       const newTimestamp = vaultService.getModifiedTimestamp(args.path) || '';
@@ -537,7 +537,7 @@ const updateNoteTool: AgentTool = {
         snapshotWarning = `\n⚠️ 覆盖前快照保存失败: ${snapErr.message}（写入已执行，但本次修改无回滚备份）`;
       }
 
-      vaultService.saveNote(args.path, args.content);
+      await vaultService.saveNote(args.path, args.content);
       // 返回新时间戳，支持 AI 连续操作时链式传递 read_timestamp
       const newTimestamp = vaultService.getModifiedTimestamp(args.path) || '';
       return `已更新笔记: ${args.path}\n新修改时间: ${newTimestamp}${snapshotWarning}`;
