@@ -292,13 +292,28 @@ const phaseColor = computed(() => {
   return colors[store.state.phase] || 'var(--text-3)';
 });
 
-/** 根据规则间隔换算 BPM */
-const bpmValue = computed(() => {
-  const activeRule = store.enabledRules.length > 0 ? store.enabledRules[0] : null;
-  if (!activeRule) return 0;
-  const intervalMin = activeRule.trigger.interval / 60000;
-  if (intervalMin <= 0) return 0;
-  return Math.round(1 / intervalMin * 10) / 10; // 每分钟心跳次数
+/**
+ * 心跳频率（次/小时）
+ *
+ * 聚合「当前执行模式下所有启用规则」的触发频率 = Σ(60 / 间隔分钟)，
+ * 与调度器过滤口径一致（只执行 execMode 匹配当前全局模式的规则）。
+ * 旧实现只取第一条启用规则、按 BPM（每分钟次）保留 1 位小数，
+ * 导致 30 分钟及更长的间隔一律显示 0。
+ */
+const heartbeatRate = computed(() => {
+  const globalMode = store.state.globalExecMode;
+  const rules = store.enabledRules.filter(
+    r => r.execMode === globalMode && r.trigger.interval > 0
+  );
+  if (rules.length === 0) return 0;
+  return rules.reduce((sum, r) => sum + 60 / (r.trigger.interval / 60000), 0);
+});
+
+/** 频率展示文案：≥1 次/时保留 1 位小数；<1（如 24 小时间隔）保留 2 位，避免显示成 0 */
+const heartbeatRateText = computed(() => {
+  const v = heartbeatRate.value;
+  if (v <= 0) return '0';
+  return v >= 1 ? v.toFixed(1) : v.toFixed(2);
 });
 
 /** 当前活跃规则名称 */
@@ -731,9 +746,9 @@ onMounted(async () => {
       <div class="overview-top">
         <!-- 生命体征状态卡片（挂全局 .card 底座） -->
         <div class="vital-card card">
-          <div class="vital-bpm">
-            <span class="bpm-value" :class="{ pulsing: store.state.phase === 'thinking' }">{{ bpmValue }}</span>
-            <span class="bpm-unit">BPM</span>
+          <div class="vital-rate">
+            <span class="rate-value" :class="{ pulsing: store.state.phase === 'thinking' }">{{ heartbeatRateText }}</span>
+            <span class="rate-unit">次/时</span>
           </div>
           <div class="vital-rows">
             <div class="vital-row">
@@ -1148,18 +1163,28 @@ onMounted(async () => {
 
             <!-- 行动列表 -->
             <div class="form-section">行动列表</div>
-            <div v-for="(action, i) in formActions" :key="formActionKeys[i]" class="action-item">
-              <select v-model="action.type" class="action-type">
-                <option v-for="(label, key) in actionTypeLabels" :key="key" :value="key">
-                  {{ label }}
-                </option>
-              </select>
-              <input v-model="action.instruction" placeholder="行动指令描述" class="action-input" />
-              <button class="icon-btn danger" @click="removeAction(i)" v-if="formActions.length > 1">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18" stroke-linecap="round"/></svg>
-              </button>
+            <div class="action-list">
+              <div v-for="(action, i) in formActions" :key="formActionKeys[i]" class="action-item">
+                <select v-model="action.type" class="action-type">
+                  <option v-for="(label, key) in actionTypeLabels" :key="key" :value="key">
+                    {{ label }}
+                  </option>
+                </select>
+                <input v-model="action.instruction" placeholder="行动指令描述" class="action-input" />
+                <button
+                  class="icon-btn danger"
+                  title="删除该行动"
+                  @click="removeAction(i)"
+                  v-if="formActions.length > 1"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18" stroke-linecap="round"/></svg>
+                </button>
+              </div>
             </div>
-            <button class="chip" @click="addAction">+ 添加行动</button>
+            <button class="add-action-btn" @click="addAction">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+              <span>添加行动</span>
+            </button>
           </div>
           <div class="modal-actions">
             <button class="btn-cancel" @click="showRuleEditor = false">取消</button>
@@ -1634,11 +1659,15 @@ onMounted(async () => {
 .radio-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
 .radio-hint { font-size: 12px; color: var(--text-3); margin-left: 4px; }
 .checkbox-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
+/* ═══════ 行动列表（行间留白 + 底部虚线添加控件） ═══════ */
+/* 原实现：行动行无间距、添加按钮用 .chip（筛选标签语义），视觉上像标签而非控件 */
+.action-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .action-item { display: flex; gap: 6px; align-items: center; }
 .action-type {
   width: 70px; padding: 6px; font-size: 12px; font-family: inherit;
   border-radius: var(--r-sm); border: 1px solid var(--border);
   background: var(--chip-bg); color: var(--text);
+  flex: none;
 }
 .action-input {
   flex: 1; padding: 6px 10px; font-size: 12.5px; font-family: inherit;
@@ -1646,6 +1675,18 @@ onMounted(async () => {
   background: var(--chip-bg); color: var(--text); outline: none;
 }
 .action-input:focus { border-color: var(--accent); }
+/* 添加行动：整行虚线按钮，强调「新增一行」而非筛选 */
+.add-action-btn {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  width: 100%; margin-top: 8px; padding: 7px 10px;
+  font-size: 12.5px; font-family: inherit; color: var(--text-3);
+  background: transparent; border: 1px dashed var(--border);
+  border-radius: var(--r-sm); cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.add-action-btn:hover {
+  color: var(--accent); border-color: var(--accent); background: var(--chip-bg);
+}
 .model-config, .mental-config { display: flex; flex-direction: column; gap: 8px; }
 
 /* ═══════ 空态提示（列表内轻量空文案；大空态用全局 .empty-state） ═══════ */
@@ -1657,14 +1698,14 @@ onMounted(async () => {
 
 /* 生命体征统计卡（demo stat-card 语言：34px mono 中性大数字 + 分隔统计行） */
 .vital-card { padding: 16px; display: flex; flex-direction: column; }
-.vital-bpm { display: flex; align-items: baseline; gap: 5px; }
-.bpm-value {
+.vital-rate { display: flex; align-items: baseline; gap: 5px; }
+.rate-value {
   font-family: var(--mono); font-size: 34px; font-weight: 600;
   letter-spacing: -0.03em; line-height: 1; color: var(--text);
 }
-.bpm-value.pulsing { animation: bpm-pulse 1s ease-in-out infinite; }
-@keyframes bpm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-.bpm-unit { font-size: 11px; color: var(--text-3); font-weight: 500; letter-spacing: 0.06em; }
+.rate-value.pulsing { animation: rate-pulse 1s ease-in-out infinite; }
+@keyframes rate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+.rate-unit { font-size: 11px; color: var(--text-3); font-weight: 500; letter-spacing: 0.06em; }
 .vital-rows {
   margin-top: 14px; border-top: 1px solid var(--border-soft);
   padding-top: 10px; display: flex; flex-direction: column; gap: 8px;
