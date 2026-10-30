@@ -29,7 +29,7 @@ export const browserTool: ToolDefinition = {
       function: {
         name: 'web_fetch',
         description:
-          '获取指定 URL 的网页内容。返回网页的正文文本，自动提取主要内容区域。支持提取纯文本或 Markdown 格式。',
+          '获取指定 URL 的网页内容。默认返回纯文本（保留段落结构，适合阅读与摘要）；需要保留超链接/文档结构时用 markdown。',
         parameters: {
           type: 'object',
           properties: {
@@ -40,7 +40,7 @@ export const browserTool: ToolDefinition = {
             format: {
               type: 'string',
               enum: ['text', 'markdown'],
-              description: '返回格式：text（纯文本）或 markdown，默认 markdown',
+              description: '返回格式：text（纯文本，保留段落边界，默认）或 markdown（保留链接与结构）',
             },
             max_length: {
               type: 'number',
@@ -142,9 +142,14 @@ export const browserTool: ToolDefinition = {
   },
 
   onDisable: async () => {
-    // 禁用时关闭浏览器窗口
+    // 禁用时关闭独立窗口，并彻底销毁内嵌视图，释放渲染进程
     try {
       await window.electron.browser.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      await window.electron.browser.embeddedClose();
     } catch {
       /* ignore */
     }

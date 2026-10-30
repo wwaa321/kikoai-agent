@@ -139,7 +139,7 @@ declare global {
         getVaultPath: () => Promise<string | null>;
         isReady: () => Promise<boolean>;
         readNote: (notePath: string) => Promise<{ success: boolean; data?: { title: string; path: string; tags: string[]; aliases: string[]; wordCount: number; modifiedAt: string; createdAt: string; content: string; rawContent: string; frontmatter: any }; error?: string }>;
-        saveNote: (notePath: string, content: string) => Promise<{ success: boolean; error?: string }>;
+        saveNote: (notePath: string, content: string, frontmatter?: Record<string, any>) => Promise<{ success: boolean; error?: string }>;
         createNote: (title: string, content: string, folder?: string) => Promise<{ success: boolean; path?: string; error?: string }>;
         appendToNote: (notePath: string, content: string) => Promise<{ success: boolean; error?: string }>;
         deleteNote: (notePath: string) => Promise<{ success: boolean; error?: string }>;
@@ -501,12 +501,16 @@ declare global {
         openExternal: (url: string) => Promise<any>;
         fetchUrl: (url: string, format?: string, maxLength?: number) => Promise<{ success: boolean; data?: string; error?: string }>;
         search: (query: string, count?: number) => Promise<{ success: boolean; data?: any[]; backend?: string; error?: string }>;
-        onNavigationEvent: (callback: (data: any) => void) => void;
-        onClosed: (callback: () => void) => void;
+        /** 独立浏览器窗口导航事件（Agent web_open），返回取消监听函数 */
+        onNavigationEvent: (callback: (data: any) => void) => () => void;
+        /** 独立浏览器窗口关闭事件，返回取消监听函数 */
+        onClosed: (callback: () => void) => () => void;
         removeListener: (channel: string) => void;
         // 内嵌浏览器视图
         embeddedShow: (bounds: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
         embeddedHide: () => Promise<{ success: boolean }>;
+        /** 彻底关闭内嵌视图（禁用浏览器工具时调用） */
+        embeddedClose: () => Promise<{ success: boolean }>;
         embeddedUpdateBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<{ success: boolean }>;
         embeddedNavigate: (url: string) => Promise<{ success: boolean }>;
         embeddedGoBack: () => Promise<{ success: boolean }>;
@@ -521,6 +525,18 @@ declare global {
         onEmbeddedLoadingState: (callback: (data: { loading: boolean }) => void) => () => void;
         onEmbeddedTextSelected: (callback: (data: { text: string; sourceUrl: string; sourceTitle: string }) => void) => () => void;
         onEmbeddedTextSelectionCleared: (callback: () => void) => () => void;
+        /** 主框架加载失败（DNS 失败/超时/证书错误等，非 HTTPS→HTTP 可回退的错误） */
+        onEmbeddedLoadFailed: (
+          callback: (data: { url: string; errorCode: number; errorDescription: string }) => void
+        ) => () => void;
+        /** 网页下载开始 */
+        onDownloadStarted: (
+          callback: (data: { filename: string; url: string; totalBytes: number }) => void
+        ) => () => void;
+        /** 网页下载结束 */
+        onDownloadDone: (
+          callback: (data: { filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void
+        ) => () => void;
         /** 提取内嵌 BrowserView 当前页面的文本内容（用于 AI 问答/摘要） */
         embeddedExtractContent: () => Promise<{ success: boolean; data?: { title: string; url: string; content: string; method: string }; error?: string }>;
         /** 提取内嵌 BrowserView 当前页面的 Markdown 内容（用于保存为笔记） */

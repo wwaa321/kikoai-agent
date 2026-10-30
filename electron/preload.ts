@@ -63,9 +63,9 @@ contextBridge.exposeInMainWorld('electron', {
     /** 读取笔记 */
     readNote: (notePath: string) =>
       ipcRenderer.invoke('vault:read-note', notePath),
-    /** 保存笔记（覆盖写入） */
-    saveNote: (notePath: string, content: string) =>
-      ipcRenderer.invoke('vault:save-note', notePath, content),
+    /** 保存笔记（frontmatter 可选：传入时由主进程用 gray-matter 序列化写回，保留 YAML 元数据） */
+    saveNote: (notePath: string, content: string, frontmatter?: Record<string, any>) =>
+      ipcRenderer.invoke('vault:save-note', notePath, content, frontmatter),
     /** 创建新笔记 */
     createNote: (title: string, content: string, folder?: string) =>
       ipcRenderer.invoke('vault:create-note', title, content, folder),
@@ -573,12 +573,20 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('browser:fetch-url', { url, format, max_length: maxLength }),
     search: (query: string, count?: number) =>
       ipcRenderer.invoke('browser:search', { query, count }),
+    /**
+     * 监听独立浏览器窗口（Agent 通过 web_open 打开）的导航事件
+     * @returns 取消监听的函数（组件卸载时务必调用，避免重复注册）
+     */
     onNavigationEvent: (callback: (data: any) => void) => {
       const handler = (_event: any, data: any) => callback(data);
       ipcRenderer.on('browser:navigation-event', handler);
+      return () => ipcRenderer.removeListener('browser:navigation-event', handler);
     },
+    /** 监听独立浏览器窗口关闭事件，返回取消监听函数 */
     onClosed: (callback: () => void) => {
-      ipcRenderer.on('browser:closed', () => callback());
+      const handler = () => callback();
+      ipcRenderer.on('browser:closed', handler);
+      return () => ipcRenderer.removeListener('browser:closed', handler);
     },
     removeListener: (channel: string) => ipcRenderer.removeAllListeners(channel),
     // --- 内嵌浏览器视图 IPC ---
@@ -586,6 +594,9 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.invoke('browser:embedded-show', { bounds }),
     embeddedHide: () =>
       ipcRenderer.invoke('browser:embedded-hide'),
+    /** 彻底关闭内嵌视图（禁用浏览器工具时调用） */
+    embeddedClose: () =>
+      ipcRenderer.invoke('browser:embedded-close'),
     embeddedUpdateBounds: (bounds: { x: number; y: number; width: number; height: number }) =>
       ipcRenderer.invoke('browser:embedded-update-bounds', { bounds }),
     embeddedNavigate: (url: string) =>
@@ -627,6 +638,24 @@ contextBridge.exposeInMainWorld('electron', {
       const handler = () => callback();
       ipcRenderer.on('browser:embedded-text-selection-cleared', handler);
       return () => ipcRenderer.removeListener('browser:embedded-text-selection-cleared', handler);
+    },
+    /** 主框架加载失败（DNS 失败/超时/证书错误等） */
+    onEmbeddedLoadFailed: (callback: (data: { url: string; errorCode: number; errorDescription: string }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('browser:embedded-load-failed', handler);
+      return () => ipcRenderer.removeListener('browser:embedded-load-failed', handler);
+    },
+    /** 网页下载开始 */
+    onDownloadStarted: (callback: (data: { filename: string; url: string; totalBytes: number }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('browser:download-started', handler);
+      return () => ipcRenderer.removeListener('browser:download-started', handler);
+    },
+    /** 网页下载结束 */
+    onDownloadDone: (callback: (data: { filename: string; state: 'completed' | 'cancelled' | 'interrupted' }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('browser:download-done', handler);
+      return () => ipcRenderer.removeListener('browser:download-done', handler);
     },
     /** 提取内嵌 BrowserView 当前页面的文本内容（用于 AI 问答/摘要） */
     embeddedExtractContent: () =>

@@ -75,7 +75,17 @@ const baiduHtmlBackend: SearchBackend = {
     }
 
     const html = await response.text();
-    return parseBaiduHtml(html, count);
+    const results = parseBaiduHtml(html, count);
+    // 百度结果链接多为 baidu.com/link?url= 跳转链，逐个解包成真实地址，
+    // 否则 Agent 拿到的链接不可用（点击后二次跳转/失效）
+    await Promise.all(
+      results.map(async (r) => {
+        if (isBaiduRedirect(r.url)) {
+          r.url = await resolveBaiduRedirect(r.url);
+        }
+      })
+    );
+    return results;
   },
 };
 
@@ -155,11 +165,8 @@ function parseBingHtml(
     let url = titleMatch[1];
     const title = stripHtmlTags(titleMatch[2]).trim();
 
-    // 处理 Bing 重定向链接 bing.com/ck/a?...&u=a1<base64url>
-    const redirectMatch = url.match(/uddg=([^&]+)/);
-    if (redirectMatch) {
-      url = decodeURIComponent(redirectMatch[1]);
-    }
+    // 解包 Bing 重定向链接（uddg= 或新版 u=a1<base64url> 两种形态）
+    url = resolveBingRedirect(url);
 
     // 提取摘要
     const snippetMatch = block.match(
@@ -169,7 +176,8 @@ function parseBingHtml(
       ? stripHtmlTags(snippetMatch[1]).trim()
       : '';
 
-    if (title && url) {
+    // 只保留可访问的 http(s) 链接（非法协议结果直接丢弃）
+    if (title && url && /^https?:\/\//i.test(url)) {
       results.push({ title, url, snippet });
     }
   }
@@ -201,7 +209,9 @@ function parseBaiduHtml(
     );
     if (!titleMatch) continue;
 
-    const url = titleMatch[1]; // 百度链接是重定向 URL
+    // 优先使用结果节点上的 mu 属性（百度常直接给出目标地址），否则先用跳转链占位
+    const muMatch = block.match(/mu="([^"]+)"/);
+    const url = muMatch ? muMatch[1].replace(/&amp;/g, '&') : titleMatch[1];
     const title = stripHtmlTags(titleMatch[2]).trim();
 
     // 提取摘要（多种选择器兜底）
@@ -214,7 +224,8 @@ function parseBaiduHtml(
       ? stripHtmlTags(snippetMatch[1]).trim()
       : '';
 
-    if (title && url) {
+    // 只保留可访问的 http(s) 链接（非法协议结果直接丢弃）
+    if (title && url && /^https?:\/\//i.test(url)) {
       results.push({ title, url, snippet });
     }
   }
@@ -353,13 +364,94 @@ async function searchWithBrowser(
       ),
     ]);
 
-    return (results || []) as SearchResult[];
+    // 浏览器自动化拿到的 href 仍是 Bing 跳转链，统一在 Node 侧解包
+    return ((results || []) as SearchResult[]).map((r) => ({
+      ...r,
+      url: resolveBingRedirect(r.url),
+    }));
   } finally {
     // ★ 清理整体超时定时器
     clearTimeout(overallTimer);
     // ★ 强制销毁窗口：destroy 而非 close，避免 beforeunload 钩子阻塞清理
     safeDestroy();
   }
+}
+
+/** 百度结果跳转链特征 */
+const BAIDU_REDIRECT_RE = /^https?:\/\/(?:[^/]+\.)?baidu\.com\/link\?/i;
+
+/** 判断是否为百度跳转链 */
+function isBaiduRedirect(url: string): boolean {
+  return BAIDU_REDIRECT_RE.test(url);
+}
+
+/**
+ * 解析 Bing 重定向链接
+ * 兼容两种形态：
+ * 1. 旧版 bing.com/ck/a?...&uddg=<URL 编码的真实地址>
+ * 2. 新版 bing.com/ck/a?...&u=a1<base64url>（a1 前缀表示 URL 类型）
+ * 解析失败时原样返回，保证不丢结果
+ */
+function resolveBingRedirect(rawUrl: string): string {
+  // href 中可能带有 &amp; 实体，先还原再拆分参数
+  const url = rawUrl.replace(/&amp;/g, '&');
+
+  // 形态1：uddg 参数
+  const uddg = url.match(/[?&]uddg=([^&]+)/);
+  if (uddg) {
+    try {
+      return decodeURIComponent(uddg[1]);
+    } catch {
+      /* 继续尝试形态2 */
+    }
+  }
+
+  // 形态2：u=a1<base64url>
+  const uParam = url.match(/[?&]u=([^&]+)/);
+  if (uParam) {
+    try {
+      let value = decodeURIComponent(uParam[1]);
+      if (value.startsWith('a1')) value = value.slice(2);
+      // base64url → base64，并补齐 padding
+      value = value.replace(/-/g, '+').replace(/_/g, '/');
+      const pad = value.length % 4;
+      if (pad) value += '='.repeat(4 - pad);
+      const decoded = Buffer.from(value, 'base64').toString('utf8');
+      const candidate = decoded.includes('%') ? decodeURIComponent(decoded) : decoded;
+      if (/^https?:\/\//i.test(candidate)) return candidate;
+    } catch {
+      /* 解码失败则保留原链接 */
+    }
+  }
+
+  return rawUrl;
+}
+
+/**
+ * 解析百度跳转链为真实地址
+ * 先按重定向跟随（多数情况直接得到目标 URL）；
+ * 若跳转页返回 200 + JS 跳转，再从页面脚本中提取目标地址
+ */
+async function resolveBaiduRedirect(url: string): Promise<string> {
+  try {
+    const resp = await net.fetch(url, {
+      headers: BROWSER_HEADERS,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (resp.url && !isBaiduRedirect(resp.url)) return resp.url;
+
+    // 兜底：从跳转页脚本里捞目标地址
+    const body = await resp.text();
+    const m =
+      body.match(/window\.location\.(?:replace|href)\s*=\s*["']([^"']+)["']/) ||
+      body.match(/URL\s*=\s*['"]([^'"]+)['"]/);
+    if (m && /^https?:\/\//i.test(m[1])) return m[1];
+  } catch {
+    /* 解包失败时保留原链接 */
+  }
+  return url;
 }
 
 /** 去除 HTML 标签，保留纯文本 */

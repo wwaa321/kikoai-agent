@@ -87,6 +87,38 @@ let browserManager: BrowserWindowManager | null = null;
 const isDev = !app.isPackaged;
 const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
 
+/**
+ * 单实例锁：禁止软件多开，同一时刻只允许一个实例运行
+ * - 必须在创建任何 BrowserWindow 之前调用；只有第一个进程能拿到锁，
+ *   后续启动的进程 requestSingleInstanceLock() 返回 false
+ * - 避免多实例同时读写同一个 SQLite 数据库、抢占远程会话服务端口、
+ *   重复注册全局 IPC handler 等冲突
+ * - 注意：开发调试时若已有一个实例（包括 dev 实例）在运行，新启动的进程也会直接退出
+ */
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (!gotSingleInstanceLock) {
+  // 已有实例在运行：当前进程立即退出（whenReady 内的初始化逻辑也会被跳过）
+  app.quit();
+} else {
+  /**
+   * 用户重复双击图标触发第二个实例时，Electron 会把该事件派发到持锁的首个实例：
+   * 这里把已存在的主窗口从最小化/隐藏状态恢复并聚焦，让用户感知到软件已经打开
+   */
+  app.on('second-instance', () => {
+    try {
+      // 窗口尚未创建或已在退出流程中被销毁时无需处理
+      if (!win) return;
+      if (win.isMinimized()) win.restore();
+      if (!win.isVisible()) win.show();
+      win.focus();
+    } catch (err: any) {
+      // 窗口可能在关闭过程中被销毁，聚焦失败不应影响主进程稳定性
+      console.warn('[Main] second-instance 聚焦主窗口失败:', err?.message || err);
+    }
+  });
+}
+
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { workArea } = primaryDisplay;
@@ -151,10 +183,19 @@ app.on('will-quit', () => {
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow();
+    // macOS 关闭窗口后点 Dock 图标会重建窗口：复用已有 BrowserWindowManager 并重新绑定窗口，
+    // 不能新建实例（构造函数会重复注册 ipcMain.handle，运行时报 "second handler" 错误）
+    if (win && browserManager) {
+      browserManager.attachWindow(win);
+    }
   }
 });
 
 app.whenReady().then(async () => {
+  // 单实例锁兜底：未拿到锁的进程正处于退出流程，此处跳过全部初始化，
+  // 确保第二个实例不会打开数据库、启动服务或创建窗口
+  if (!gotSingleInstanceLock) return;
+
   // AppUserModelId 必须与 package.json 中的 appId 保持一致，
   // 否则 Windows 通知中心会直接显示该 ID 字符串而非应用正式名称
   app.setAppUserModelId('com.kikoai.agent');
