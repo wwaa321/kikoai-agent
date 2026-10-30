@@ -13,8 +13,11 @@
  * 所有视图共享同一份数据（rows/total）。
  */
 import { ref, computed, onMounted, watch, toRaw } from 'vue';
+import type { Component } from 'vue';
+import { AppWindow } from 'lucide-vue-next';
 import type { AAAApp, QueryOptions, ViewDef } from './types';
 import { widgetRegistry } from './widget-registry';
+import { resolveIcon } from '../toolbox/icon-resolver';
 import SearchBar from '../widgets/views/SearchBar.vue';
 import Table from '../widgets/views/Table.vue';
 import Form from '../widgets/views/Form.vue';
@@ -160,10 +163,20 @@ function isEmoji(str: string): boolean {
   return !/^[a-zA-Z0-9_]+$/.test(str);
 }
 
-/** 获取应用图标（icon 为 lucide 图标名时显示默认 emoji） */
-function getAppIcon(icon: string | undefined): string {
-  if (!icon) return '📦';
-  return isEmoji(icon) ? icon : '📦';
+/**
+ * 应用图标组件
+ *
+ * 与 AppGallery 同一规则：lucide 图标名/空值 → 图标组件（回退 AppWindow），
+ * emoji → null（模板直接渲染 emoji 文本）。
+ */
+function appIconComponent(icon: string | undefined): Component | null {
+  if (icon && isEmoji(icon)) return null;
+  return resolveIcon(icon ?? '', AppWindow);
+}
+
+/** 应用 emoji 图标：仅当 icon 本身是 emoji 时返回，否则返回空串 */
+function appIconEmoji(icon: string | undefined): string {
+  return icon && isEmoji(icon) ? icon : '';
 }
 
 /**
@@ -529,7 +542,15 @@ watch(() => props.app, (newApp) => {
     <div class="view-topbar">
       <button class="back-btn" type="button" @click="emit('back')">← 返回</button>
       <div class="view-brand">
-        <span class="app-icon">{{ getAppIcon(app.icon) }}</span>
+        <span class="app-icon">
+          <component
+            :is="appIconComponent(app.icon)"
+            v-if="appIconComponent(app.icon)"
+            :size="22"
+            :stroke-width="1.75"
+          />
+          <template v-else>{{ appIconEmoji(app.icon) }}</template>
+        </span>
         <div class="brand-text">
           <span class="brand-label">{{ app.schema.name }}</span>
           <h2>{{ app.name }}</h2>
@@ -618,8 +639,10 @@ watch(() => props.app, (newApp) => {
 
     <!-- 看板视图 -->
     <div v-else-if="currentViewType === 'kanban'" class="view-content">
-      <div v-if="!kanbanGroupField" class="view-empty">
-        看板视图需要至少一个 enum 类型字段。请在应用中添加 enum 字段，或在视图配置中指定 kanbanColumnField。
+      <div v-if="!kanbanGroupField" class="empty-state">
+        <div class="face">·︿·</div>
+        <div class="title">看板视图需要至少一个 enum 类型字段</div>
+        <div class="hint">请在应用中添加 enum 字段，或在视图配置中指定 kanbanColumnField</div>
       </div>
       <Kanban
         v-else
@@ -658,8 +681,10 @@ watch(() => props.app, (newApp) => {
 
     <!-- 时间线视图（H3：补渲染分支，消费 Timeline Widget） -->
     <div v-else-if="currentViewType === 'timeline'" class="view-content">
-      <div v-if="!timelineConfig.timeField" class="view-empty">
-        时间线视图需要至少一个 date 或 datetime 类型字段。请在应用中添加时间字段，或在视图配置中指定 timeField。
+      <div v-if="!timelineConfig.timeField" class="empty-state">
+        <div class="face">·︿·</div>
+        <div class="title">时间线视图需要至少一个 date 或 datetime 类型字段</div>
+        <div class="hint">请在应用中添加时间字段，或在视图配置中指定 timeField</div>
       </div>
       <Timeline
         v-else
@@ -676,7 +701,7 @@ watch(() => props.app, (newApp) => {
     <!-- 表单弹窗 -->
     <Teleport to="body">
       <div v-if="showForm" class="modal-overlay" @click.self="cancelForm">
-        <div class="modal-card" ref="showFormModalRef" v-bind="showFormModalAttrs">
+        <div class="modal-card modal-lg" ref="showFormModalRef" v-bind="showFormModalAttrs">
           <div class="modal-header">
             <h3>{{ editingId ? '编辑记录' : '新建记录' }}</h3>
             <button class="modal-close" type="button" @click="cancelForm">✕</button>
@@ -704,7 +729,7 @@ watch(() => props.app, (newApp) => {
     <!-- 删除确认弹窗 -->
     <Teleport to="body">
       <div v-if="confirmVisible" class="modal-overlay" @click.self="onConfirmCancel">
-        <div class="modal-card confirm-card" ref="confirmModalRef" v-bind="confirmModalAttrs">
+        <div class="modal-card modal-sm" ref="confirmModalRef" v-bind="confirmModalAttrs">
           <div class="modal-header">
             <h3>确认删除</h3>
           </div>
@@ -720,7 +745,7 @@ watch(() => props.app, (newApp) => {
     <!-- 提示弹窗（替代 alert） -->
     <Teleport to="body">
       <div v-if="alertVisible" class="modal-overlay" @click.self="onAlertOk">
-        <div class="modal-card confirm-card" ref="alertModalRef" v-bind="alertModalAttrs">
+        <div class="modal-card modal-sm" ref="alertModalRef" v-bind="alertModalAttrs">
           <div class="modal-header">
             <h3>{{ alertTitle }}</h3>
             <button class="modal-close" @click="onAlertOk">✕</button>
@@ -742,10 +767,8 @@ watch(() => props.app, (newApp) => {
             <button class="modal-close" type="button" @click="closeAIAction">✕</button>
           </div>
           <div class="modal-body">
-            <div v-if="aiActionLoading" class="ai-action-loading">
-              <span class="loading-dot"></span>
-              <span class="loading-dot"></span>
-              <span class="loading-dot"></span>
+            <div v-if="aiActionLoading" class="state-block ai-action-state">
+              <div class="loading-spinner"></div>
               <p>AI 正在生成...</p>
             </div>
             <div v-else class="ai-action-content">{{ aiActionContent }}</div>
@@ -804,19 +827,15 @@ watch(() => props.app, (newApp) => {
 }
 
 .app-icon {
+  display: flex;
+  align-items: center;
+  color: var(--text-2);
   font-size: var(--fs-2xl);
 }
 
 .brand-text {
   display: flex;
   flex-direction: column;
-}
-
-.brand-label {
-  font-size: var(--fs-xs);
-  letter-spacing: 1.5px;
-  text-transform: uppercase;
-  color: var(--text-3); /* 与 MemoView 等 brand-label 同色阶 */
 }
 
 /* 页头标题：18px · 500 字重（页头范式定型值，与各列表页一致） */
@@ -879,14 +898,6 @@ watch(() => props.app, (newApp) => {
   padding: 0;
 }
 
-.view-empty {
-  padding: 48px 0;
-  text-align: center;
-  color: var(--text-2);
-  font-size: var(--fs-md);
-  line-height: 1.7;
-}
-
 .view-pagination {
   flex-shrink: 0;
   display: flex;
@@ -896,96 +907,6 @@ watch(() => props.app, (newApp) => {
   border-top: 1px solid var(--border);
   font-size: var(--fs-base);
   color: var(--text-2);
-}
-
-/* 弹窗样式 */
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-modal);
-}
-
-.modal-card {
-  background: var(--panel);
-  border-radius: var(--radius-lg);
-  width: 90%;
-  max-width: 600px;
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.modal-header h3 {
-  font-size: var(--fs-lg);
-  color: var(--text);
-}
-
-.modal-close {
-  background: none;
-  border: none;
-  color: var(--text-2);
-  cursor: pointer;
-  font-size: var(--fs-lg);
-}
-
-.modal-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px;
-}
-
-.modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--border);
-}
-
-.btn-cancel {
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  color: var(--text);
-  padding: 8px 16px;
-  cursor: pointer;
-  font-size: var(--fs-md);
-}
-
-.btn-save {
-  background: var(--accent);
-  color: var(--bg);
-  border: none;
-  border-radius: var(--radius-md);
-  padding: 8px 16px;
-  cursor: pointer;
-  font-size: var(--fs-md);
-}
-
-.btn-danger {
-  background: var(--danger);
-  color: #fff;
-  border: none;
-  border-radius: var(--radius-md);
-  padding: 8px 16px;
-  cursor: pointer;
-  font-size: var(--fs-md);
 }
 
 .form-unavailable {
@@ -1001,52 +922,18 @@ watch(() => props.app, (newApp) => {
   align-items: center;
 }
 
-/* AI Action 结果展示弹窗 */
+/* AI Action 结果展示弹窗：宽度覆盖全局 440px 基准（.modal-card 允许使用处覆盖宽高） */
 .ai-action-modal {
-  max-width: 560px;
+  width: 560px;
 }
 
-.ai-action-loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  gap: 12px;
-  color: var(--text-2);
+/* AI 生成中：复用全局 .state-block + .loading-spinner，仅收紧上下留白 */
+.ai-action-state {
+  padding: 32px 0;
 }
 
-.ai-action-loading p {
+.ai-action-state p {
   font-size: var(--fs-base);
-}
-
-.loading-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  margin: 0 3px;
-  animation: dot-bounce 1.4s infinite ease-in-out;
-}
-
-.loading-dot:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.loading-dot:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes dot-bounce {
-  0%, 80%, 100% {
-    transform: scale(0.6);
-    opacity: 0.4;
-  }
-  40% {
-    transform: scale(1);
-    opacity: 1;
-  }
 }
 
 .ai-action-content {

@@ -202,12 +202,17 @@ watch(() => props.rows, () => {
       <tbody>
         <tr v-if="loading">
           <td :colspan="colSpan" class="empty-cell">
-            加载中...
+            <div class="state-block table-state">
+              <div class="loading-spinner"></div>
+            </div>
           </td>
         </tr>
         <tr v-else-if="rows.length === 0">
           <td :colspan="colSpan" class="empty-cell">
-            暂无数据
+            <div class="empty-state table-state">
+              <div class="face">·︿·</div>
+              <div class="title">暂无数据</div>
+            </div>
           </td>
         </tr>
         <template v-else>
@@ -224,7 +229,7 @@ watch(() => props.rows, () => {
             :style="virtualScroll ? { height: actualRowHeight + 'px' } : undefined"
             @click="emit('row-click', row)"
           >
-            <td v-for="field in visibleFields" :key="field.id">
+            <td v-for="field in visibleFields" :key="field.id" :title="formatCell(row[field.id], field)">
               {{ formatCell(row[field.id], field) }}
             </td>
             <td v-if="showActions" class="actions-col" @click.stop>
@@ -258,15 +263,14 @@ watch(() => props.rows, () => {
 </template>
 
 <style scoped>
+/* 常规模式不建立滚动容器，让表头相对外层视图滚动容器吸顶 */
 .widget-table {
   width: 100%;
-  overflow-x: auto;
 }
 
-/* 虚拟滚动模式：启用垂直滚动 */
+/* 虚拟滚动模式：表格自身成为纵向滚动容器 */
 .widget-table.virtual-mode {
-  overflow-y: auto;
-  overflow-x: auto;
+  overflow: auto;
 }
 
 .data-table {
@@ -276,7 +280,11 @@ watch(() => props.rows, () => {
   table-layout: fixed;
 }
 
+/* 表头：吸顶（常规模式相对视图滚动容器 .view-content，虚拟模式相对表格容器）；背景需不透明 */
 .data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   text-align: left;
   padding: 10px 12px;
   color: var(--muted);
@@ -290,13 +298,6 @@ watch(() => props.rows, () => {
 .data-table thead th.actions-col {
   width: auto;
   white-space: nowrap;
-}
-
-/* 虚拟滚动模式：thead 固定 */
-.virtual-mode .data-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
 }
 
 .data-table tbody td {
@@ -329,10 +330,14 @@ watch(() => props.rows, () => {
   background: var(--hover-bg);
 }
 
+/* 空/加载行：内层复用全局 .empty-state / .state-block，单元格自身不再叠加留白 */
 .empty-cell {
-  text-align: center;
-  color: var(--muted);
-  padding: 32px 12px !important;
+  padding: 0 !important;
+}
+
+/* 表内状态块：收紧全局 28/60px 的上下留白，避免空表撑得过高 */
+.table-state {
+  padding: 24px 12px;
 }
 
 /* 填充行单元格 */

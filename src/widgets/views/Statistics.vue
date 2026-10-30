@@ -66,7 +66,8 @@ function formatValue(value: number): string {
  * - 无 groupBy → 输出 1 张全局聚合卡片
  * - 有 groupBy → 按该字段值分组，每组输出 1 张卡片
  *
- * 扁平化为 { config, groupLabel?, value, label, icon, fieldLabel } 数组
+ * 扁平化为 { config, groupLabel?, value, label, icon } 数组；
+ * label 已包含「分组值 · 聚合名」，模板不再额外渲染分组/字段两行
  */
 const cards = computed(() => {
   const result: {
@@ -75,14 +76,12 @@ const cards = computed(() => {
     value: number;
     label: string;
     icon: string;
-    fieldLabel: string;
   }[] = [];
 
   for (const config of props.statistics) {
     const field = props.fields.find(f => f.id === config.fieldId);
     const baseLabel = config.label ?? `${config.aggregator}(${field?.label ?? config.fieldId})`;
     const icon = AGGREGATOR_ICON[config.aggregator] ?? '?';
-    const fieldLabel = field?.label ?? config.fieldId;
 
     if (config.groupBy) {
       // 分组聚合：按 groupBy 字段值分桶，每桶独立聚合
@@ -100,7 +99,6 @@ const cards = computed(() => {
           value: aggregate(groupRows, config),
           label: `${groupValue} · ${baseLabel}`,
           icon,
-          fieldLabel,
         });
       }
     } else {
@@ -110,7 +108,6 @@ const cards = computed(() => {
         value: aggregate(props.rows, config),
         label: baseLabel,
         icon,
-        fieldLabel,
       });
     }
   }
@@ -121,22 +118,23 @@ const cards = computed(() => {
 
 <template>
   <div class="widget-statistics">
-    <div v-if="statistics.length === 0" class="stats-empty">
-      未配置统计项
+    <div v-if="statistics.length === 0" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">未配置统计项</div>
+      <div class="hint">在视图配置中添加统计项后，这里会展示聚合指标</div>
     </div>
     <div v-else class="stats-grid">
       <div
         v-for="(card, idx) in cards"
         :key="card.label + '-' + idx"
-        class="stat-card"
+        class="stat-card card"
         :class="{ 'stat-card-grouped': card.groupLabel }"
       >
         <div class="stat-icon">{{ card.icon }}</div>
         <div class="stat-body">
           <div class="stat-value">{{ formatValue(card.value) }}</div>
+          <!-- 标签本身已含分组值与字段名，不再重复渲染 group/field 两行 -->
           <div class="stat-label" :title="card.label">{{ card.label }}</div>
-          <div v-if="card.groupLabel" class="stat-group">{{ card.groupLabel }}</div>
-          <div class="stat-field">{{ card.fieldLabel }}</div>
         </div>
       </div>
     </div>
@@ -148,33 +146,18 @@ const cards = computed(() => {
   width: 100%;
 }
 
-.stats-empty {
-  padding: 48px;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-md);
-}
-
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 12px;
 }
 
+/* 卡片底座由全局 .card 提供，本地仅留内距与横向排布 */
 .stat-card {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 16px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  transition: border-color 0.15s, transform 0.15s;
-}
-
-.stat-card:hover {
-  border-color: var(--accent);
-  transform: translateY(-1px);
 }
 
 /* 分组卡片左侧加彩色边条区分 */
@@ -216,20 +199,5 @@ const cards = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.stat-group {
-  font-size: var(--fs-sm);
-  color: var(--accent);
-  margin-top: 2px;
-  font-weight: 500;
-}
-
-.stat-field {
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  opacity: 0.7;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 </style>

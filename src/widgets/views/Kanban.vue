@@ -95,14 +95,22 @@ function getTitle(row: Record<string, any>): string {
 
 <template>
   <div class="widget-kanban">
-    <div v-if="loading" class="kanban-empty">加载中...</div>
-    <div v-else-if="!groupFieldDef" class="kanban-empty">
-      分组字段「{{ groupField }}」不存在
+    <div v-if="loading" class="state-block">
+      <div class="loading-spinner"></div>
+      <span>加载中...</span>
     </div>
-    <div v-else-if="columns.length === 0" class="kanban-empty">
-      分组字段未配置选项
+    <div v-else-if="!groupFieldDef" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">分组字段「{{ groupField }}」不存在</div>
     </div>
-    <div v-else-if="rows.length === 0" class="kanban-empty">暂无数据</div>
+    <div v-else-if="columns.length === 0" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">分组字段未配置选项</div>
+    </div>
+    <div v-else-if="rows.length === 0" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">暂无数据</div>
+    </div>
 
     <div v-else class="kanban-board">
       <div
@@ -112,37 +120,39 @@ function getTitle(row: Record<string, any>): string {
       >
         <div class="column-header">
           <span class="column-title">{{ col.label }}</span>
-          <span class="column-count">{{ col.rows.length }}</span>
+          <span class="count-tag">{{ col.rows.length }}</span>
         </div>
 
         <div class="column-body">
           <div
             v-for="row in col.rows"
             :key="row.id"
-            class="kanban-card"
+            class="kanban-card card card-hover"
             @click="emit('row-click', row)"
           >
-            <div class="card-title" :title="getTitle(row)">{{ getTitle(row) }}</div>
-            <div class="card-actions" @click.stop>
-              <button
-                v-for="cap in customActions"
-                :key="cap.capabilityId"
-                class="card-action-btn"
-                type="button"
-                @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
-              >{{ cap.buttonLabel }}</button>
-              <button
-                v-for="act in aiActions"
-                :key="act.id"
-                class="card-action-btn card-action-ai"
-                type="button"
-                @click="emit('ai-action', { actionId: act.id, row })"
-              >{{ act.buttonLabel }}</button>
-              <button
-                class="card-edit-btn"
-                type="button"
-                @click="emit('edit', row)"
-              >编辑</button>
+            <div class="card-row">
+              <div class="card-title" :title="getTitle(row)">{{ getTitle(row) }}</div>
+              <div class="card-actions" @click.stop>
+                <button
+                  v-for="cap in customActions"
+                  :key="cap.capabilityId"
+                  class="card-action-btn"
+                  type="button"
+                  @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
+                >{{ cap.buttonLabel }}</button>
+                <button
+                  v-for="act in aiActions"
+                  :key="act.id"
+                  class="card-action-btn card-action-ai"
+                  type="button"
+                  @click="emit('ai-action', { actionId: act.id, row })"
+                >{{ act.buttonLabel }}</button>
+                <button
+                  class="card-edit-btn"
+                  type="button"
+                  @click="emit('edit', row)"
+                >编辑</button>
+              </div>
             </div>
           </div>
         </div>
@@ -155,13 +165,6 @@ function getTitle(row: Record<string, any>): string {
 .widget-kanban {
   width: 100%;
   height: 100%;
-}
-
-.kanban-empty {
-  padding: 48px;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-md);
 }
 
 .kanban-board {
@@ -196,14 +199,6 @@ function getTitle(row: Record<string, any>): string {
   color: var(--text);
 }
 
-.column-count {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  background: var(--hover-bg);
-  padding: 2px 6px;
-  border-radius: var(--radius-lg);
-}
-
 .column-body {
   flex: 1;
   overflow-y: auto;
@@ -213,22 +208,23 @@ function getTitle(row: Record<string, any>): string {
   gap: 6px;
 }
 
+/* 卡片底座由全局 .card / .card-hover 提供，本地仅留内距与定位 */
 .kanban-card {
   position: relative;
   padding: 8px 10px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.kanban-card:hover {
-  border-color: var(--accent);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+/* 标题与操作同一行：操作位不再单独占一行，消除卡片底部空白 */
+.card-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .card-title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--fs-base);
   color: var(--text);
   overflow: hidden;
@@ -237,9 +233,9 @@ function getTitle(row: Record<string, any>): string {
 }
 
 .card-actions {
+  flex-shrink: 0;
   display: flex;
   gap: 4px;
-  margin-top: 4px;
   opacity: 0;
   transition: opacity 0.15s;
 }

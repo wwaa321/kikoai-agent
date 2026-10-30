@@ -101,45 +101,44 @@ function getSubtitle(row: Record<string, any>): string {
 
 <template>
   <div class="widget-gallery">
-    <div v-if="loading" class="gallery-empty">加载中...</div>
-    <div v-else-if="rows.length === 0" class="gallery-empty">暂无数据</div>
+    <div v-if="loading" class="state-block">
+      <div class="loading-spinner"></div>
+      <span>加载中...</span>
+    </div>
+    <div v-else-if="rows.length === 0" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">暂无数据</div>
+    </div>
 
     <div v-else class="gallery-grid">
       <div
         v-for="row in rows"
         :key="row.id"
-        class="gallery-card"
+        class="gallery-card card card-hover"
         @click="emit('row-click', row)"
       >
-        <div class="card-cover">
-          <img
-            v-if="getCover(row)"
-            :src="getCover(row)"
-            :alt="getTitle(row)"
-            class="cover-img"
-          />
-          <div v-else class="cover-placeholder">
-            <span>🖼️</span>
-          </div>
+        <div v-if="getCover(row)" class="card-cover">
+          <img :src="getCover(row)" :alt="getTitle(row)" class="cover-img" />
+        </div>
 
-          <div class="card-actions" @click.stop>
-            <button class="card-btn" type="button" @click="emit('edit', row)">编辑</button>
-            <button
-              v-for="cap in customActions"
-              :key="cap.capabilityId"
-              class="card-btn card-btn-custom"
-              type="button"
-              @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
-            >{{ cap.buttonLabel }}</button>
-            <button
-              v-for="act in aiActions"
-              :key="act.id"
-              class="card-btn card-btn-ai"
-              type="button"
-              @click="emit('ai-action', { actionId: act.id, row })"
-            >{{ act.buttonLabel }}</button>
-            <button class="card-btn card-btn-danger" type="button" @click="emit('delete', row)">删除</button>
-          </div>
+        <!-- 操作区固定在卡片右上角覆盖显示，无封面时不占额外高度 -->
+        <div class="card-actions" @click.stop>
+          <button class="card-btn" type="button" @click="emit('edit', row)">编辑</button>
+          <button
+            v-for="cap in customActions"
+            :key="cap.capabilityId"
+            class="card-btn card-btn-custom"
+            type="button"
+            @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
+          >{{ cap.buttonLabel }}</button>
+          <button
+            v-for="act in aiActions"
+            :key="act.id"
+            class="card-btn card-btn-ai"
+            type="button"
+            @click="emit('ai-action', { actionId: act.id, row })"
+          >{{ act.buttonLabel }}</button>
+          <button class="card-btn card-btn-danger" type="button" @click="emit('delete', row)">删除</button>
         </div>
 
         <div class="card-body">
@@ -162,30 +161,16 @@ function getSubtitle(row: Record<string, any>): string {
   gap: 16px;
 }
 
-.gallery-empty {
-  padding: 48px;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-md);
-}
-
+/* 卡片底座由全局 .card / .card-hover 提供；本地仅留定位、圆角裁剪与布局 */
 .gallery-card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  position: relative;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
+  transition: border-color 0.15s;
 }
 
-.gallery-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  border-color: var(--accent);
-}
-
+/* 封面：仅有真实封面时才渲染（无封面由 v-if 直接省略，避免 140px 空块） */
 .card-cover {
-  position: relative;
   width: 100%;
   height: 140px;
   background: var(--input-bg);
@@ -198,15 +183,7 @@ function getSubtitle(row: Record<string, any>): string {
   object-fit: cover;
 }
 
-.cover-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  font-size: var(--fs-3xl);
-  opacity: 0.4;
-}
-
+/* 操作区：绝对定位于卡片右上角，不占用文档流高度（卡片需 position:relative） */
 .card-actions {
   position: absolute;
   top: 6px;

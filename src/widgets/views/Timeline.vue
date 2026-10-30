@@ -78,11 +78,18 @@ function getDesc(row: Record<string, any>): string {
 
 <template>
   <div class="widget-timeline">
-    <div v-if="loading" class="timeline-empty">加载中...</div>
-    <div v-else-if="!timeFieldDef" class="timeline-empty">
-      时间字段「{{ timeField }}」不存在
+    <div v-if="loading" class="state-block">
+      <div class="loading-spinner"></div>
+      <span>加载中...</span>
     </div>
-    <div v-else-if="rows.length === 0" class="timeline-empty">暂无数据</div>
+    <div v-else-if="!timeFieldDef" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">时间字段「{{ timeField }}」不存在</div>
+    </div>
+    <div v-else-if="rows.length === 0" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">暂无数据</div>
+    </div>
 
     <div v-else class="timeline-list">
       <div
@@ -115,13 +122,6 @@ function getDesc(row: Record<string, any>): string {
 .widget-timeline {
   width: 100%;
   padding: 16px 0;
-}
-
-.timeline-empty {
-  padding: 48px;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-md);
 }
 
 .timeline-list {
@@ -158,6 +158,7 @@ function getDesc(row: Record<string, any>): string {
   z-index: 1;
 }
 
+/* 竖线：用主题弱描边令牌（--line 在暗色下仅 6% 白，2px 竖线几乎不可见） */
 .marker-line {
   position: absolute;
   top: 16px;
@@ -165,10 +166,11 @@ function getDesc(row: Record<string, any>): string {
   transform: translateX(-50%);
   width: 2px;
   height: calc(100% + 16px);
-  background: var(--line);
+  background: var(--border-soft);
 }
 
 .timeline-content {
+  position: relative;
   flex: 1;
   min-width: 0;
   padding-bottom: 8px;
@@ -194,16 +196,25 @@ function getDesc(row: Record<string, any>): string {
   line-height: 1.5;
 }
 
+/* 编辑钮：定位在时间行右侧，默认隐藏，hover 条目才出现（不占文档流高度、不叠加噪音） */
 .content-edit {
-  margin-top: 6px;
-  padding: 2px 8px;
-  background: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 1px 8px;
+  background: var(--panel);
   border: 1px solid var(--input-border);
   border-radius: var(--radius-xs);
   color: var(--muted);
   font-size: var(--fs-sm);
   cursor: pointer;
-  transition: all 0.15s;
+  opacity: 0;
+  transition: opacity 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.timeline-item:hover .content-edit,
+.content-edit:focus-visible {
+  opacity: 1;
 }
 
 .content-edit:hover {
