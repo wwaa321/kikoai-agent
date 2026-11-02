@@ -612,80 +612,83 @@ onUnmounted(() => {
 
       <!-- 笔记列表 -->
       <div class="notes-list">
-        <div v-if="isLoading" class="state-block">
-          <div class="loading-spinner"></div>
-          <p>加载中...</p>
-        </div>
-
-        <div v-else-if="notes.length === 0" class="empty-state">
-          <div class="face">·︿·</div>
-          <p class="title">暂无笔记</p>
-          <p class="hint">请先在设置中配置知识库目录并扫描笔记</p>
-        </div>
-        
-        <div v-else>
-          <div class="list-header">
-            <label class="checkbox-cell">
-              <input type="checkbox" @change="selectAllNotes" :checked="selectedNotes.size === notes.length" :disabled="isBusy">
-            </label>
-            <span class="title-cell">标题</span>
-            <span class="status-cell">状态</span>
-            <span class="words-cell">字数</span>
-            <span class="date-cell">索引时间</span>
-            <span class="actions-cell">操作</span>
+        <!-- notes-body 为真正的滚动区域：表头吸顶、行内容在内滚动，分页固定在列表外 -->
+        <div class="notes-body">
+          <div v-if="isLoading" class="state-block">
+            <div class="loading-spinner"></div>
+            <p>加载中...</p>
           </div>
 
-          <div
-            v-for="note in notes"
-            :key="note.id"
-            class="note-row"
-            :class="{ selected: selectedNotes.has(note.id) }"
-          >
-            <label class="checkbox-cell">
-              <input
-                type="checkbox"
-                :checked="selectedNotes.has(note.id)"
-                @change="toggleNoteSelection(note.id)"
-                :disabled="isBusy"
-              >
-            </label>
-            <div class="title-cell">
-              <span class="note-title">{{ note.title }}</span>
-              <span class="note-path">{{ note.path }}</span>
+          <div v-else-if="notes.length === 0" class="empty-state">
+            <div class="face">·︿·</div>
+            <p class="title">暂无笔记</p>
+            <p class="hint">请先在设置中配置知识库目录并扫描笔记</p>
+          </div>
+
+          <div v-else>
+            <div class="list-header">
+              <label class="checkbox-cell">
+                <input type="checkbox" @change="selectAllNotes" :checked="selectedNotes.size === notes.length" :disabled="isBusy">
+              </label>
+              <span class="title-cell">标题</span>
+              <span class="status-cell">状态</span>
+              <span class="words-cell">字数</span>
+              <span class="date-cell">索引时间</span>
+              <span class="actions-cell">操作</span>
             </div>
-            <div class="status-cell">
-              <span v-if="note.is_indexed === 1" class="status-pill ok"><i></i>已索引</span>
-              <span v-else-if="note.is_indexed === 2" class="status-pill running">
-                <i class="pulse-dot"></i>索引中
-              </span>
-              <span v-else class="status-pill neutral"><i></i>未索引</span>
-            </div>
-            <div class="words-cell">{{ (note.word_count ?? 0).toLocaleString() }}</div>
-            <div class="date-cell">{{ formatDate(note.indexed_at) }}</div>
-            <div class="actions-cell">
-              <button
-                v-if="note.is_indexed === 1"
-                class="btn-small"
-                @click="viewNoteDetail(note)"
-                :disabled="isBusy"
-              >详情</button>
-              <button
-                v-if="note.is_indexed === 0"
-                class="btn-small primary"
-                @click="indexSingleNote(note)"
-                :disabled="isBusy || singleIndexingId === note.id"
-              >
-                <span v-if="singleIndexingId === note.id" class="btn-loading">
-                  <span class="spinner-mini"></span>索引中
+
+            <div
+              v-for="note in notes"
+              :key="note.id"
+              class="note-row"
+              :class="{ selected: selectedNotes.has(note.id) }"
+            >
+              <label class="checkbox-cell">
+                <input
+                  type="checkbox"
+                  :checked="selectedNotes.has(note.id)"
+                  @change="toggleNoteSelection(note.id)"
+                  :disabled="isBusy"
+                >
+              </label>
+              <div class="title-cell">
+                <span class="note-title">{{ note.title }}</span>
+                <span class="note-path">{{ note.path }}</span>
+              </div>
+              <div class="status-cell">
+                <span v-if="note.is_indexed === 1" class="status-pill ok"><i></i>已索引</span>
+                <span v-else-if="note.is_indexed === 2" class="status-pill running">
+                  <i class="pulse-dot"></i>索引中
                 </span>
-                <span v-else>索引</span>
-              </button>
-              <button
-                v-if="note.is_indexed === 1"
-                class="btn-small"
-                @click="removeFromIndex(note)"
-                :disabled="isBusy"
-              >移除</button>
+                <span v-else class="status-pill neutral"><i></i>未索引</span>
+              </div>
+              <div class="words-cell">{{ (note.word_count ?? 0).toLocaleString() }}</div>
+              <div class="date-cell">{{ formatDate(note.indexed_at) }}</div>
+              <div class="actions-cell">
+                <button
+                  v-if="note.is_indexed === 1"
+                  class="btn-small"
+                  @click="viewNoteDetail(note)"
+                  :disabled="isBusy"
+                >详情</button>
+                <button
+                  v-if="note.is_indexed === 0"
+                  class="btn-small primary"
+                  @click="indexSingleNote(note)"
+                  :disabled="isBusy || singleIndexingId === note.id"
+                >
+                  <span v-if="singleIndexingId === note.id" class="btn-loading">
+                    <span class="spinner-mini"></span>索引中
+                  </span>
+                  <span v-else>索引</span>
+                </button>
+                <button
+                  v-if="note.is_indexed === 1"
+                  class="btn-small"
+                  @click="removeFromIndex(note)"
+                  :disabled="isBusy"
+                >移除</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1155,16 +1158,29 @@ onUnmounted(() => {
   transform: translateX(-50%) translateY(16px);
 }
 
+/* 列表容器：纵向 flex，滚动交给内部的 .notes-body，
+   分页作为固定尾部（不随滚动移动） */
 .notes-list {
   flex: 1;
-  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   background: var(--panel);
 }
 
+.notes-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* 加载/空状态挂全局 .state-block / .empty-state */
 
+/* 表头吸附在列表滚动容器顶部，避免随笔记行一起滚走
+   （background 必须为不透明色，否则滚动时下方行内容会透出来） */
 .list-header {
   display: flex;
   align-items: center;
@@ -1175,6 +1191,9 @@ onUnmounted(() => {
   color: var(--text-3);
   font-weight: 500;
   letter-spacing: 0.5px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 
 /* 表头列头统一表头语言：words-cell/date-cell 的数据行字体特化
@@ -1299,13 +1318,16 @@ onUnmounted(() => {
   color: var(--accent);
 }
 
+/* 分页作为列表固定尾部：不参与 .notes-body 滚动，始终可见 */
 .pagination {
+  flex: none;
   display: flex;
   justify-content: center;
   align-items: center;
   gap: 16px;
   padding: 16px;
   border-top: 1px solid var(--border);
+  background: var(--panel);
 }
 
 .pagination button {
