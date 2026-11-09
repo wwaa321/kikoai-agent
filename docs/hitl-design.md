@@ -488,7 +488,83 @@ const isInputDisabled = computed(() => isLoading.value && !isWaitingHITL.value);
 
 ---
 
-## 七、总结
+## 七、审批体验优化：会话级自动确认开关
+
+> 本节只解决 confirm 型 HITL 的频繁打断，不引入授权分级、持久规则、授权列表或设置页。
+
+### 7.1 方案
+
+在对话输入区增加一个开关「自动确认」：
+
+- 默认关闭，仅对当前会话生效；不同会话互不影响，应用重启后重置为关闭。
+- 用户随时开关，关闭后下一次工具调用立即恢复确认面板。
+- 开关本身就是授权状态和撤销入口，不再额外提供授权列表、chip 或设置页。
+- 仅覆盖 `type === 'confirm'` 的 HITL；`input` / `select` 型（信息收集、选项选择）不受影响。
+- `delete_note` 作为唯一例外始终确认：删除不可撤销，避免一键自动确认误删。这是一条硬编码判断，
+  不构成风险分级体系。
+
+### 7.2 主进程改动
+
+开关状态由渲染进程按会话保存在内存中，随 `llm-chat-stream` 请求作为 `autoConfirm` 参数传入。
+主进程不额外维护状态，避免新会话 id 尚未分配时的同步问题。
+
+在 `llm.ts` 的 `x-hitl` 分支中，发送请求前判断：
+
+```typescript
+const autoConfirmHitl =
+  actualHitlType === HITLType.CONFIRM &&
+  autoConfirm === true &&
+  toolName !== 'delete_note';
+
+if (autoConfirmHitl) {
+  // 自动通过：只记录一条状态，不进入 waitForHITLResponse
+  sender.send('agent-status', {
+    type: 'hitl_auto_approved',
+    step: i + 1,
+    tool: toolName,
+    hitl: hitlRequest,
+  } as any);
+} else {
+  // 原有逻辑：发送 hitl_request 并等待用户响应
+}
+```
+
+自动通过不修改工具参数，也不影响拒绝、超时、结果回喂等既有分支。
+
+### 7.3 前端改动
+
+- 输入区加一个开关，文案「自动确认」，tooltip 说明「当前会话内跳过确认面板，删除笔记除外」。
+- 开关状态由前端按会话保存在内存 `Map` 中，通过 `chatStream` 的 `autoConfirm` 参数随请求下发；
+  切换会话时恢复对应状态（未记录则默认关闭）。
+- Agent 步骤面板对 `hitl_auto_approved` 显示一条轻量记录，例如「已自动确认 editnote」，
+  不提供撤销按钮——开关就在输入区。
+- 开关开启时在输入区有明确视觉状态，用户不会忘记它仍在生效。
+
+### 7.4 MCP 写操作：移除逐次确认
+
+现有 `mcp-tool-adapter.ts` 对写操作工具挂 `x-hitl: confirm`，该限制移除：
+
+- 保留 `isWriteOperation` 判定，继续用于工具清单的「写操作」徽标与工具级启用/禁用。
+- 是否允许某工具修改数据由工具开关控制；添加 MCP 服务器本身即是一次信任表态。
+- 逐次确认缺少上下文语义，用户难以判断操作含义，属于仪式性摩擦。
+
+### 7.5 明确不做
+
+- 不做「仅本次 / 本轮运行 / 本会话 / 始终」作用域分级
+- 不做持久授权规则、授权记录表、授权列表
+- 不做设置页「自动审批」区块
+- 不做常驻授权 chip、到期时间、按工具或按服务器授权
+
+### 7.6 验收标准
+
+1. 开启「自动确认」后，当前会话内除 `delete_note` 外的 confirm 型 HITL
+   （`editnote` / `write_note` / `move_note` 等）后续调用不再弹面板；关闭后下一次立即恢复。
+2. `delete_note` 不受开关影响，始终弹面板。
+3. `input` / `select` 型 HITL 始终弹面板。
+4. 新会话默认关闭；切换会话状态互不影响；应用重启后重置为关闭。
+5. MCP 写操作不再弹确认，工具清单仍显示「写操作」徽标，工具级禁用仍然有效。
+
+## 八、总结
 
 现有架构**适合完成 HITL 开发**，核心改造点集中在：
 

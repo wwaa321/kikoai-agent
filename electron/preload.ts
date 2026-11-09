@@ -30,8 +30,8 @@ contextBridge.exposeInMainWorld('electron', {
     query: (sql: string, params?: any[]) => ipcRenderer.invoke('db-query', sql, params),
   },
   llm: {
-    chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean, conversationId?: string) =>
-      ipcRenderer.invoke('llm-chat-stream', { providerId, messages, model, agentMode, conversationId }),
+    chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean, conversationId?: string, autoConfirm?: boolean) =>
+      ipcRenderer.invoke('llm-chat-stream', { providerId, messages, model, agentMode, conversationId, autoConfirm }),
     onChunk: (callback: (chunk: string) => void) => 
       ipcRenderer.on('llm-chunk', (_event, chunk) => callback(chunk)),
     onDone: (callback: () => void) =>

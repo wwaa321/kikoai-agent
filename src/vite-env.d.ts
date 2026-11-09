@@ -2,7 +2,7 @@ export {};
 
 // Agent 步骤状态类型
 interface AgentStepStatus {
-  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'reasoning' | 'reasoning_delta';
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'hitl_auto_approved' | 'reasoning' | 'reasoning_delta';
   step: number;
   tool?: string;
   args?: string;
@@ -123,7 +123,7 @@ declare global {
         query: (sql: string, params?: any[]) => Promise<any>;
       };
       llm: {
-        chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean, conversationId?: string) => Promise<{ success: boolean; error?: string }>;
+        chatStream: (providerId: string, messages: any[], model?: string, agentMode?: boolean, conversationId?: string, autoConfirm?: boolean) => Promise<{ success: boolean; error?: string }>;
         onChunk: (callback: (chunk: string) => void) => void;
         onDone: (callback: () => void) => void;
         onAgentStatus: (callback: (status: AgentStepStatus) => void) => void;

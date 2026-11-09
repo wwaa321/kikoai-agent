@@ -204,13 +204,9 @@ export function adaptTools(serverName: string, tools: McpRawTool[], callFn: McpC
       },
     };
 
-    // D12：写操作挂声明式 HITL 确认，执行前弹面板由用户放行
-    if (isWriteOperationTool(tool)) {
-      definition.function['x-hitl'] = {
-        type: 'confirm',
-        message: `即将通过 MCP 服务器「${serverName}」执行写操作「${tool.name}」，该操作可能修改外部服务的数据。确认执行吗？`,
-      };
-    }
+    // D12：写操作判定仅用于工具清单的「写操作」徽标与工具级启用/禁用，
+    // 不再挂 x-hitl 逐次确认——添加服务器本身即信任表态，写工具可单独关闭。
+    // isWriteOperationTool 仍需在 buildDiscoveredTools 中标记 isWriteOperation。
 
     result.push({ definition, execute });
   }

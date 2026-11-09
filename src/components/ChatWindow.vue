@@ -217,7 +217,7 @@ interface Attachment {
 
 // Agent 步骤展示类型（与全局 AgentStepStatus 保持一致）
 interface AgentStepDisplay {
-  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'reasoning' | 'reasoning_delta';
+  type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'hitl_auto_approved' | 'reasoning' | 'reasoning_delta';
   step: number;
   tool?: string;
   args?: string;
@@ -829,6 +829,22 @@ function mcpStatusText(s: McpServerItem): string {
 const hitlRequest = ref<HITLRequest | null>(null);
 const hitlInputValue = ref('');
 const hitlSelectedOption = ref('');
+
+// ★ 会话级「自动确认」开关：仅存内存，切换会话各自独立，应用重启后重置为关闭
+const autoConfirmEnabled = ref(false);
+const autoConfirmBySession = new Map<string, boolean>();
+/** 新会话尚未分配 id 时使用 draft 键，创建会话后再把选择迁移过去 */
+const autoConfirmKey = computed(() => props.sessionId ?? '__draft__');
+
+function toggleAutoConfirm() {
+  autoConfirmEnabled.value = !autoConfirmEnabled.value;
+  autoConfirmBySession.set(autoConfirmKey.value, autoConfirmEnabled.value);
+}
+
+// 切换会话时恢复该会话的开关状态（没有记录则默认关闭）
+watch(() => props.sessionId, (id) => {
+  autoConfirmEnabled.value = autoConfirmBySession.get(id ?? '__draft__') ?? false;
+}, { immediate: true });
 
 /** 是否正在等待 HITL 用户响应 */
 const isWaitingHITL = computed(() => hitlRequest.value !== null);
@@ -1701,6 +1717,18 @@ onMounted(() => {
       return;
     }
 
+    // ★ 自动确认通过：跳过等待，仅记录步骤并继续；执行仍在进行，重置安全超时
+    if (status.type === 'hitl_auto_approved') {
+      resetSafetyTimer();
+      currentAgentSteps.value.push(status);
+      const lastMsg = messages.value[messages.value.length - 1];
+      if (lastMsg && lastMsg.role === 'assistant') {
+        lastMsg.agentSteps = [...currentAgentSteps.value];
+      }
+      scrollToBottom();
+      return;
+    }
+
     // ★ 处理 HITL 响应完成：记录步骤
     if (status.type === 'hitl_response') {
       currentAgentSteps.value.push(status);
@@ -2059,7 +2087,7 @@ async function executeQuickCommand(command: QuickCommand, rawInput: string) {
     // 使用流式 API 发送渲染后的 prompt
     const apiMessages = [{ role: 'user', content: renderedPrompt }];
     // T1.6a：传会话 ID 供主进程做 MCP 挂载过滤（快捷指令在无会话场景下为 null → 全量，不劣于现状）
-    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, props.sessionId ?? undefined);
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, props.sessionId ?? undefined, autoConfirmEnabled.value);
 
     if (!result.success) {
       messages.value.pop();
@@ -2125,7 +2153,7 @@ async function submitCommandForm() {
     // 使用流式 API 发送渲染后的 prompt
     const apiMessages = [{ role: 'user', content: renderedPrompt }];
     // T1.6a：传会话 ID 供主进程做 MCP 挂载过滤（快捷指令在无会话场景下为 null → 全量，不劣于现状）
-    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, props.sessionId ?? undefined);
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, props.sessionId ?? undefined, autoConfirmEnabled.value);
 
     if (!result.success) {
       messages.value.pop();
@@ -2185,6 +2213,8 @@ async function sendMessage() {
       currentId = session.id;
       generatingSessionId.value = currentId;
       createdNewSession = true;
+      // 新会话接管 draft 期间的自动确认选择，避免用户首次发送时设置丢失
+      autoConfirmBySession.set(session.id, autoConfirmEnabled.value);
       emit('session-created', session.id);
     } catch (err: any) {
       console.error(err);
@@ -2357,7 +2387,7 @@ async function sendMessage() {
 
     // Start streaming (using default active provider)
     // T1.6a：传 currentId（此刻必已创建会话）供主进程做 MCP 挂载过滤
-    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, currentId);
+    const result = await window.electron.llm.chatStream('default', apiMessages, currentModel.value, true, currentId, autoConfirmEnabled.value);
 
     if (!result.success) {
       messages.value.pop();
@@ -2533,6 +2563,8 @@ function getAgentProgressText(): string {
       return `等待用户确认: ${getToolDisplayName(lastStep.tool || '')}`;
     case 'hitl_response':
       return `用户已响应 ${getToolDisplayName(lastStep.tool || '')}`;
+    case 'hitl_auto_approved':
+      return `已自动确认 ${getToolDisplayName(lastStep.tool || '')}`;
     case 'reasoning':
       return `推理思考中 (Step ${lastStep.step})...`;
     case 'content':
@@ -2966,6 +2998,23 @@ function toggleAgentSteps(msg: Message) {
           <!-- kbd 快捷提示（规范 5.3 键帽语言） -->
           <span class="composer-hint"><kbd>/</kbd> 快捷指令 · <kbd>#</kbd> 引用笔记</span>
           <div class="composer-right">
+            <!-- 会话级自动确认开关：仅跳过 confirm 型 HITL，删除笔记始终人工确认 -->
+            <button
+              class="auto-confirm-toggle"
+              :class="{ active: autoConfirmEnabled }"
+              :disabled="isLoading"
+              :aria-pressed="autoConfirmEnabled"
+              :title="autoConfirmEnabled
+                ? '当前会话已开启自动确认（删除笔记除外），点击关闭'
+                : '当前会话内跳过工具确认面板（删除笔记除外）'"
+              @click="toggleAutoConfirm"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z" />
+                <path d="M9 12l2 2 4-4" />
+              </svg>
+              <span>自动确认</span>
+            </button>
             <!-- 上下文容量指示器（T7-5）：默认只呈现环形进度，不显示数字以减少上下文焦虑；
                  用量/口径/峰值仅在悬浮或键盘聚焦时通过说明气泡展示 -->
             <div
@@ -4675,6 +4724,40 @@ function toggleAgentSteps(msg: Message) {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+/* 会话级自动确认开关：24px 胶囊，激活时用强调色描边，保持克制 */
+.auto-confirm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.auto-confirm-toggle:hover:not(:disabled) {
+  color: var(--text-2);
+  background: var(--border-soft);
+}
+
+.auto-confirm-toggle.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(0, 0, 0, 0.03));
+}
+
+.auto-confirm-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* 字数统计：mono 数字，min-width 防止位数增长时发送键位移 */

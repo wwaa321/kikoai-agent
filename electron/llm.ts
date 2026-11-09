@@ -403,7 +403,7 @@ export class LLMService {
     });
 
     // 流式聊天（支持普通模式和 Agent 模式）
-    ipcMain.handle('llm-chat-stream', async (event, { providerId, messages, model, agentMode, conversationId }) => {
+    ipcMain.handle('llm-chat-stream', async (event, { providerId, messages, model, agentMode, conversationId, autoConfirm }) => {
       // 为本次请求创建 AbortController，支持用户中断
       currentAbortController = new AbortController();
       const abortSignal = currentAbortController.signal;
@@ -475,7 +475,7 @@ export class LLMService {
 
         if (agentMode) {
           // Agent 模式：使用自研 Agent Loop（conversationId 用于 T1.6a 会话级 MCP 挂载过滤）
-          await this.runAgentLoop(client, finalModel || 'gpt-4o-mini', finalMessages, settings, event.sender, abortSignal, conversationId);
+          await this.runAgentLoop(client, finalModel || 'gpt-4o-mini', finalMessages, settings, event.sender, abortSignal, conversationId, autoConfirm);
           return { success: true };
         } else {
           // 普通模式：直接流式输出
@@ -706,7 +706,9 @@ export class LLMService {
     settings: { temperature?: number; max_tokens?: number },
     sender: Electron.WebContents,
     abortSignal: AbortSignal,
-    conversationId?: string
+    conversationId?: string,
+    /** 会话级「自动确认」开关：仅跳过 confirm 型 HITL，默认关闭 */
+    autoConfirm?: boolean
   ): Promise<void> {
     // 构建工具定义列表（OpenAI 标准 tools 格式）；
     // T1.6a：传入 conversationId 时按会话级挂载列表过滤 MCP 工具
@@ -1081,48 +1083,67 @@ export class LLMService {
             details: resolveHITLDetails(hitlDecl.details, args),
           };
 
-          // 通知前端：展示 HITL 交互请求
-          sender.send('agent-status', {
-            type: 'hitl_request',
-            step: i + 1,
-            tool: toolName,
-            hitl: hitlRequest,
-          } as any);
-          console.log(`[HITL] Declaration HITL triggered for tool ${toolName}, waiting for user response...`);
+          // ★ 自动确认（会话级开关）：confirm 型请求可按需跳过等待
+          // - 仅影响 CONFIRM；INPUT / SELECT 必须由用户填写，不能自动放行
+          // - delete_note 例外：删除不可撤销，始终人工确认
+          const autoConfirmHitl =
+            actualHitlType === HITLType.CONFIRM &&
+            autoConfirm === true &&
+            toolName !== 'delete_note';
 
-          // 暂停 Agent Loop，等待用户响应
-          const userResponse = await waitForHITLResponse(hitlId, abortSignal, hitlDecl.timeout);
-
-          // 通知前端：HITL 交互完成
-          sender.send('agent-status', {
-            type: 'hitl_response',
-            step: i + 1,
-            tool: toolName,
-            approved: userResponse.approved,
-            value: userResponse.value,
-          } as any);
-
-          if (!userResponse.approved) {
-            // 用户拒绝 → 将拒绝信息作为工具结果返回给 LLM，不执行工具
-            const rejectResult = `用户拒绝了此操作: ${hitlMessage}`;
-            console.log(`[HITL] User rejected: ${toolName}`);
+          if (autoConfirmHitl) {
+            // 自动通过：只发送一条可审计状态，不进入 waitForHITLResponse
             sender.send('agent-status', {
-              type: 'tool_result',
+              type: 'hitl_auto_approved',
               step: i + 1,
               tool: toolName,
-              result: rejectResult.substring(0, 300),
-            });
-            messages.push({ role: 'tool', tool_call_id: call.id, content: rejectResult });
-            continue;
-          }
+              hitl: hitlRequest,
+            } as any);
+            console.log(`[HITL] Auto-approved by session switch: ${toolName}`);
+          } else {
+            // 通知前端：展示 HITL 交互请求
+            sender.send('agent-status', {
+              type: 'hitl_request',
+              step: i + 1,
+              tool: toolName,
+              hitl: hitlRequest,
+            } as any);
+            console.log(`[HITL] Declaration HITL triggered for tool ${toolName}, waiting for user response...`);
 
-          // 用户确认 → 将用户输入/选择附加到工具参数中，继续执行
-          if (userResponse.value && actualHitlType === HITLType.INPUT) {
-            args._hitl_input = userResponse.value;
-          } else if (userResponse.value && actualHitlType === HITLType.SELECT) {
-            args._hitl_selection = userResponse.value;
+            // 暂停 Agent Loop，等待用户响应
+            const userResponse = await waitForHITLResponse(hitlId, abortSignal, hitlDecl.timeout);
+
+            // 通知前端：HITL 交互完成
+            sender.send('agent-status', {
+              type: 'hitl_response',
+              step: i + 1,
+              tool: toolName,
+              approved: userResponse.approved,
+              value: userResponse.value,
+            } as any);
+
+            if (!userResponse.approved) {
+              // 用户拒绝 → 将拒绝信息作为工具结果返回给 LLM，不执行工具
+              const rejectResult = `用户拒绝了此操作: ${hitlMessage}`;
+              console.log(`[HITL] User rejected: ${toolName}`);
+              sender.send('agent-status', {
+                type: 'tool_result',
+                step: i + 1,
+                tool: toolName,
+                result: rejectResult.substring(0, 300),
+              });
+              messages.push({ role: 'tool', tool_call_id: call.id, content: rejectResult });
+              continue;
+            }
+
+            // 用户确认 → 将用户输入/选择附加到工具参数中，继续执行
+            if (userResponse.value && actualHitlType === HITLType.INPUT) {
+              args._hitl_input = userResponse.value;
+            } else if (userResponse.value && actualHitlType === HITLType.SELECT) {
+              args._hitl_selection = userResponse.value;
+            }
+            console.log(`[HITL] User approved: ${toolName}${userResponse.value ? ', value: ' + userResponse.value : ''}`);
           }
-          console.log(`[HITL] User approved: ${toolName}${userResponse.value ? ', value: ' + userResponse.value : ''}`);
         }
 
         // 查找并执行工具
