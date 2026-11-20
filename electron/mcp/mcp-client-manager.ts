@@ -44,6 +44,11 @@ import {
 import {
   adaptTools,
   buildDiscoveredTools,
+  buildResourceVirtualTools,
+  serializeResourceListText,
+  serializeReadResourceContents,
+  RESOURCE_LIST_TOOL_NAME,
+  RESOURCE_READ_TOOL_NAME,
   McpRawTool,
   McpCallResult,
   McpCallToolFn,
@@ -87,6 +92,8 @@ interface ManagedServer {
   status: McpConnectionStatus;
   lastError: string | null;
   rawTools: McpRawTool[];           // 最近一次 tools/list 原始结果
+  /** 资源虚拟工具（MCP Resources → list_resources / read_resource），无资源能力时为空 */
+  virtualTools: McpRawTool[];
   discovered: McpDiscoveredTool[];  // 融合开关状态后的工具清单（UI/注销用）
   /** 已实际注册到 dynamicToolRegistry 的注册名集合（注销依据，避免依赖 discovered 快照） */
   registeredNames: Set<string>;
@@ -122,6 +129,7 @@ function ensureManaged(config: McpServerConfig): ManagedServer {
       status: 'disconnected',
       lastError: null,
       rawTools: [],
+      virtualTools: [],
       discovered: [],
       registeredNames: new Set(),
       connecting: null,
@@ -271,12 +279,75 @@ async function listAllTools(client: Client): Promise<McpRawTool[]> {
 }
 
 /** 构造工具调用桥接函数（闭包捕获该服务器的会话，供 adapter 的 execute 使用） */
+/**
+ * 合并「服务器真实工具 + 资源虚拟工具」
+ *
+ * 虚拟工具统一排在真实工具之后；buildVirtualResourceTools 已过滤同名真实工具，
+ * 因此不存在"虚拟工具覆盖真实工具"的路由风险。
+ */
+function allRawTools(managed: ManagedServer): McpRawTool[] {
+  return managed.virtualTools.length > 0
+    ? [...managed.rawTools, ...managed.virtualTools]
+    : managed.rawTools;
+}
+
+/**
+ * 计算资源虚拟工具（MCP Resources 支持）
+ *
+ * 仅当服务器在 initialize 中声明 resources 能力时提供；
+ * 真实工具已占用 list_resources / read_resource 名称时跳过虚拟工具，避免同名冲突。
+ */
+function buildVirtualResourceTools(client: Client, rawTools: McpRawTool[]): McpRawTool[] {
+  const capabilities = client.getServerCapabilities();
+  if (!capabilities?.resources) return [];
+  const realNames = new Set(rawTools.map(t => t.name));
+  return buildResourceVirtualTools().filter(t => !realNames.has(t.name));
+}
+
+/**
+ * 资源虚拟工具调用：list_resources → resources/list + resources/templates/list
+ *
+ * 模板列表是可选能力：部分服务器未实现该方法会报错，此时忽略模板、仍返回资源列表。
+ */
+async function callListResources(client: Client): Promise<McpCallResult> {
+  // SDK 1.32 的 resources 方法不支持 RequestOptions，走协议默认超时（60s）
+  const listResult = await client.listResources();
+  let templates: Array<{ uriTemplate?: string; name?: string; description?: string; mimeType?: string }> = [];
+  try {
+    const templateResult = await client.listResourceTemplates();
+    templates = templateResult.resourceTemplates ?? [];
+  } catch (err) {
+    console.warn('[MCP] 获取资源模板失败（不影响资源列表）:', err instanceof Error ? err.message : err);
+  }
+  return {
+    content: [
+      { type: 'text', text: serializeResourceListText(listResult.resources ?? [], templates) },
+    ],
+  };
+}
+
+/** 资源虚拟工具调用：read_resource → resources/read（uri 必填） */
+async function callReadResource(
+  client: Client,
+  args: Record<string, unknown> | undefined
+): Promise<McpCallResult> {
+  const uri = typeof args?.uri === 'string' ? args.uri.trim() : '';
+  if (!uri) throw new Error('read_resource 需要非空字符串参数 uri');
+  const result = await client.readResource({ uri });
+  return {
+    content: [{ type: 'text', text: serializeReadResourceContents(result.contents ?? []) }],
+  };
+}
+
 function buildCallFn(managed: ManagedServer): McpCallToolFn {
   return async (toolName, args) => {
     const client = managed.client;
     if (!client) {
       throw new Error(`服务器「${managed.config.name}」当前未连接，无法调用工具`);
     }
+    // 资源虚拟工具走 resources/* 协议，而不是 tools/call
+    if (toolName === RESOURCE_LIST_TOOL_NAME) return callListResources(client);
+    if (toolName === RESOURCE_READ_TOOL_NAME) return callReadResource(client, args);
     // resultSchema 省略走默认 CallToolResultSchema；timeout 略小于外部 60s 兜底
     const result = await client.callTool(
       { name: toolName, arguments: args },
@@ -300,7 +371,7 @@ async function refreshDiscovered(managed: ManagedServer, gen: number = managed.g
   managed.discovered = buildDiscoveredTools(
     managed.config.id,
     managed.config.name,
-    managed.rawTools,
+    allRawTools(managed),
     overrides
   );
   return true;
@@ -319,7 +390,8 @@ async function registerServerTools(managed: ManagedServer, gen: number = managed
   if (!managed.config.enabled) return; // 服务器级开关关闭时不注册
   const overrides = await getMcpToolOverrides(requireDb(), managed.config.id);
   if (managed.generation !== gen) return; // 读库期间被断开/重连取代：不得注册
-  const enabledRawTools = managed.rawTools.filter(t => overrides[t.name] !== false);
+  // 虚拟资源工具与真实工具一同受工具级开关控制
+  const enabledRawTools = allRawTools(managed).filter(t => overrides[t.name] !== false);
   const agentTools = adaptTools(managed.config.name, enabledRawTools, buildCallFn(managed));
   for (const tool of agentTools) {
     const name = tool.definition.function.name;
@@ -433,6 +505,7 @@ async function doConnect(managed: ManagedServer, gen: number): Promise<McpTestRe
     // 意外断开：注销工具、清空工具清单、状态落 disconnected
     unregisterServerTools(managed);
     managed.rawTools = [];
+    managed.virtualTools = [];
     managed.discovered = [];
     managed.client = null;
     managed.transport = null;
@@ -492,10 +565,12 @@ async function doConnect(managed: ManagedServer, gen: number): Promise<McpTestRe
   }
 
   managed.rawTools = rawTools;
+  // 服务器声明 resources 能力时，追加两个只读虚拟工具（MCP Resources 支持）
+  managed.virtualTools = buildVirtualResourceTools(client, rawTools);
 
   // 修剪失效的工具开关行（§4.2 增量同步），刷新清单后按开关注册
   try {
-    await pruneMcpToolOverrides(database, managed.config.id, managed.rawTools.map(t => t.name));
+    await pruneMcpToolOverrides(database, managed.config.id, allRawTools(managed).map(t => t.name));
   } catch (err) {
     console.warn('[MCP] 工具开关修剪失败（不阻断连接）:', err);
   }
@@ -587,6 +662,7 @@ async function teardown(managed: ManagedServer): Promise<void> {
   unregisterServerTools(managed);
   await safeClose(managed);
   managed.rawTools = [];
+  managed.virtualTools = [];
   managed.discovered = [];
 }
 

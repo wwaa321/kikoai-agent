@@ -31,6 +31,7 @@
 | M-13 | P2 | `lastError` 不读库，重启后历史错误丢失 | `mcp-client-manager.ts`、`mcp-db.ts` | ✅ |
 | M-14 | P2 | 加密密钥强度需如实定位（文档/注释） | `communication-service.ts` 注释 | ✅ |
 | M-15 | P2 | 类型双份定义已发生漂移 | `vite-env.d.ts`、`src/mcp-types.ts`、`mcp-contract-check.ts` | ✅ |
+| M-16 | P2 | 不支持 MCP Resources（只读资源对 Agent 不可见） | `mcp-tool-adapter.ts`、`mcp-client-manager.ts` | ✅ |
 
 ## 3. 详细修复项
 
@@ -363,6 +364,29 @@
 
 **落地实现（2026-11-20）**：渲染侧 MCP 类型从 `vite-env.d.ts` 抽出为 `src/mcp-types.ts`（单一来源）；`vite-env.d.ts` 改为 `import type` 引用，仅保留 `window.electron.mcp` 签名；新增 `src/mcp-contract-check.ts`，用严格类型相等断言把渲染侧与 `electron/mcp/mcp-types.ts` 逐项锁死，任一字段漂移都会让 `vue-tsc` 失败。
 
+### M-16 [P2] 支持 MCP Resources（虚拟工具方案）
+
+**问题**：模块只接入了 `tools/list` 与 `tools/call`，服务器声明的只读资源（文件、日志、DB schema、知识条目）完全不可见；只暴露 resources 的服务器会显示「0 个工具」，价值被浪费。
+
+**修复方案（虚拟工具，最小可行）**：
+- 服务器 capabilities 含 `resources` 时，追加两个只读虚拟工具：
+  - `mcp_<server>_list_resources`：聚合 `resources/list` 与 `resources/templates/list`
+  - `mcp_<server>_read_resource`：按 `uri` 调 `resources/read`
+- 虚拟工具进入 `discovered` 清单，与真实工具一样受服务器级/工具级开关控制
+- 与真实工具同名时真实工具优先，不注册虚拟工具，避免调用被错误路由
+- 文本内容直接返回；blob 只返回类型与长度摘要；最终结果复用 M-09 截断
+- 不新增 UI / 数据表 / IPC
+
+**证据位置**：`mcp-tool-adapter.ts`（工具定义与序列化）、`mcp-client-manager.ts`（能力检测、调用路由、工具清单合并）
+
+**验收标准**：
+- `- [x]` 声明 resources 的服务器出现两个虚拟工具，`toolCount` 同步增加
+- `- [x]` `list_resources` 能同时展示静态资源与 URI 模板（模板接口失败时降级为仅资源）
+- `- [x]` `read_resource` 能读文本资源；非法/空 uri 返回明确错误
+- `- [ ]` 运行时确认（需用真实 resources 服务器验证）
+
+**落地实现（2026-11-20）**：`mcp-tool-adapter.ts` 新增 `buildResourceVirtualTools` / `serializeResourceListText` / `serializeReadResourceContents` 及虚拟工具名常量；`mcp-client-manager.ts` 新增 `ManagedServer.virtualTools`、能力检测 `buildVirtualResourceTools`、合并视图 `allRawTools`、调用路由 `callListResources` / `callReadResource`；工具修剪、清单刷新、注册过滤均改用合并视图，生命周期清理同步覆盖虚拟工具。
+
 ---
 
 ## 4. 修复批次建议
@@ -390,6 +414,7 @@
 - [ ] 会话级挂载：勾选 → 发消息生效 → 切走再切回勾选态恢复
 - [ ] 删除服务器后无残留 `mcp_tool_overrides` 行
 - [ ] 断网/杀子进程模拟意外断开，状态与工具列表正确回收
+- [ ] 声明 `resources` 的服务器（如 filesystem）出现 `list_resources` / `read_resource`，且能列出并读取资源
 
 ## 6. 进度更新记录
 
@@ -401,3 +426,4 @@
 | 2026-11-20 | KIKO | M-01、M-04 完成实现（保存响应改安全摘要、禁用服务器测试后回收连接），Electron + Vue 双侧类型检查通过；批次一代码改造全部完成，等待运行时回归 |
 | 2026-11-20 | KIKO | 批次二 M-05 ~ M-09 完成实现（命名规范化统一、enabled 三态、删除事务、camelCase 分词、工具结果 100k 字符头尾截断），双侧类型检查通过 |
 | 2026-11-20 | KIKO | 批次三 M-10 ~ M-15 完成实现（导入限流并发+进度、挂载失败回滚提示、IPC 结构校验、运行态读库回退、加密注释定位、渲染类型单一来源+契约校验），双侧类型检查通过；全部代码改造完成，运行时回归待执行 |
+| 2026-11-20 | KIKO | 新增 M-16：按虚拟工具方案支持 MCP Resources（list_resources / read_resource），Electron 类型检查通过；真实 resources 服务器运行时验证待执行 |

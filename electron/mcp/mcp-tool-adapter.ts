@@ -111,6 +111,131 @@ export function buildNamespacedName(serverName: string, toolName: string): strin
   return `${full.slice(0, MAX_TOOL_NAME_LENGTH - hash.length - 1)}_${hash}`;
 }
 
+// ========== 资源虚拟工具（MCP Resources 支持） ==========
+
+/**
+ * 资源虚拟工具名（服务器原始工具名，经 adaptTools 后自动带 mcp_<server>_ 前缀）
+ *
+ * 设计取舍：不新增 UI 与数据表，而是把 Resources 包装成模型可调用的两个只读工具，
+ * 让 Agent 在需要只读资料（文件、日志、数据集）时能自行发现与读取。
+ * 与服务器真实工具同名时真实工具优先（manager 侧过滤），避免调用被错误路由。
+ */
+export const RESOURCE_LIST_TOOL_NAME = 'list_resources';
+export const RESOURCE_READ_TOOL_NAME = 'read_resource';
+
+/** 资源列表条目（resources/list 的字段子集） */
+export interface McpResourceSummary {
+  uri?: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** 资源模板条目（resources/templates/list 的字段子集） */
+export interface McpResourceTemplateSummary {
+  uriTemplate?: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** readResource 返回的单个内容条目（字段子集） */
+export interface McpResourceContent {
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+/**
+ * 构建资源虚拟工具的 raw 定义
+ *
+ * 仅在服务器声明 resources 能力时由 manager 使用；
+ * annotations.readOnlyHint=true 保证不会被 D12 启发式误判为写操作。
+ */
+export function buildResourceVirtualTools(): McpRawTool[] {
+  return [
+    {
+      name: RESOURCE_LIST_TOOL_NAME,
+      description:
+        '列出该 MCP 服务器提供的只读资源（URI、名称、MIME 类型，含 URI 模板）。' +
+        '需要文件、日志、数据集等资料时，先调用本工具获取可用 URI。',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: RESOURCE_READ_TOOL_NAME,
+      description:
+        '按 URI 读取 MCP 资源内容（文本直接返回；二进制只返回类型与长度摘要）。' +
+        'uri 应来自 list_resources 的结果或资源模板。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          uri: { type: 'string', description: '资源 URI（如 file:///path 或模板展开后的地址）' },
+        },
+        required: ['uri'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+  ];
+}
+
+/**
+ * 资源清单 → Agent 可读文本
+ *
+ * 模板与静态资源合并展示，方便模型判断该直接读还是先展开模板；
+ * 来源标注与最终截断统一由 serializeCallToolResult 处理，此处不重复添加。
+ */
+export function serializeResourceListText(
+  resources: McpResourceSummary[],
+  templates: McpResourceTemplateSummary[]
+): string {
+  const lines: string[] = [];
+  for (const r of resources) {
+    lines.push(
+      `- [资源] ${r.uri ?? '(未知 URI)'}` +
+      `${r.name ? `（${r.name}）` : ''}` +
+      `${r.mimeType ? ` [${r.mimeType}]` : ''}` +
+      `${r.description ? `：${r.description}` : ''}`
+    );
+  }
+  for (const t of templates) {
+    lines.push(
+      `- [模板] ${t.uriTemplate ?? '(未知模板)'}` +
+      `${t.name ? `（${t.name}）` : ''}` +
+      `${t.mimeType ? ` [${t.mimeType}]` : ''}` +
+      `${t.description ? `：${t.description}` : ''}`
+    );
+  }
+  if (lines.length === 0) {
+    return '该服务器未提供可列出的资源（resources/list 与 resources/templates/list 均为空）。';
+  }
+  return (
+    `共 ${resources.length} 个资源、${templates.length} 个资源模板。` +
+    `读取内容请调用 ${RESOURCE_READ_TOOL_NAME} 并传入对应 uri。\n\n` +
+    lines.join('\n')
+  );
+}
+
+/**
+ * readResource 结果 → Agent 可读文本
+ *
+ * 与工具结果保持一致的二进制策略：blob 只输出长度摘要，避免 base64 挤爆上下文；
+ * 超长文本由 serializeCallToolResult 统一做头尾截断（M-09）。
+ */
+export function serializeReadResourceContents(contents: McpResourceContent[]): string {
+  if (contents.length === 0) return '(资源未返回内容)';
+  return contents
+    .map(item => {
+      if (typeof item.text === 'string') return item.text;
+      if (typeof item.blob === 'string') {
+        return `[二进制资源] uri=${item.uri ?? '未知'} mimeType=${item.mimeType ?? '未知'} base64长度=${item.blob.length}`;
+      }
+      return `[资源内容] uri=${item.uri ?? '未知'}（无 text/blob 字段）`;
+    })
+    .join('\n\n');
+}
+
 // ========== T1.3 工具定义精简（上下文优化·方案 A） ==========
 
 /** 注入 LLM 的顶层工具描述长度上限（超出截断；前端 UI 展示仍用完整描述） */
