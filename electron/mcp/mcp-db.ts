@@ -15,7 +15,7 @@
 import type sqlite3 from 'sqlite3';
 import { randomUUID } from 'crypto';
 import { encryptPassword, decryptPassword } from '../extension-tools/communication-service';
-import { McpServerConfig, McpServerSaveInput, McpTransport, McpConnectionStatus } from './mcp-types';
+import { McpServerConfig, McpServerSaveInput, McpTransport, McpConnectionStatus, normalizeServerName } from './mcp-types';
 
 // ========== Promise 化的 sqlite3 基础包装（各模块独立定义的项目惯例） ==========
 
@@ -161,6 +161,32 @@ export async function listMcpServers(db: sqlite3.Database): Promise<McpServerCon
   return rows.map(rowToConfig);
 }
 
+/** 持久化的运行态快照（M-13：进程重启后内存态为空时的展示回退） */
+export interface McpServerRuntimeSnapshot {
+  lastError: string | null;
+  toolCount: number;
+}
+
+/**
+ * 批量读取服务器持久化运行态（id → 快照）
+ *
+ * 只读 last_error / tool_count：status 在重启后不可信（进程已断开），
+ * 由 manager 以内存态为准，此接口仅补齐"上次错误/上次工具数"的展示。
+ */
+export async function listMcpServerRuntime(
+  db: sqlite3.Database
+): Promise<Map<string, McpServerRuntimeSnapshot>> {
+  const rows = await dbAll<Pick<McpServerRow, 'id' | 'last_error' | 'tool_count'>>(
+    db,
+    'SELECT id, last_error, tool_count FROM mcp_servers'
+  );
+  const map = new Map<string, McpServerRuntimeSnapshot>();
+  for (const row of rows) {
+    map.set(row.id, { lastError: row.last_error, toolCount: row.tool_count ?? 0 });
+  }
+  return map;
+}
+
 /** 按 id 读取单个服务器配置；不存在返回 null */
 export async function getMcpServerById(db: sqlite3.Database, id: string): Promise<McpServerConfig | null> {
   const row = await dbGet<McpServerRow>(db, 'SELECT * FROM mcp_servers WHERE id = ?', [id]);
@@ -180,11 +206,11 @@ export async function getMcpServerByName(db: sqlite3.Database, name: string): Pr
  *   后续状态由保存即测试（D6）流程经 updateMcpServerRuntime 写回
  * - 有 id：更新配置字段；status / last_error / tool_count 等运行时字段保持原值
  *
- * headers / env 的三态语义（编辑表单"敏感值不回显"配套，设计偏移 §9-#4）：
- * - undefined：更新时保持库中原值（编辑表单留空 = 不改动，防误清空 token）
+ * headers / env / enabled 的三态语义（编辑表单"敏感值不回显"配套，设计偏移 §9-#4）：
+ * - undefined：更新时保持库中原值（编辑表单留空 = 不改动，防误清空 token / 误禁用服务器）
  * - 空对象 {} / null：清空该字段（encodeMapForStorage 归一为 NULL）
  * - 有内容：覆盖旧值（敏感值逐项重新加密）
- * 新建时 undefined 与 {} 均落 NULL，无歧义。
+ * 新建时 undefined 与 {} 均落 NULL，enabled undefined 按不启用处理。
  * url / command / args 不做"保持原值"处理：前端跨类型切换时需用空值清掉旧字段。
  *
  * 注意：调用方须保证 name 已通过 normalizeServerName 规范化（IPC 层职责）。
@@ -198,9 +224,14 @@ export async function saveMcpServer(db: sqlite3.Database, input: McpServerSaveIn
   const enabled = input.enabled ? 1 : 0;
 
   if (input.id) {
-    // 动态 SET：headers/env 未提供（undefined）时跳过该列，保持库中原值
-    const sets = ['name = ?', 'transport = ?', 'url = ?', 'command = ?', 'args = ?', 'enabled = ?', 'updated_at = ?'];
-    const params: any[] = [input.name, input.transport, input.url ?? null, input.command ?? null, argsJson, enabled, now];
+    // 动态 SET：headers/env/enabled 未提供（undefined）时跳过该列，保持库中原值
+    const sets = ['name = ?', 'transport = ?', 'url = ?', 'command = ?', 'args = ?', 'updated_at = ?'];
+    const params: any[] = [input.name, input.transport, input.url ?? null, input.command ?? null, argsJson, now];
+    if (input.enabled !== undefined) {
+      // M-06：与 headers/env 对齐的三态语义，未显式传值时不静默禁用服务器
+      sets.push('enabled = ?');
+      params.push(input.enabled ? 1 : 0);
+    }
     if (input.headers !== undefined) {
       sets.push('headers = ?');
       params.push(headersJson);
@@ -233,11 +264,22 @@ export async function saveMcpServer(db: sqlite3.Database, input: McpServerSaveIn
  * 删除服务器（含其工具开关行）
  *
  * 注意：SQLite 的 FOREIGN KEY ... ON DELETE CASCADE 需 PRAGMA foreign_keys=ON 才生效，
- * 本项目未全局开启，因此先手动清理 mcp_tool_overrides 再删主行，两步顺序保证无孤儿行。
+ * 本项目未全局开启，因此先手动清理 mcp_tool_overrides 再删主行。
+ * M-07：两条 DELETE 放入同一事务，避免中途失败留下孤儿开关行。
  */
 export async function deleteMcpServer(db: sqlite3.Database, id: string): Promise<void> {
-  await dbRun(db, 'DELETE FROM mcp_tool_overrides WHERE server_id = ?', [id]);
-  await dbRun(db, 'DELETE FROM mcp_servers WHERE id = ?', [id]);
+  await dbRun(db, 'BEGIN TRANSACTION');
+  try {
+    await dbRun(db, 'DELETE FROM mcp_tool_overrides WHERE server_id = ?', [id]);
+    await dbRun(db, 'DELETE FROM mcp_servers WHERE id = ?', [id]);
+    await dbRun(db, 'COMMIT');
+  } catch (err) {
+    // 回滚失败只记录，不掩盖原始的删除错误
+    await dbRun(db, 'ROLLBACK').catch((rollbackErr) => {
+      console.error('[MCP] 删除服务器回滚失败:', rollbackErr);
+    });
+    throw err;
+  }
 }
 
 // ========== 运行状态写回 ==========
@@ -376,7 +418,7 @@ export async function getConversationMountedServers(
  * 写入指定对话的 MCP 挂载列表（全量替换语义）
  *
  * - 空数组写 NULL（保持库内语义干净：NULL = 从未设置，[] 与之等效）
- * - 入参做防御性清洗，规则与 normalizeServerName 对齐（先小写再剔除 [^a-z0-9_]）：
+ * - 入参做防御性清洗，规则**直接复用** normalizeServerName（M-05）：
  *   正常流程 UI 传来的已是规范化名，此处仅兜底异常调用方；
  *   服务器被删除/改名后的残留项由 llm.ts 过滤时自然失效，此处不强制校验存在性
  */
@@ -387,7 +429,7 @@ export async function setConversationMountedServers(
 ): Promise<void> {
   const cleaned = Array.isArray(serverNames)
     ? [...new Set(
-        serverNames.map((n) => String(n).toLowerCase().replace(/[^a-z0-9_]/g, ''))
+        serverNames.map((n) => normalizeServerName(String(n)))
       )].filter(Boolean)
     : [];
   const value = cleaned.length > 0 ? JSON.stringify(cleaned) : null;

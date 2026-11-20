@@ -19,10 +19,14 @@ let isChecking = false; // 并发锁：防止 checkEmails 重入
 let currentMonitorIntervalMs: number | null = null; // 当前定时器间隔（毫秒）
 
 // ========== 加密工具 ==========
+// 定位说明（M-14）：这是"防数据库文件裸奔"的静态混淆方案，不宣称强加密。
+// 密钥由 userData 路径 + 固定盐派生，不依赖用户口令，能读取本机文件者即可还原；
+// 与 vision_config 等既有模块强度一致。如需真正防本地攻击者，应改用系统钥匙串
+// （safeStorage / keytar）或用户口令派生，属于独立安全改造，不在 MCP 模块内单点加强。
 const ENCRYPTION_KEY_SALT = 'kikoai-communication-salt';
 const ENCRYPTION_ALGORITHM = 'aes-256-cbc';
 
-// 基于应用路径生成加密密钥
+// 基于 userData 路径 + 固定盐派生密钥（可预测，仅用于静态混淆，见上方定位说明）
 function getEncryptionKey(): Buffer {
   const keySource = app.getPath('userData') + ENCRYPTION_KEY_SALT;
   return scryptSync(keySource, 'kikoai-salt', 32);

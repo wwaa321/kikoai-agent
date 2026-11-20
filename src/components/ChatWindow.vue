@@ -537,6 +537,8 @@ const showMcpPopover = ref(false);
 const mcpPopoverStyle = ref<Record<string, string>>({});
 // 挂载列表当前归属的会话 ID：新会话首条消息落库前后防 watch 重载冲掉本地选择
 let mountedLoadedForSession: string | null = null;
+// 最近一次成功落库的挂载列表快照：持久化失败时用于回滚本地勾选态（M-11）
+let lastPersistedMounted: string[] = [];
 // MCP 状态广播退订函数（onUnmounted 时调用防监听器泄漏）
 let unsubscribeMcpStatus: (() => void) | null = null;
 
@@ -743,6 +745,7 @@ async function loadMountedServers(convId: string | null): Promise<void> {
     // 新对话默认不挂载任何 MCP 服务（T1.6 设计决策）
     mountedServerNames.value = [];
     mountedLoadedForSession = null;
+    lastPersistedMounted = [];
     return;
   }
   // 归属守卫：本地态已属于目标会话（新会话首条消息刚落库）时跳过，防并发覆盖
@@ -751,6 +754,7 @@ async function loadMountedServers(convId: string | null): Promise<void> {
     const res = await window.electron.mcp.getMountedServers(convId);
     if (res.success && Array.isArray(res.servers)) {
       mountedServerNames.value = res.servers;
+      lastPersistedMounted = [...res.servers];
       mountedLoadedForSession = convId;
     }
   } catch (err) {
@@ -769,8 +773,16 @@ async function persistMountedServers(convId: string): Promise<void> {
     // 展开为普通数组（元素为 string 原始值）后再传 IPC
     const plain = [...mountedServerNames.value];
     await window.electron.mcp.setMountedServers(convId, plain);
+    // 落库成功才更新快照（M-11）
+    lastPersistedMounted = [...plain];
   } catch (err) {
     console.error('保存 MCP 挂载列表失败:', err);
+    // M-11：失败不能再静默。回滚本地勾选态，避免"界面已勾选但实际未保存"的假象
+    mountedServerNames.value = [...lastPersistedMounted];
+    showNotification(
+      `保存 MCP 挂载列表失败：${err instanceof Error ? err.message : String(err)}`,
+      'error'
+    );
   }
 }
 

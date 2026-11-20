@@ -66,12 +66,20 @@ const WRITE_OPERATION_WORDS = new Set([
  * 判定顺序：
  * 1. annotations.readOnlyHint === true → 只读，返回 false（协议级声明优先）
  * 2. 名称分词命中写操作词根 → true
+ * 分词前先在小写→大写边界插入分隔符，兼容 camelCase 工具名（M-08）：
+ *   sendMessage → send_message，parseHTMLDoc → parse_html_doc
  * 例：create_doc → true；send_message → true；search_notes → false；
  *     get_file_list → false；read_only_tool(readOnlyHint=true) → false
  */
 export function isWriteOperationTool(tool: McpRawTool): boolean {
   if (tool.annotations?.readOnlyHint === true) return false;
-  const words = tool.name.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  // 先按大小写边界切词，再做非字母切分（MCP 规范允许 camelCase 工具名）
+  const words = tool.name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
   return words.some(w => WRITE_OPERATION_WORDS.has(w));
 }
 
@@ -110,6 +118,23 @@ const MAX_TOOL_DESCRIPTION_LENGTH = 160;
 
 /** inputSchema 内字段级 description 长度上限（含嵌套层级） */
 const MAX_FIELD_DESCRIPTION_LENGTH = 60;
+
+// ========== M-09 工具结果长度保护 ==========
+
+/**
+ * 单次 MCP 工具结果的最大字符数
+ *
+ * 取值依据（宁可宽松，不能误伤）：
+ * - 中文约 0.5~1 token/字符，100k 字符 ≈ 5~10 万 token；英文约 1/4，即 2.5 万 token。
+ * - 一般长文（1~5 万字）、完整文档、代码文件等常见长结果完全不触发；
+ *   只有整库导出、超长日志、无分页接口的全量抓取等异常返回才会命中。
+ * - 目的仅是防止单次结果挤爆上下文导致整轮对话失败，不是主动压缩内容。
+ * 若实际业务仍有更大的合理返回，可直接调大此常量（截断提示会带上原始长度）。
+ */
+const MAX_TOOL_RESULT_CHARS = 100_000;
+
+/** 截断时保留的头部比例：开头通常是结构/摘要，尾部通常是结论/状态，中间省略 */
+const TOOL_RESULT_HEAD_RATIO = 0.8;
 
 /**
  * 精简文本：空白折叠为单空格后按长度截断（T1.3）
@@ -273,12 +298,34 @@ function serializeContentBlock(block: Record<string, unknown>): string {
 }
 
 /**
+ * 超长结果截断（M-09）：保留头 80% + 尾 20%，中间省略并给出可操作的取回引导
+ *
+ * 为什么头尾都留：长文/文档类结果的开头承载结构，结尾常是结论与状态；
+ * 只留头部会让 Agent 误判内容完整性，只留尾部会丢失上下文。
+ */
+function truncateToolResult(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text;
+
+  const headLen = Math.floor(MAX_TOOL_RESULT_CHARS * TOOL_RESULT_HEAD_RATIO);
+  const tailLen = MAX_TOOL_RESULT_CHARS - headLen;
+  const omitted = text.length - headLen - tailLen;
+
+  return (
+    `${text.slice(0, headLen)}\n\n` +
+    `…（工具返回内容过长已截断：省略中间 ${omitted} 个字符，原始共 ${text.length} 个字符。` +
+    `如需完整内容，请使用更精确的参数、范围或分页方式重新调用该工具）…\n\n` +
+    `${text.slice(-tailLen)}`
+  );
+}
+
+/**
  * MCP callTool 结果 → Agent 可读字符串（§4.3）
  *
  * 转换规则：
  * - content 数组逐块文本化后以空行拼接；content 为空但有 structuredContent 时序列化 JSON
  * - isError=true 时原样返回错误文本（Agent 自行决策重试或求助），追加引导说明
  * - 统一追加来源标注 `[来自 MCP 服务器: <name>]`
+ * - 最终结果超过 MAX_TOOL_RESULT_CHARS 时头尾保留、中间省略（M-09）
  */
 export function serializeCallToolResult(result: McpCallResult, serverName: string): string {
   const parts: string[] = [];
@@ -302,8 +349,8 @@ export function serializeCallToolResult(result: McpCallResult, serverName: strin
   const source = `[来自 MCP 服务器: ${serverName}]`;
 
   if (result.isError) {
-    // §4.3：isError 原样返回错误文本，附 Agent 决策引导
-    return `${body}\n\n${source}（工具报告执行错误，请根据以上信息决定重试、调整参数或向用户求助）`;
+    // §4.3：isError 原样返回错误文本，附 Agent 决策引导；超长时同样兜底截断（M-09）
+    return truncateToolResult(`${body}\n\n${source}（工具报告执行错误，请根据以上信息决定重试、调整参数或向用户求助）`);
   }
-  return `${body}\n\n${source}`;
+  return truncateToolResult(`${body}\n\n${source}`);
 }

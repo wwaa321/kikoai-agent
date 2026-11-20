@@ -1,5 +1,15 @@
 export {};
 
+// MCP 类型已迁移到 src/mcp-types.ts（M-15），这里仅为 window.electron.mcp 签名引用
+import type {
+  McpServerSaveInput,
+  McpServerSafeSummary,
+  McpServerListItem,
+  McpDiscoveredTool,
+  McpTestResult,
+  McpStatusChangedPayload,
+} from './mcp-types';
+
 // Agent 步骤状态类型
 interface AgentStepStatus {
   type: 'thinking' | 'tool_call' | 'tool_progress' | 'tool_result' | 'content' | 'error' | 'hitl_request' | 'hitl_response' | 'hitl_auto_approved' | 'reasoning' | 'reasoning_delta';
@@ -33,85 +43,8 @@ interface AgentStepStatus {
   approved?: boolean;
 }
 
-// ========== MCP 客户端渲染侧类型（与 electron/mcp/mcp-types.ts 双份定义，遵循 task-workspace 惯例） ==========
-
-/** MCP 传输类型 */
-type McpTransport = 'http' | 'sse' | 'stdio';
-
-/** MCP 连接状态机 */
-type McpConnectionStatus = 'connected' | 'disconnected' | 'error' | 'connecting';
-
-/** MCP 服务器配置（编辑表单 / 保存入参） */
-interface McpServerSaveInput {
-  id?: string;
-  name: string;
-  transport: McpTransport;
-  url?: string;
-  headers?: Record<string, string>;
-  command?: string;
-  args?: string[];
-  env?: Record<string, string>;
-  enabled?: boolean;
-}
-
-/** 保存后回读的完整配置（含只读字段；nullable 与主进程 McpServerConfig 对齐） */
-interface McpServerConfig {
-  id: string;
-  name: string;
-  transport: McpTransport;
-  url: string | null;
-  headers: Record<string, string> | null;
-  command: string | null;
-  args: string[] | null;
-  env: Record<string, string> | null;
-  enabled: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** 服务器卡片列表条目（配置摘要 + 实时状态） */
-interface McpServerListItem {
-  id: string;
-  name: string;
-  transport: McpTransport;
-  url: string | null;
-  command: string | null;
-  args: string[] | null;
-  hasHeaders: boolean;
-  hasEnv: boolean;
-  enabled: boolean;
-  status: McpConnectionStatus;
-  toolCount: number;
-  lastError: string | null;
-}
-
-/** 已发现的 MCP 工具条目（工具清单展示） */
-interface McpDiscoveredTool {
-  serverId: string;
-  name: string;
-  namespacedName: string;
-  description: string;
-  inputSchema: Record<string, unknown> | null;
-  enabled: boolean;
-  isWriteOperation: boolean;
-}
-
-/** 连接测试结果 */
-interface McpTestResult {
-  success: boolean;
-  toolCount?: number;
-  tools?: McpDiscoveredTool[];
-  error?: string;
-}
-
-/** 状态变化广播负载（mcp:status-changed） */
-interface McpStatusChangedPayload {
-  id: string;
-  name: string;
-  status: McpConnectionStatus;
-  toolCount: number;
-  lastError: string | null;
-}
+// ========== MCP 客户端渲染侧类型 ==========
+// 已迁移至 src/mcp-types.ts，并由 src/mcp-contract-check.ts 与主进程类型做严格相等校验（M-15）。
 
 declare global {
   interface Window {
@@ -227,7 +160,7 @@ declare global {
         /** 保存服务器配置（新建/编辑），保存成功立即测试连接（D6） */
         saveServer: (input: McpServerSaveInput) => Promise<{
           success: boolean;
-          server?: McpServerConfig;
+          server?: McpServerSafeSummary;
           testResult?: McpTestResult;
           error?: string;
         }>;

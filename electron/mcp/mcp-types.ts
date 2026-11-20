@@ -19,8 +19,8 @@ export type McpConnectionStatus = 'connected' | 'disconnected' | 'error' | 'conn
 /**
  * MCP 服务器配置（明文形态，headers/env 为解密后的对象）
  *
- * 对应 mcp_servers 表（§5.1）。落库时 headers/env 中的敏感值 AES-256-CBC 加密（D8），
- * 内存中与 IPC 边界内始终持有明文（本地单机应用，与 vision_config 先例一致）。
+ * 对应 mcp_servers 表（§5.1）。落库时 headers/env 中的敏感值 AES-256-CBC 加密（D8）；
+ * 解密后的明文只存在于主进程内存，跨 IPC 一律使用 McpServerSafeSummary（M-01）。
  */
 export interface McpServerConfig {
   id: string;                                // UUID
@@ -34,6 +34,33 @@ export interface McpServerConfig {
   enabled: boolean;                          // 服务器级开关（D3）
   createdAt: string;                         // 创建时间
   updatedAt: string;                         // 更新时间
+}
+
+/**
+ * 保存后回传给渲染进程的安全摘要（M-01）
+ *
+ * 只含非敏感字段：headers/env 仅以布尔表示"是否已配置"，
+ * 防止解密后的凭据明文经 IPC 泄漏到渲染进程（与 mcp:list-servers 口径一致）。
+ */
+export interface McpServerSafeSummary {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  enabled: boolean;
+  hasHeaders: boolean;
+  hasEnv: boolean;
+}
+
+/** 由完整配置裁剪出安全摘要（不回传 headers/env 明文） */
+export function toSafeServerSummary(config: McpServerConfig): McpServerSafeSummary {
+  return {
+    id: config.id,
+    name: config.name,
+    transport: config.transport,
+    enabled: config.enabled,
+    hasHeaders: !!config.headers && Object.keys(config.headers).length > 0,
+    hasEnv: !!config.env && Object.keys(config.env).length > 0,
+  };
 }
 
 /**

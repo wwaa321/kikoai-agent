@@ -9,6 +9,8 @@ import type { BrowserWindowManager } from './browser/browser-window-manager';
 import { isCapabilityRegistrationIntent, CAPABILITY_REGISTRATION_KNOWLEDGE, consumeCapabilityExecutionKnowledge } from './extension-tools/capability-agent-knowledge';
 // T1.6a：会话级 MCP 挂载过滤（conversations.mcp_mounted，设计方案 §8 T1.6）
 import { getConversationMountedServers } from './mcp/mcp-db';
+// M-02：MCP 工具精确归属索引（替代前缀推断，避免 server=a 误匹配 a_b 的工具）
+import { getToolOwnerServer } from './mcp/mcp-tool-index';
 import { HITLType, HITL_DEFAULT_TIMEOUT } from './hitl-types';
 import type { HITLRequest, HITLResponse, HITLDeclaration, HITLDetailBlock, HITLDetailDeclaration } from './hitl-types';
 import { estimateMessagesTokens, resolveContextWindow, type ContextUsageEvent } from './context-usage';
@@ -655,7 +657,9 @@ export class LLMService {
    * - MCP 工具仅当其所属服务器在当前对话的挂载列表（conversations.mcp_mounted）中才注入；
    *   新对话默认不挂载 → MCP 工具全部过滤，上下文最省
    * - 未传 conversationId（插件等旧调用方）→ 不过滤，保持原有全量行为
-   * - 前缀匹配 mcp_{server}_：server 名可含下划线，不能按 _ 切分，逐服务器前缀比对
+   * - 归属判定走 mcp-tool-index 的精确索引（M-02）：mcp_<server>_<tool> 不是单射映射
+   *   （server=a + tool=b_c 与 server=a_b + tool=c 同名），不能仅靠前缀推断；
+   *   索引未命中（理论上不该发生）时才退回前缀兜底
    * - 挂载了但服务器已禁用/删除 → 注册表中本无其工具，过滤后自然不存在，无需特判
    * - 挂载列表读库失败 → 降级为全量注入（可用性优先，不让 MCP 过滤故障阻断对话）
    */
@@ -670,13 +674,19 @@ export class LLMService {
       console.error('[LLM] 读取对话 MCP 挂载列表失败，降级为全量注入:', err);
       return all;
     }
+    // 归属判定：优先用注册时登记的精确索引（M-02），索引缺失时才退回前缀兜底
+    const belongsToMounted = (toolName: string): boolean => {
+      const owner = getToolOwnerServer(toolName);
+      if (owner) return mounted.includes(owner);
+      return mounted.some((server) => toolName.startsWith(`mcp_${server}_`));
+    };
     // 注入诊断日志：挂载的 MCP 工具是否真正进入本轮上下文（排查"勾选了但 Agent 看不到工具"类问题）
     const mcpNames = all
       .map((def) => def.function?.name || '')
       .filter((n) => n.startsWith('mcp_'));
     console.log(
       `[LLM] 会话 ${conversationId.slice(0, 8)} 挂载 [${mounted.join(', ')}]，` +
-        `注册表 MCP 工具 ${mcpNames.length} 个 → 注入 ${mounted.length === 0 ? 0 : mcpNames.filter((n) => mounted.some((s) => n.startsWith(`mcp_${s}_`))).length} 个`
+        `注册表 MCP 工具 ${mcpNames.length} 个 → 注入 ${mounted.length === 0 ? 0 : mcpNames.filter(belongsToMounted).length} 个`
     );
     if (mounted.length === 0) {
       // 未挂载任何服务器：过滤掉全部 MCP 工具（非 MCP 工具保留）
@@ -685,7 +695,7 @@ export class LLMService {
     return all.filter((def) => {
       const name: string = def.function?.name || '';
       if (!name.startsWith('mcp_')) return true;
-      return mounted.some((server) => name.startsWith(`mcp_${server}_`));
+      return belongsToMounted(name);
     });
   }
 

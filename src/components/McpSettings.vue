@@ -142,7 +142,7 @@
         <div class="modal-body">
           <p class="import-hint">
             粘贴 MCP 服务器的 JSON 配置（支持 <span class="kbd">mcpServers</span> 标准格式或多服务器对象格式），
-            解析确认后将逐个保存并测试连接。已存在的同名服务器会被跳过。
+            解析确认后将批量保存并测试连接。已存在的同名服务器会被跳过。
           </p>
           <textarea
             v-model="importText"
@@ -181,7 +181,7 @@
             :disabled="importing || !importEntries || importEntries.length === 0"
             @click="confirmImport"
           >
-            {{ importing ? '导入中…' : `导入 ${importEntries?.length ?? 0} 个服务器` }}
+            {{ importing ? `导入中… ${importProgress.done}/${importProgress.total}` : `导入 ${importEntries?.length ?? 0} 个服务器` }}
           </button>
         </div>
       </div>
@@ -374,18 +374,20 @@ const ENV_PLACEHOLDER = '{ "KIKO_TOKEN": "xxx" }';
 const SENSITIVE_KEPT_PLACEHOLDER = '已配置（出于安全不回显）：留空保持原值，粘贴新 JSON 可覆盖';
 
 /**
- * 服务器名称规范化（与 electron/mcp/mcp-types.ts 的 normalizeServerName 保持同步）
+ * 服务器名称规范化（必须与 electron/mcp/mcp-types.ts 的 normalizeServerName 完全一致）
  *
- * 规则：小写 → 非 [a-z0-9_-] 字符替换为 _ → 去首尾 _ → 合并连续 _ → 空值兜底 'server'。
- * 前端仅用于导入预览与表单提示，最终以主进程规范化结果为准（双层防线）。
+ * 规则：trim → 小写 → 非 [a-z0-9_] 字符替换为 _ → 去首尾 _ → 合并连续 _ → 空值兜底 'server'。
+ * M-05：此前前端多保留了连字符（[a-z0-9_-]），导致预览名（my-server）与实际落库名
+ * （my_server）不一致；现与主进程逐条对齐，前端仅用于预览与表单提示。
  */
 function normalizeServerName(raw: string): string {
   return (
     raw
+      .trim()
       .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/[^a-z0-9_]/g, '_')
       .replace(/^_+|_+$/g, '')
-      .replace(/__+/g, '_') || 'server'
+      .replace(/_{2,}/g, '_') || 'server'
   );
 }
 
@@ -811,6 +813,10 @@ const importText = ref('');
 const importEntries = ref<ImportEntry[] | null>(null);
 const importError = ref('');
 const importing = ref(false);
+/** 导入进度（done / total）：导入按钮文案实时反馈（M-10） */
+const importProgress = ref({ done: 0, total: 0 });
+/** 导入并发度：每次保存都会触发连接测试，限制并发避免瞬间拉起大量子进程（M-10） */
+const IMPORT_CONCURRENCY = 3;
 
 /** 打开导入模态（清空上次状态） */
 function openImportModal(): void {
@@ -933,45 +939,67 @@ function entryEndpoint(e: ImportEntry): string {
   return e.url ?? '';
 }
 
-/** 确认导入：逐个保存（同名跳过），汇总结果（§7 用户旅程：解析预览 → 确认落库） */
+/**
+ * 确认导入：限流并发保存（同名跳过），汇总结果（§7 用户旅程：解析预览 → 确认落库）
+ *
+ * M-10：原实现逐个 await 保存，每个都触发连接测试（最长 45s），
+ * 导入多个远程服务器时耗时线性叠加且无进度反馈；现改为共享游标 + 限流并发。
+ */
 async function confirmImport(): Promise<void> {
   const entries = importEntries.value;
   if (!entries || entries.length === 0 || importing.value) return;
 
   importing.value = true;
+  importProgress.value = { done: 0, total: entries.length };
   let ok = 0;
   let skipped = 0;
   const failures: string[] = [];
-  try {
-    for (const e of entries) {
-      if (e.exists) {
-        skipped++; // 同名保守跳过：不覆盖既有配置（handlers 层同名会报错）
-        continue;
-      }
-      try {
-        const res = await window.electron.mcp.saveServer({
-          name: e.name,
-          transport: e.transport,
-          url: e.url,
-          // e 来自 ref 深度响应式数组，headers/env/args 经 .value 读取后是 reactive Proxy，
-          // 直接传给 ipcRenderer.invoke 会因 structuredClone 无法克隆 Proxy 报
-          // "An object could not be cloned"——展开拷贝为纯对象/纯数组后再传
-          //（headers/env 的值已由 isPlainStringMap 校验为 string，浅拷贝即可）
-          headers: e.headers ? { ...e.headers } : undefined,
-          command: e.command,
-          args: e.args ? [...e.args] : undefined,
-          env: e.env ? { ...e.env } : undefined,
-          enabled: true, // 导入即启用（保存即测试 D6 会立即验证连接）
-        });
-        if (res.success) {
-          ok++;
-        } else {
-          failures.push(`${e.name}: ${res.error ?? '未知错误'}`);
-        }
-      } catch (err) {
-        failures.push(`${e.name}: ${err instanceof Error ? err.message : String(err)}`);
-      }
+  let cursor = 0;
+
+  /** 单个条目保存：异常收敛为失败明细，不中断其他条目 */
+  const saveOne = async (e: ImportEntry): Promise<void> => {
+    if (e.exists) {
+      skipped++; // 同名保守跳过：不覆盖既有配置（handlers 层同名会报错）
+      return;
     }
+    try {
+      const res = await window.electron.mcp.saveServer({
+        name: e.name,
+        transport: e.transport,
+        url: e.url,
+        // e 来自 ref 深度响应式数组，headers/env/args 经 .value 读取后是 reactive Proxy，
+        // 直接传给 ipcRenderer.invoke 会因 structuredClone 无法克隆 Proxy 报
+        // "An object could not be cloned"——展开拷贝为纯对象/纯数组后再传
+        //（headers/env 的值已由 isPlainStringMap 校验为 string，浅拷贝即可）
+        headers: e.headers ? { ...e.headers } : undefined,
+        command: e.command,
+        args: e.args ? [...e.args] : undefined,
+        env: e.env ? { ...e.env } : undefined,
+        enabled: true, // 导入即启用（保存即测试 D6 会立即验证连接）
+      });
+      if (res.success) {
+        ok++;
+      } else {
+        failures.push(`${e.name}: ${res.error ?? '未知错误'}`);
+      }
+    } catch (err) {
+      failures.push(`${e.name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  try {
+    // worker 从共享游标领取任务，最多 IMPORT_CONCURRENCY 个同时进行
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const index = cursor++;
+        if (index >= entries.length) return;
+        await saveOne(entries[index]);
+        importProgress.value = { done: importProgress.value.done + 1, total: entries.length };
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(IMPORT_CONCURRENCY, entries.length) }, () => worker())
+    );
 
     // 汇总反馈（部分失败不阻断整体，失败明细合并展示）
     const parts = [`成功 ${ok} 个`];

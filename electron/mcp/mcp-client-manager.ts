@@ -32,6 +32,7 @@ import {
 } from './mcp-types';
 import {
   listMcpServers,
+  listMcpServerRuntime,
   getMcpServerById,
   saveMcpServer,
   deleteMcpServer,
@@ -47,6 +48,8 @@ import {
   McpCallResult,
   McpCallToolFn,
 } from './mcp-tool-adapter';
+// M-02：工具归属索引（解决 mcp_<server>_<tool> 命名空间歧义）
+import { indexToolOwner, unindexToolOwner, getToolOwnerServer } from './mcp-tool-index';
 
 // ========== 常量 ==========
 
@@ -85,9 +88,15 @@ interface ManagedServer {
   lastError: string | null;
   rawTools: McpRawTool[];           // 最近一次 tools/list 原始结果
   discovered: McpDiscoveredTool[];  // 融合开关状态后的工具清单（UI/注销用）
+  /** 已实际注册到 dynamicToolRegistry 的注册名集合（注销依据，避免依赖 discovered 快照） */
+  registeredNames: Set<string>;
   connecting: Promise<McpTestResult> | null; // 并发防抖：连接中复用同一 Promise
-  manualClose: boolean;             // 主动断开标记（区分 onclose 的意外断开）
-  stderrBuffer: string;             // stdio 子进程 stderr 诊断（启动失败时附给用户）
+  /**
+   * 生命周期代次（M-03）：连接/断开/删除等操作发起时自增。
+   * 所有异步回调（onclose / 连接结果 / 状态写回）凭代次判断是否已被后续操作取代，
+   * 失效的尝试不得再改动共享状态，避免旧连接回调清掉新会话。
+   */
+  generation: number;
 }
 
 /** serverId → 受管状态 */
@@ -114,9 +123,9 @@ function ensureManaged(config: McpServerConfig): ManagedServer {
       lastError: null,
       rawTools: [],
       discovered: [],
+      registeredNames: new Set(),
       connecting: null,
-      manualClose: false,
-      stderrBuffer: '',
+      generation: 0,
     };
     servers.set(config.id, managed);
   } else {
@@ -127,11 +136,17 @@ function ensureManaged(config: McpServerConfig): ManagedServer {
 
 // ========== 状态写回与广播 ==========
 
-/** 更新内存状态 + 落库 + 广播全部窗口（三处一致的单一入口） */
+/**
+ * 更新内存状态 + 落库 + 广播全部窗口（三处一致的单一入口）
+ *
+ * @param gen 发起操作时的代次；传入后代次失效则整体跳过（M-03，避免旧尝试覆盖新状态）
+ */
 async function applyStatus(
   managed: ManagedServer,
-  update: McpRuntimeUpdate & { status: McpConnectionStatus }
+  update: McpRuntimeUpdate & { status: McpConnectionStatus },
+  gen: number = managed.generation
 ): Promise<void> {
+  if (managed.generation !== gen) return;
   managed.status = update.status;
   if (update.lastError !== undefined) managed.lastError = update.lastError;
   try {
@@ -140,6 +155,8 @@ async function applyStatus(
     // 状态写库失败不阻断连接流程（内存状态与广播仍生效）
     console.error('[MCP] 状态写库失败:', err);
   }
+  // 写库是异步的，期间可能已被新操作接管：失效则不再广播旧状态
+  if (managed.generation !== gen) return;
   broadcastStatus(managed);
 }
 
@@ -272,15 +289,21 @@ function buildCallFn(managed: ManagedServer): McpCallToolFn {
 
 // ========== 工具注册同步（§6.3） ==========
 
-/** 刷新 discovered 清单（融合最新 overrides）。连接成功或开关变更后调用（无论服务器是否启用） */
-async function refreshDiscovered(managed: ManagedServer): Promise<void> {
+/**
+ * 刷新 discovered 清单（融合最新 overrides）。连接成功或开关变更后调用（无论服务器是否启用）
+ *
+ * @returns 是否成功写入；代次失效（期间被断开/重连取代）返回 false 且不写共享状态
+ */
+async function refreshDiscovered(managed: ManagedServer, gen: number = managed.generation): Promise<boolean> {
   const overrides = await getMcpToolOverrides(requireDb(), managed.config.id);
+  if (managed.generation !== gen) return false;
   managed.discovered = buildDiscoveredTools(
     managed.config.id,
     managed.config.name,
     managed.rawTools,
     overrides
   );
+  return true;
 }
 
 /**
@@ -288,23 +311,44 @@ async function refreshDiscovered(managed: ManagedServer): Promise<void> {
  *
  * 前置条件：discovered 已刷新（doConnect / refreshToolRegistration 先调 refreshDiscovered）。
  * 服务器未启用时仅刷新清单不注册（连接测试 D6 仍可展示工具数）。
+ *
+ * @param gen 发起操作时的代次；等待开关读库期间代次失效则放弃注册（M-03）
  */
-async function registerServerTools(managed: ManagedServer): Promise<void> {
+async function registerServerTools(managed: ManagedServer, gen: number = managed.generation): Promise<void> {
+  if (managed.generation !== gen) return;
   if (!managed.config.enabled) return; // 服务器级开关关闭时不注册
   const overrides = await getMcpToolOverrides(requireDb(), managed.config.id);
+  if (managed.generation !== gen) return; // 读库期间被断开/重连取代：不得注册
   const enabledRawTools = managed.rawTools.filter(t => overrides[t.name] !== false);
   const agentTools = adaptTools(managed.config.name, enabledRawTools, buildCallFn(managed));
   for (const tool of agentTools) {
+    const name = tool.definition.function.name;
+    // M-02 命名空间歧义防护：注册名已被其他服务器占用时不覆盖
+    // （server=a + tool=b_c 与 server=a_b + tool=c 会撞名）
+    const owner = getToolOwnerServer(name);
+    if (owner && owner !== managed.config.name) {
+      console.warn(
+        `[MCP] 工具名冲突：${name} 已归属服务器「${owner}」，` +
+          `服务器「${managed.config.name}」的同名工具跳过注册（请修改服务器名或工具名）`
+      );
+      continue;
+    }
     dynamicToolRegistry.registerExtensionTool(tool);
-    dynamicToolRegistry.addAutoEnabledFunction(tool.definition.function.name);
+    dynamicToolRegistry.addAutoEnabledFunction(name);
+    // 登记精确归属（llm.ts 会话级挂载过滤依赖此索引，不再用前缀推断）
+    indexToolOwner(name, managed.config.name);
+    managed.registeredNames.add(name);
   }
 }
 
 /** 注销该服务器全部已注册工具（断开/禁用/删除/开关刷新前调用） */
 function unregisterServerTools(managed: ManagedServer): void {
-  for (const tool of managed.discovered) {
-    dynamicToolRegistry.unregisterExtensionTool(tool.namespacedName);
+  // 按注册时记录的名称精确注销，并同步清理归属索引
+  for (const name of managed.registeredNames) {
+    dynamicToolRegistry.unregisterExtensionTool(name);
+    unindexToolOwner(name);
   }
+  managed.registeredNames.clear();
 }
 
 // ========== 连接生命周期 ==========
@@ -323,20 +367,38 @@ export async function connectServer(serverId: string): Promise<McpTestResult> {
   const managed = ensureManaged(config);
   if (managed.connecting) return managed.connecting; // 复用在途连接
 
-  managed.connecting = doConnect(managed).finally(() => {
-    managed.connecting = null;
+  // 每次发起连接推进代次：旧会话的 onclose 与在途尝试随即失效（M-03）
+  const gen = ++managed.generation;
+  const attempt = doConnect(managed, gen).finally(() => {
+    // 仅当没有更新的操作接管时才清空防抖入口
+    if (managed.generation === gen) managed.connecting = null;
   });
-  return managed.connecting;
+  managed.connecting = attempt;
+  return attempt;
 }
 
-/** 连接主流程（由 connectServer 包装并发防抖后调用） */
-async function doConnect(managed: ManagedServer): Promise<McpTestResult> {
+/** 代次失效时的统一返回（UI 按普通失败展示即可，无需区分内部原因） */
+function cancelledResult(): McpTestResult {
+  return { success: false, error: '连接操作已被后续操作取代' };
+}
+
+/**
+ * 连接主流程（由 connectServer 包装并发防抖后调用）
+ *
+ * M-03 代次保护：会话资源（client/transport）在提交前只存在于局部变量，
+ * 每个异步节点后校验代次；一旦失效立即关闭本地资源并放弃提交，
+ * 绝不改动共享的 ManagedServer 字段（那是新操作的领地）。
+ */
+async function doConnect(managed: ManagedServer, gen: number): Promise<McpTestResult> {
   const database = requireDb();
+  const isCurrent = () => managed.generation === gen;
 
-  // 拆除既有连接（编辑后重连场景）；不写 disconnected 状态（马上进入 connecting）
+  // 拆除既有连接；旧 client 的 onclose 因代次不匹配会被忽略（见下方 onclose）
   await teardown(managed);
+  if (!isCurrent()) return cancelledResult();
 
-  await applyStatus(managed, { status: 'connecting', lastError: null });
+  await applyStatus(managed, { status: 'connecting', lastError: null }, gen);
+  if (!isCurrent()) return cancelledResult();
 
   const client = new Client(getClientInfo(), { capabilities: {} });
   let transport: Transport;
@@ -344,33 +406,37 @@ async function doConnect(managed: ManagedServer): Promise<McpTestResult> {
     transport = buildTransport(managed.config);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    await applyStatus(managed, { status: 'error', lastError: error });
+    await applyStatus(managed, { status: 'error', lastError: error }, gen);
     return { success: false, error };
   }
 
-  // stdio：连接前挂 stderr 监听（SDK 保证流在 start 前可 attach，不丢早期错误输出）
-  managed.stderrBuffer = '';
+  // stdio：连接前挂 stderr 监听（SDK 保证流在 start 前可 attach，不丢早期错误输出）。
+  // 缓冲为本次尝试私有，避免被已失效的旧尝试输出污染
+  let stderrBuffer = '';
   if (transport instanceof StdioClientTransport) {
     const stderrStream = transport.stderr;
     if (stderrStream) {
       stderrStream.on('data', (chunk: Buffer) => {
-        if (managed.stderrBuffer.length < STDERR_BUFFER_LIMIT) {
-          managed.stderrBuffer += chunk.toString('utf8');
+        if (stderrBuffer.length < STDERR_BUFFER_LIMIT) {
+          stderrBuffer += chunk.toString('utf8');
         }
       });
     }
   }
 
-  // 意外断开监听：onclose 在主动 close() 时也会触发，用 manualClose 标记区分
+  // 主动关闭标记：本次尝试自行 close 时，onclose 不应按"意外断开"处理
+  let closedIntentionally = false;
   client.onclose = () => {
-    if (managed.manualClose) return;
+    if (closedIntentionally) return;
+    // 代次失效 = 该会话已被更新的连接/断开操作取代，旧回调无权改动共享状态
+    if (managed.generation !== gen) return;
     // 意外断开：注销工具、清空工具清单、状态落 disconnected
     unregisterServerTools(managed);
     managed.rawTools = [];
     managed.discovered = [];
     managed.client = null;
     managed.transport = null;
-    void applyStatus(managed, { status: 'disconnected' });
+    void applyStatus(managed, { status: 'disconnected' }, gen);
   };
   client.onerror = (err: Error) => {
     // 运行期传输错误：记录但不立即断开（SDK 可能自行恢复；P1 接自动重连 T1.2）
@@ -380,24 +446,52 @@ async function doConnect(managed: ManagedServer): Promise<McpTestResult> {
   try {
     await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
   } catch (err) {
-    const error = friendlyConnectError(err, managed);
-    await safeClose(managed);
-    await applyStatus(managed, { status: 'error', lastError: error });
+    const error = friendlyConnectError(err, managed, stderrBuffer);
+    closedIntentionally = true;
+    await closeSession(client, transport);
+    await applyStatus(managed, { status: 'error', lastError: error }, gen);
     return { success: false, error };
   }
 
-  // 握手成功，接管会话
+  // 握手成功但期间已被断开/重连：丢弃本次会话，防止"幽灵连接"（M-03）
+  if (!isCurrent()) {
+    closedIntentionally = true;
+    await closeSession(client, transport);
+    return cancelledResult();
+  }
+
+  // 提交会话（此后才允许操作共享字段）
   managed.client = client;
   managed.transport = transport;
 
+  let rawTools: McpRawTool[];
   try {
-    managed.rawTools = await listAllTools(client);
+    rawTools = await listAllTools(client);
   } catch (err) {
     const error = `连接成功但获取工具清单失败: ${err instanceof Error ? err.message : String(err)}`;
-    await safeClose(managed);
-    await applyStatus(managed, { status: 'error', lastError: error });
+    // 仅当事次仍有效时才清理共享字段（失效时新操作已接管）
+    if (managed.generation === gen) {
+      closedIntentionally = true;
+      await closeSession(client, transport);
+      managed.client = null;
+      managed.transport = null;
+      await applyStatus(managed, { status: 'error', lastError: error }, gen);
+    }
     return { success: false, error };
   }
+
+  // 拉清单期间被取代：关闭本地资源（若共享字段仍指向本次会话则一并清空）
+  if (!isCurrent()) {
+    closedIntentionally = true;
+    await closeSession(client, transport);
+    if (managed.client === client) {
+      managed.client = null;
+      managed.transport = null;
+    }
+    return cancelledResult();
+  }
+
+  managed.rawTools = rawTools;
 
   // 修剪失效的工具开关行（§4.2 增量同步），刷新清单后按开关注册
   try {
@@ -405,14 +499,19 @@ async function doConnect(managed: ManagedServer): Promise<McpTestResult> {
   } catch (err) {
     console.warn('[MCP] 工具开关修剪失败（不阻断连接）:', err);
   }
-  await refreshDiscovered(managed);
-  await registerServerTools(managed);
+
+  // 刷新清单（内部带代次校验，失效返回 false）
+  if (!(await refreshDiscovered(managed, gen))) return cancelledResult();
+
+  await registerServerTools(managed, gen);
+  if (!isCurrent()) return cancelledResult(); // 注册前已被取代（registerServerTools 内部已自检）
 
   await applyStatus(managed, {
     status: 'connected',
     lastError: null,
     toolCount: managed.discovered.length,
-  });
+  }, gen);
+  if (!isCurrent()) return cancelledResult(); // 状态写库期间被取代：不再返回旧结果
 
   return {
     success: true,
@@ -427,7 +526,7 @@ async function doConnect(managed: ManagedServer): Promise<McpTestResult> {
  * - ENOENT/EINVAL：命令不可执行 → 引导检查运行时环境（R2）
  * - stdio 启动失败：附子进程 stderr 输出（如脚本路径错误、依赖缺失）
  */
-function friendlyConnectError(err: unknown, managed: ManagedServer): string {
+function friendlyConnectError(err: unknown, managed: ManagedServer, stderrBuffer: string): string {
   const e = err as { code?: string; message?: string };
   let message: string;
 
@@ -444,33 +543,42 @@ function friendlyConnectError(err: unknown, managed: ManagedServer): string {
   }
 
   // stdio 子进程有错误输出时附上（截尾保留最新的部分）
-  if (managed.stderrBuffer.trim()) {
-    const tail = managed.stderrBuffer.slice(-1024).trim();
+  if (stderrBuffer.trim()) {
+    const tail = stderrBuffer.slice(-1024).trim();
     message += `\n服务器输出: ${tail}`;
   }
   return message;
 }
 
-/** 关闭会话并回收子进程（容错：任何一步失败不抛出） */
-async function safeClose(managed: ManagedServer): Promise<void> {
-  managed.manualClose = true;
+/**
+ * 关闭一组会话资源（不触碰 ManagedServer 字段）
+ *
+ * 抽出的原因（M-03）：代次失效的连接尝试只持有局部 client/transport，
+ * 需要在不动共享状态的前提下自行回收，因此关闭动作必须与状态清理解耦。
+ */
+async function closeSession(client: Client | null, transport: Transport | null): Promise<void> {
   try {
     // stdio：先杀进程树（Windows 下 close 的 kill 只杀直连子进程，cmd /c 包装的孙进程需 /T）
-    if (managed.transport instanceof StdioClientTransport) {
-      killProcessTree(managed.transport.pid);
+    if (transport instanceof StdioClientTransport) {
+      killProcessTree(transport.pid);
     }
-    if (managed.client) {
-      await managed.client.close();
-    } else if (managed.transport) {
-      await managed.transport.close();
+    if (client) {
+      await client.close();
+    } else if (transport) {
+      await transport.close();
     }
   } catch (err) {
     console.warn('[MCP] 关闭连接时出错（忽略）:', err);
-  } finally {
-    managed.client = null;
-    managed.transport = null;
-    managed.manualClose = false;
   }
+}
+
+/** 关闭当前会话并回收子进程（容错：任何一步失败不抛出） */
+async function safeClose(managed: ManagedServer): Promise<void> {
+  const client = managed.client;
+  const transport = managed.transport;
+  await closeSession(client, transport);
+  managed.client = null;
+  managed.transport = null;
 }
 
 /** 拆除连接（注销工具 + 关闭会话；不写状态，由调用方决定后续状态） */
@@ -486,14 +594,43 @@ async function teardown(managed: ManagedServer): Promise<void> {
 export async function disconnectServer(serverId: string): Promise<void> {
   const managed = servers.get(serverId);
   if (!managed) return;
+  // 推进代次：在途连接与旧 onclose 全部失效（M-03）
+  const gen = ++managed.generation;
+  // 断开即取消防抖复用入口；在途尝试检测到代次失效后会自行关闭本地资源
+  managed.connecting = null;
   await teardown(managed);
-  await applyStatus(managed, { status: 'disconnected', lastError: null });
+  await applyStatus(managed, { status: 'disconnected', lastError: null }, gen);
 }
 
 /** 重连：拆除后重建 */
 export async function reconnectServer(serverId: string): Promise<McpTestResult> {
   await disconnectServer(serverId);
-  return connectServer(serverId);
+  const result = await connectServer(serverId);
+  // M-04：未启用服务器的"测试连接"仅借连接验证，成功后立即回收，避免禁用状态常驻连接
+  if (result.success) {
+    const managed = servers.get(serverId);
+    if (managed && !managed.config.enabled) {
+      await closeTestConnection(serverId);
+    }
+  }
+  return result;
+}
+
+/**
+ * 关闭"保存即测试/测试连接"建立的连接（M-04）
+ *
+ * 未启用的服务器不应保持连接：测试结束立即回收连接与子进程，
+ * 状态回落 disconnected，但保留 lastError（失败信息仍供卡片展示）。
+ */
+export async function closeTestConnection(serverId: string): Promise<void> {
+  const managed = servers.get(serverId);
+  if (!managed) return;
+  // 推进代次：使在途连接与旧 onclose 失效（与 disconnectServer 同语义）
+  const gen = ++managed.generation;
+  managed.connecting = null;
+  await teardown(managed);
+  // 不传 lastError：undefined 表示保持原值（测试失败摘要不被清空）
+  await applyStatus(managed, { status: 'disconnected' }, gen);
 }
 
 // ========== 模块级入口（main.ts 调用） ==========
@@ -530,7 +667,7 @@ export async function initMcpModule(database: sqlite3.Database): Promise<void> {
  */
 export function shutdownAll(): void {
   for (const managed of servers.values()) {
-    managed.manualClose = true;
+    managed.generation++; // 使在途连接与旧回调失效，避免退出过程中再改状态
     unregisterServerTools(managed);
     if (managed.transport instanceof StdioClientTransport) {
       killProcessTree(managed.transport.pid);
@@ -547,9 +684,13 @@ export function shutdownAll(): void {
 
 /** 服务器卡片列表：库中配置 + 内存实时状态融合（未连接过的显示 disconnected） */
 export async function getServerStatuses(): Promise<McpServerListItem[]> {
-  const configs = await listMcpServers(requireDb());
+  const database = requireDb();
+  // M-13：读取持久化运行态作为内存缺失时的回退（重启后仍能展示上次错误与工具数）
+  const runtime = await listMcpServerRuntime(database);
+  const configs = await listMcpServers(database);
   return configs.map(config => {
     const managed = servers.get(config.id);
+    const persisted = runtime.get(config.id);
     return {
       id: config.id,
       name: config.name,
@@ -560,9 +701,10 @@ export async function getServerStatuses(): Promise<McpServerListItem[]> {
       hasHeaders: !!config.headers && Object.keys(config.headers).length > 0,
       hasEnv: !!config.env && Object.keys(config.env).length > 0,
       enabled: config.enabled,
+      // status 以内存态为准（重启后进程态不可信）；lastError/toolCount 允许回退到库
       status: managed ? managed.status : 'disconnected',
-      toolCount: managed ? managed.discovered.length : 0,
-      lastError: managed ? managed.lastError : null,
+      toolCount: managed ? managed.discovered.length : (persisted?.toolCount ?? 0),
+      lastError: managed ? managed.lastError : (persisted?.lastError ?? null),
     };
   });
 }
@@ -609,11 +751,14 @@ export async function setServerEnabled(serverId: string, enabled: boolean): Prom
 /** 工具级开关变更后的注册刷新（toggle-tool）：按最新 overrides 重注册 */
 export async function refreshToolRegistration(serverId: string): Promise<void> {
   const managed = servers.get(serverId);
-  if (!managed || !managed.client) return; // 未连接无需注册
+  // 未连接或正在连接时无需刷新：在途连接提交后自会按最新开关注册（避免与之交错）
+  if (!managed || !managed.client || managed.connecting) return;
+  // 固定本次操作代次，避免刷新过程中被重连/断开取代后继续写入
+  const gen = managed.generation;
   unregisterServerTools(managed);
-  await refreshDiscovered(managed);
-  await registerServerTools(managed);
-  await applyStatus(managed, { status: 'connected', toolCount: managed.discovered.length });
+  if (!(await refreshDiscovered(managed, gen))) return;
+  await registerServerTools(managed, gen);
+  await applyStatus(managed, { status: 'connected', toolCount: managed.discovered.length }, gen);
 }
 
 /**
@@ -623,6 +768,8 @@ export async function removeServer(serverId: string): Promise<void> {
   const database = requireDb();
   const managed = servers.get(serverId);
   if (managed) {
+    managed.generation++; // 使在途连接与旧 onclose 失效（M-03）
+    managed.connecting = null;
     unregisterServerTools(managed);
     await safeClose(managed);
     servers.delete(serverId);

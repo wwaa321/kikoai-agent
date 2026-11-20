@@ -16,10 +16,12 @@ import {
   McpServerSaveInput,
   MCP_IPC_CHANNELS,
   normalizeServerName,
+  toSafeServerSummary,
 } from './mcp-types';
 import { saveMcpServer, getMcpServerByName, setMcpToolOverride, getConversationMountedServers, setConversationMountedServers } from './mcp-db';
 import {
   connectServer,
+  closeTestConnection,
   removeServer,
   setServerEnabled,
   getServerStatuses,
@@ -29,6 +31,35 @@ import {
 } from './mcp-client-manager';
 
 /**
+ * 校验并归一化字符串映射（headers / env，M-12）
+ *
+ * 规则：
+ * - undefined / null → 不提供（更新时保持库中原值）
+ * - 必须是普通对象；数组 / 原始值 → 报错
+ * - 值为 string 原样保留；number / boolean 转 string；对象 / 数组 / null 拒绝
+ */
+function normalizeStringMap(
+  value: unknown,
+  field: string
+): { map: Record<string, string> } | { error: string } {
+  if (value === undefined || value === null) return { map: {} };
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    return { error: `${field} 必须是键值对象` };
+  }
+  const map: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw === 'string') {
+      map[key] = raw;
+    } else if (typeof raw === 'number' || typeof raw === 'boolean') {
+      map[key] = String(raw);
+    } else {
+      return { error: `${field}.${key} 的值必须是字符串` };
+    }
+  }
+  return { map };
+}
+
+/**
  * 校验保存入参，返回规范化后的输入；不合法时返回错误信息字符串
  *
  * 校验规则（§6.3）：
@@ -36,8 +67,16 @@ import {
  * - transport ∈ http/sse/stdio
  * - stdio 型必填 command；http/sse 型必填 url 且为合法 http(s) 地址
  * - url/command 做首尾空白清理
+ * - headers / env / args 做结构校验（M-12：IPC 边界不信任渲染进程入参）
  */
 function validateAndNormalizeInput(input: McpServerSaveInput): { input: McpServerSaveInput } | { error: string } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { error: '参数无效：服务器配置必须是对象' };
+  }
+  if (input.id !== undefined && typeof input.id !== 'string') {
+    return { error: '参数无效：id 必须是字符串' };
+  }
+
   const name = normalizeServerName(String(input.name ?? ''));
   const transport = input.transport;
 
@@ -62,13 +101,37 @@ function validateAndNormalizeInput(input: McpServerSaveInput): { input: McpServe
     }
   }
 
+  // headers / env：键值必须是标量（M-12）
+  const headers = normalizeStringMap(input.headers, 'headers');
+  if ('error' in headers) return { error: headers.error };
+  const env = normalizeStringMap(input.env, 'env');
+  if ('error' in env) return { error: env.error };
+
+  // args：必须是标量数组（M-12）
+  let args: string[] | undefined;
+  if (input.args !== undefined) {
+    if (!Array.isArray(input.args)) return { error: 'args 必须是字符串数组' };
+    args = [];
+    for (const item of input.args) {
+      if (typeof item === 'string') {
+        args.push(item);
+      } else if (typeof item === 'number' || typeof item === 'boolean') {
+        args.push(String(item));
+      } else {
+        return { error: 'args 的元素必须是字符串' };
+      }
+    }
+  }
+
   return {
     input: {
       ...input,
       name,
       url: url || undefined,
       command: command || undefined,
-      args: Array.isArray(input.args) ? input.args.map(String) : undefined,
+      headers: headers.map,
+      env: env.map,
+      args,
     },
   };
 }
@@ -106,7 +169,13 @@ export function registerMcpHandlers(database: sqlite3.Database): void {
       // 4. 保存即测试（D6）：无论 enabled 与否立即连接验证，JSON 错误/token 失效在保存刻暴露
       const testResult = await connectServer(server.id);
 
-      return { success: true, server, testResult };
+      // M-04：未启用的服务器只借助连接完成验证，测试成功即关闭，避免禁用服务器常驻连接/子进程
+      if (!server.enabled && testResult.success) {
+        await closeTestConnection(server.id);
+      }
+
+      // M-01：只回传安全摘要，绝不把 headers/env 明文送回渲染进程
+      return { success: true, server: toSafeServerSummary(server), testResult };
     } catch (err) {
       console.error('[MCP] 保存服务器失败:', err);
       return { success: false, error: err instanceof Error ? err.message : String(err) };
