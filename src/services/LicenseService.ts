@@ -17,7 +17,29 @@ export interface LicenseInfo {
   isPremium: boolean;
 }
 
+/** 商业形态：与主进程 electron/license-config.ts 的 LicenseMode 保持一致 */
+export type LicenseMode = 'free' | 'paid';
+
 export class LicenseService {
+  /**
+   * 当前商业形态
+   * 由 preload 同步注入；读取失败时回退为 free，保证免费版本不被误锁。
+   */
+  static get mode(): LicenseMode {
+    try {
+      const mode = window.electron?.license?.mode;
+      if (mode === 'free' || mode === 'paid') return mode;
+    } catch (e) {
+      console.error('Failed to read license mode:', e);
+    }
+    return 'free';
+  }
+
+  /** 是否为完全免费模式 */
+  static get isFreeMode(): boolean {
+    return LicenseService.mode === 'free';
+  }
+
   /**
    * 检查当前授权状态
    * 通过 IPC 调用主进程的 license:check handler
@@ -31,11 +53,20 @@ export class LicenseService {
       console.error('Failed to check license via IPC:', e);
     }
 
-    // 降级：IPC 不可用时返回试用状态，不阻断用户
+    // 降级：IPC 不可用时按商业形态返回。
+    // 免费模式放行；付费模式返回受限状态，避免异常时绕过授权。
+    if (LicenseService.isFreeMode) {
+      return {
+        status: 'active',
+        daysRemaining: 0,
+        isPremium: true,
+      };
+    }
+
     return {
-      status: 'trial',
-      daysRemaining: 30,
-      isPremium: true,
+      status: 'expired',
+      daysRemaining: 0,
+      isPremium: false,
     };
   }
 

@@ -1,6 +1,7 @@
 import { ipcMain, net } from 'electron';
 import { machineIdSync } from 'node-machine-id';
 import sqlite3 from 'sqlite3';
+import { IS_FREE_MODE, LICENSE_MODE } from './license-config';
 
 // 激活服务器地址
 const ACTIVATION_SERVER = 'http://REDACTED-HOST/api/v1/activate';
@@ -119,6 +120,16 @@ async function verifyActivationCode(code: string, deviceId: string): Promise<{ s
  * 注册所有 license 相关的 IPC 处理器
  */
 export function registerLicenseHandlers(db: sqlite3.Database): void {
+  /**
+   * IPC: license:get-mode（同步）
+   * 供沙箱 preload 在窗口加载时同步读取商业形态。
+   * 不能在 preload 中 require('./license-config')：沙箱 preload 不支持加载本地模块，
+   * 一旦加载失败会导致整个 preload 中断、window.electron 不可用。
+   */
+  ipcMain.on('license:get-mode', (event) => {
+    event.returnValue = LICENSE_MODE;
+  });
+
   // 初始化 license 表
   db.run(`CREATE TABLE IF NOT EXISTS license (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,6 +151,16 @@ export function registerLicenseHandlers(db: sqlite3.Database): void {
    * 检查当前授权状态（试用/已激活/已过期）
    */
   ipcMain.handle('license:check', async () => {
+    // 免费模式：直接返回已激活高级授权。
+    // 注意必须在任何数据库读写之前返回，确保不初始化试用期、不写 license_status。
+    if (IS_FREE_MODE) {
+      return {
+        status: 'active' as const,
+        daysRemaining: 0,
+        isPremium: true,
+      };
+    }
+
     try {
       // 1. 检查是否有有效的激活记录
       const license = await dbGet(db, 'SELECT * FROM license WHERE is_active = 1 LIMIT 1');
@@ -197,6 +218,12 @@ export function registerLicenseHandlers(db: sqlite3.Database): void {
    * 提交激活码进行远程验证并写入本地凭证
    */
   ipcMain.handle('license:activate', async (_event, code: string) => {
+    // 免费模式：关闭激活通道，不发起远程验证。
+    // 原验证逻辑完整保留，恢复付费时只需关闭该分支。
+    if (IS_FREE_MODE) {
+      return { success: false, message: '当前版本已全部免费，无需激活' };
+    }
+
     try {
       // 1. 参数格式校验：8位字母数字
       if (!code || !/^[A-Za-z0-9]{8}$/.test(code.trim())) {

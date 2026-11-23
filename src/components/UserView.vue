@@ -31,6 +31,8 @@ const handleActivate = async () => {
 };
 
 const statusText = computed(() => {
+  // 免费模式不展示试用/高级身份
+  if (userStore.isFreeMode) return '免费版';
   if (userStore.licenseStatus === 'active') return '尊贵的高级版用户';
   if (userStore.licenseStatus === 'trial') return `试用版（剩余 ${userStore.daysRemaining} 天）`;
   return '试用期已结束';
@@ -42,12 +44,19 @@ const statusText = computed(() => {
     <!-- 阶段3（T3-2）：卡片底座走全局 .card（--panel/--border/--r-md/--shadow-1） -->
     <div class="content-container card">
       <div class="header">
-        <h2>激活 KikoAI Agent</h2>
+        <h2>{{ userStore.isFreeMode ? 'KikoAI Agent' : '激活 KikoAI Agent' }}</h2>
         <p class="status-badge" :class="userStore.licenseStatus">{{ statusText }}</p>
       </div>
 
       <div class="body">
-        <div v-if="userStore.licenseStatus !== 'active'">
+        <!-- 免费模式：入口虽已在侧栏隐藏，这里仍做防御性展示 -->
+        <div v-if="userStore.isFreeMode" class="success-state">
+          <div class="icon">✓</div>
+          <p>当前为免费版</p>
+          <p class="sub-text">全部功能已开放，无需激活。</p>
+        </div>
+
+        <div v-else-if="userStore.licenseStatus !== 'active'">
           <p class="description">
             获取激活码以解锁所有高级功能，包括 Agent 智能体、插件系统和记忆库。
           </p>

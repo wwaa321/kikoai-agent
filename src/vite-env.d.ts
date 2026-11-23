@@ -384,6 +384,8 @@ declare global {
         removeEventListener: () => void;
       };
       license: {
+        /** 当前商业形态：'free' 全功能免费 / 'paid' 试用+激活码 */
+        mode: 'free' | 'paid';
         check: () => Promise<{ status: 'trial' | 'active' | 'expired'; daysRemaining: number; isPremium: boolean }>;
         activate: (code: string) => Promise<{ success: boolean; message: string }>;
         getStatus: () => Promise<{ isActivated: boolean; activatedAt?: string; deviceId?: string }>;

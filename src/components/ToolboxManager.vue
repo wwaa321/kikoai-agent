@@ -83,7 +83,8 @@ async function handleToggle(toolId: string) {
               <div class="tool-info">
                 <div class="tool-name-row">
                   <span class="tool-name">{{ tool.name }}</span>
-                  <span v-if="tool.isPremium" class="premium-badge">👑 高级</span>
+                  <!-- 免费模式：不展示高级徽章，对外表现为全功能免费 -->
+                  <span v-if="tool.isPremium && !userStore.isFreeMode" class="premium-badge">👑 高级</span>
                   <!-- 待配置小标（纯 CSS 圆点胶囊）：已启用但仓库目录未配置的软提醒 -->
                   <span
                     v-if="shouldShowSetupBadge(tool.id)"

@@ -70,14 +70,20 @@ const toolboxExtItems = computed<MenuItem[]>(() =>
 );
 
 /** 底部 foot 区：低频项沉底（demo sidebar-foot 语言），与导航区隔开 */
-const footItems = computed<MenuItem[]>(() => [
-  { id: 'settings', icon: Settings, label: '设置' },
-  {
-    id: 'user',
-    icon: userStore.isPremium ? Crown : User,
-    label: userStore.isPremium ? 'Premium' : 'Activate',
-  },
-]);
+const footItems = computed<MenuItem[]>(() => {
+  const items: MenuItem[] = [{ id: 'settings', icon: Settings, label: '设置' }];
+
+  // 免费模式：产品不再暴露付费身份与激活入口，直接隐藏用户项
+  if (!userStore.isFreeMode) {
+    items.push({
+      id: 'user',
+      icon: userStore.isPremium ? Crown : User,
+      label: userStore.isPremium ? 'Premium' : 'Activate',
+    });
+  }
+
+  return items;
+});
 
 const extensionMenuItems = computed<MenuItem[]>(() => {
   return toolboxStore.sidebarEntries.map(entry => ({

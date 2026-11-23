@@ -2,6 +2,23 @@ import { contextBridge, ipcRenderer } from 'electron';
 // MCP 模块类型（type-only import，编译期擦除，preload 运行时零业务依赖）
 import type { McpServerSaveInput, McpStatusChangedPayload } from './mcp/mcp-types';
 
+/**
+ * 同步读取主进程的商业形态。
+ *
+ * 注意：preload 运行在沙箱环境，不能 require 本地模块（如 license-config），
+ * 否则整个 preload 会加载失败，导致 window.electron 全部不可用。
+ * 因此这里通过同步 IPC 向主进程取值。
+ */
+function getLicenseMode(): 'free' | 'paid' {
+  try {
+    const mode = ipcRenderer.sendSync('license:get-mode');
+    return mode === 'paid' ? 'paid' : 'free';
+  } catch (err) {
+    console.error('[preload] 读取商业形态失败，回退为 free:', err);
+    return 'free';
+  }
+}
+
 // --------- Expose some API to the Renderer process ---------
 contextBridge.exposeInMainWorld('ipcRenderer', {
   on(...args: Parameters<typeof ipcRenderer.on>) {
@@ -444,6 +461,8 @@ contextBridge.exposeInMainWorld('electron', {
     },
   },
   license: {
+    /** 当前商业形态：'free' 全功能免费 / 'paid' 试用+激活码 */
+    mode: getLicenseMode(),
     check: () =>
       ipcRenderer.invoke('license:check'),
     activate: (code: string) =>

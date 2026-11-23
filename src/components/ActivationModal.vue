@@ -70,7 +70,8 @@ const statusText = computed(() => {
 
 <template>
   <!-- 阶段3（T3-2）：接入阶段1通用模态样式包（modal-overlay + modal-card modal-sm） -->
-  <div v-if="modelValue" class="modal-overlay" @click.self="close">
+  <!-- 免费模式：整个激活弹窗不渲染，内部统一拦截可覆盖全部调用点 -->
+  <div v-if="modelValue && !userStore.isFreeMode" class="modal-overlay" @click.self="close">
     <div class="modal-card modal-sm activation-card">
       <button class="close-btn icon-btn" @click="close" title="关闭">×</button>
 
