@@ -32,6 +32,7 @@
 | M-14 | P2 | 加密密钥强度需如实定位（文档/注释） | `communication-service.ts` 注释 | ✅ |
 | M-15 | P2 | 类型双份定义已发生漂移 | `vite-env.d.ts`、`src/mcp-types.ts`、`mcp-contract-check.ts` | ✅ |
 | M-16 | P2 | 不支持 MCP Resources（只读资源对 Agent 不可见） | `mcp-tool-adapter.ts`、`mcp-client-manager.ts` | ✅ |
+| M-17 | P0 | 工具名含 `.` 等字符导致供应商 400（tools[n].function.name） | `mcp-tool-adapter.ts` | ✅ |
 
 ## 3. 详细修复项
 
@@ -387,6 +388,26 @@
 
 **落地实现（2026-11-20）**：`mcp-tool-adapter.ts` 新增 `buildResourceVirtualTools` / `serializeResourceListText` / `serializeReadResourceContents` 及虚拟工具名常量；`mcp-client-manager.ts` 新增 `ManagedServer.virtualTools`、能力检测 `buildVirtualResourceTools`、合并视图 `allRawTools`、调用路由 `callListResources` / `callReadResource`；工具修剪、清单刷新、注册过滤均改用合并视图，生命周期清理同步覆盖虚拟工具。
 
+### M-17 [P0] 工具名含 `.` 等字符导致供应商 400
+
+**问题**：`buildNamespacedName` 直接拼接 `mcp_<server>_<tool>`，未校验字符。MCP 协议允许工具名包含 `.`（Commerce Visual Editor 暴露 `project.create`、`canvas.update`、`design.applyLanguage` 等），但 OpenAI 兼容接口要求 `^[a-zA-Z0-9_-]+$`，点号会让整个 Chat Completions 请求报 `400 Invalid 'tools[63].function.name'`，表现为"能发现工具、一对话就报错"。
+
+**修复方案**：
+- `serverName` / `toolName` 中不符合 `[a-zA-Z0-9_-]` 的字符统一替换为 `_`
+- `toolName` 发生过替换时追加确定性短哈希（`stableHash6`），避免 `a.b` 与 `a_b` 归一化后撞名
+- 未发生替换的常见工具名保持简短；空名兜底；超长仍走原有 64 字符截断 + 哈希
+- 调用侧无需改动：`adaptTools` 的 execute 闭包本就捕获原始 `tool.name`，注册名与调用名解耦
+
+**证据位置**：`electron/mcp/mcp-tool-adapter.ts` 的 `buildNamespacedName`
+
+**验收标准**：
+- `- [x]` `project.create` → `mcp_commerce_visual_editor_project_create_<hash>`，符合 `^[a-zA-Z0-9_-]+$`
+- `- [x]` 合法名（如 `echo`）输出保持不变
+- `- [x]` 中文/超长/空工具名均输出合法且长度 ≤ 64
+- `- [ ]` 运行时确认（Commerce Visual Editor 挂载后正常对话）
+
+**落地实现（2026-11-30）**：新增 `ILLEGAL_TOOL_NAME_CHARS` 白名单净化与替换时哈希后缀；模块头注释同步说明。
+
 ---
 
 ## 4. 修复批次建议
@@ -415,6 +436,7 @@
 - [ ] 删除服务器后无残留 `mcp_tool_overrides` 行
 - [ ] 断网/杀子进程模拟意外断开，状态与工具列表正确回收
 - [ ] 声明 `resources` 的服务器（如 filesystem）出现 `list_resources` / `read_resource`，且能列出并读取资源
+- [ ] 含点号工具名的服务器（Commerce Visual Editor）挂载后能正常对话，不再报 `tools[n].function.name` 400
 
 ## 6. 进度更新记录
 
@@ -427,3 +449,4 @@
 | 2026-11-20 | KIKO | 批次二 M-05 ~ M-09 完成实现（命名规范化统一、enabled 三态、删除事务、camelCase 分词、工具结果 100k 字符头尾截断），双侧类型检查通过 |
 | 2026-11-20 | KIKO | 批次三 M-10 ~ M-15 完成实现（导入限流并发+进度、挂载失败回滚提示、IPC 结构校验、运行态读库回退、加密注释定位、渲染类型单一来源+契约校验），双侧类型检查通过；全部代码改造完成，运行时回归待执行 |
 | 2026-11-20 | KIKO | 新增 M-16：按虚拟工具方案支持 MCP Resources（list_resources / read_resource），Electron 类型检查通过；真实 resources 服务器运行时验证待执行 |
+| 2026-11-30 | KIKO | 新增并修复 M-17：工具名净化（点号等非法字符 → `_` + 确定性哈希），解决 Commerce Visual Editor 导致的 `tools[n].function.name` 400；Electron 类型检查通过，运行时复测待执行 |

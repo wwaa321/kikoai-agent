@@ -2,7 +2,8 @@
  * MCP 模块 - MCP Tool → AgentTool 转换器
  *
  * 职责（设计方案 §6.1 / D7 / D12 / §4.3）：
- * - 命名空间转换：MCP 工具名 → `mcp_<server>_<tool>`（D7，防与现有 14 组工具撞名）
+ * - 命名空间转换：MCP 工具名 → `mcp_<server>_<tool>`（D7，防与现有 14 组工具撞名）；
+ *   非法字符净化 + 确定性哈希，兼容 OpenAI 工具名白名单（M-17）
  * - 写操作 HITL 启发式：按工具名分词匹配写操作词根（D12），挂 x-hitl: confirm；
  *   优先信任协议级 annotations.readOnlyHint（比名称启发式可靠）
  * - 工具清单描述：构建前端展示用的 McpDiscoveredTool 数组
@@ -88,6 +89,15 @@ export function isWriteOperationTool(tool: McpRawTool): boolean {
 /** OpenAI function calling 工具名长度上限（超出会被 API 拒绝） */
 const MAX_TOOL_NAME_LENGTH = 64;
 
+/**
+ * OpenAI 兼容接口的工具名字符白名单：`^[a-zA-Z0-9_-]+$`
+ *
+ * MCP 协议本身允许工具名包含 `.`（如 Commerce Visual Editor 的 `project.create`），
+ * 但供应商侧会校验该正则，任意一个不合法的注入名都会让整个 Chat Completions
+ * 请求 400（tools[n].function.name），而不是只失败单个工具。
+ */
+const ILLEGAL_TOOL_NAME_CHARS = /[^a-zA-Z0-9_-]/g;
+
 /** djb2 字符串哈希 → 6 位十六进制（超长名截断后的防撞名后缀） */
 function stableHash6(s: string): string {
   let h = 5381;
@@ -100,12 +110,24 @@ function stableHash6(s: string): string {
 /**
  * 构建命名空间工具名：`mcp_<server>_<tool>`（D7）
  *
+ * 字符净化（M-17）：
+ * - serverName / toolName 中不符合 `[a-zA-Z0-9_-]` 的字符统一替换为 `_`
+ *   （典型场景：MCP 允许的 `project.create`，点号会被供应商拒绝）
+ * - toolName 发生过替换时追加确定性短哈希，避免 `a.b` 与 `a_b` 归一化后撞名；
+ *   未发生替换的常见名字保持简短
+ * - 纯非法字符（如全中文）替换后仍是下划线，仍属合法；空名兜底为 `tool`
+ *
  * 超过 64 字符时截断并追加确定性哈希后缀：
- * 同一 server+tool 输入恒定（重启/重连后名字稳定，不破坏 mcp_tool_overrides 关联），
- * 哈希冲突概率 ~1/1600万，P0 可接受。
+ * 同一 server+tool 输入恒定（重启/重连后名字稳定），哈希冲突概率 ~1/1600万。
  */
 export function buildNamespacedName(serverName: string, toolName: string): string {
-  const full = `mcp_${serverName}_${toolName}`;
+  const rawTool = String(toolName ?? '');
+  // 服务器名已在保存时规范化，此处再做一次防御性净化，保证拼接结果一定合法
+  const safeServer = String(serverName ?? '').replace(ILLEGAL_TOOL_NAME_CHARS, '_') || 'server';
+  const safeTool = rawTool.replace(ILLEGAL_TOOL_NAME_CHARS, '_') || 'tool';
+  // 仅在被替换时加哈希：既消除归一化撞名，又不污染正常工具名
+  const toolPart = safeTool === rawTool ? safeTool : `${safeTool}_${stableHash6(rawTool)}`;
+  const full = `mcp_${safeServer}_${toolPart}`;
   if (full.length <= MAX_TOOL_NAME_LENGTH) return full;
   const hash = stableHash6(full);
   return `${full.slice(0, MAX_TOOL_NAME_LENGTH - hash.length - 1)}_${hash}`;
