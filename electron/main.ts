@@ -448,8 +448,8 @@ app.whenReady().then(async () => {
   capabilityRegistry.initialize(db);
   registerCapabilityHandlers(db);
 
-  // 注册附件解析服务
-  registerAttachmentHandlers();
+  // 注册附件解析服务（database 用于会话级附件挂载持久化）
+  registerAttachmentHandlers(db);
 
   // 注册交接服务（agent_handoffs 表 + IPC handlers，须在心跳服务前注册：
   // 心跳注册时会立即执行一次调度检查，交接表须先就绪）

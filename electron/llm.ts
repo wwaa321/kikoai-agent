@@ -404,6 +404,15 @@ export class LLMService {
       return { success: false, error: 'No pending HITL request found' };
     });
 
+    // 解析模型上下文窗口（渲染进程用于附件 token 预算，避免固定字符阈值误伤英文长文）
+    ipcMain.handle('llm-resolve-context-window', async (_event, model?: string) => {
+      try {
+        return { success: true, contextWindow: resolveContextWindow(model) };
+      } catch (err: any) {
+        return { success: false, error: err.message };
+      }
+    });
+
     // 流式聊天（支持普通模式和 Agent 模式）
     ipcMain.handle('llm-chat-stream', async (event, { providerId, messages, model, agentMode, conversationId, autoConfirm }) => {
       // 为本次请求创建 AbortController，支持用户中断

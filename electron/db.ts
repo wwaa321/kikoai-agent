@@ -568,6 +568,7 @@ export function initDB() {
       migrateMaxTokensUnlimited();
       migrateNoteVaultDefault();
       migrateConversationsMcpMounted();
+      migrateConversationsAttachmentsMounted();
       migrateAAAppsAgentToolsEnabled();
     }
   });
@@ -594,6 +595,36 @@ export function initDB() {
               console.error('[DB] Failed to add mcp_mounted column:', alterErr);
             } else {
               console.log('[DB] Migrated conversations table: added mcp_mounted column');
+            }
+          }
+        );
+      }
+    });
+  }
+
+  /**
+   * 列迁移：conversations 表新增 attachments_mounted 列（会话级附件挂载）
+   *
+   * - 存储 JSON 数组字符串（附件描述信息：文件名/类型/大小/字数/源路径/是否图片），
+   *   不存储解析后的正文，避免数据库膨胀；恢复挂载时按源路径重新解析
+   * - NULL/空数组 = 该对话未挂载任何附件
+   * - 旧库升级不丢数据：ALTER TABLE ADD COLUMN 追加可空列，旧行保持 NULL
+   */
+  function migrateConversationsAttachmentsMounted() {
+    dbInstance.all("PRAGMA table_info(conversations)", (err, columns: any[]) => {
+      if (err) {
+        console.error('[DB] Failed to check conversations columns:', err);
+        return;
+      }
+      const columnNames = columns.map(col => col.name);
+      if (!columnNames.includes('attachments_mounted')) {
+        dbInstance.run(
+          'ALTER TABLE conversations ADD COLUMN attachments_mounted TEXT DEFAULT NULL',
+          (alterErr) => {
+            if (alterErr) {
+              console.error('[DB] Failed to add attachments_mounted column:', alterErr);
+            } else {
+              console.log('[DB] Migrated conversations table: added attachments_mounted column');
             }
           }
         );

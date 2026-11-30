@@ -207,6 +207,9 @@ interface Attachment {
   charCount: number;
   status: 'loading' | 'ready' | 'error';
   error?: string;
+  sourcePath?: string;    // 源文件绝对路径（会话挂载持久化后用于重新解析）
+  sent?: boolean;         // 是否已参与过发送（仅本轮元数据写库标记，不持久化）
+  tokenEstimate?: number; // 解析后估算的 token 数（附件预算用，不持久化）
   // 图片附件字段
   isImage?: boolean;
   imageBase64?: string;   // base64（不含 data: 前缀）
@@ -996,6 +999,87 @@ async function respondHITL(approved: boolean) {
 const attachments = ref<Attachment[]>([]);
 const MAX_ATTACHMENTS = 5;
 
+// ========== 附件 token 预算（按模型上下文窗口自适应） ==========
+/** 附件预算占模型窗口的比例：小窗口更保守，大窗口给 40% */
+const ATTACHMENT_BUDGET_RATIO_SMALL = 0.35;
+const ATTACHMENT_BUDGET_RATIO = 0.4;
+/** 预算下限/上限（tokens）：兼顾 32K 小模型与 1M 大模型的单轮成本 */
+const ATTACHMENT_BUDGET_MIN_TOKENS = 8000;
+const ATTACHMENT_BUDGET_MAX_TOKENS = 120000;
+/** 当前模型上下文窗口（tokens），由主进程 resolveContextWindow 解析；默认 128K */
+const modelContextWindow = ref(128000);
+
+/**
+ * 是否存在仍在解析中的附件
+ * 解析完成前正文为空，此时发送会因 status !== 'ready' 被静默丢弃，故禁止发送
+ */
+const hasPendingAttachments = computed(() => attachments.value.some(a => a.status === 'loading'));
+
+/** 附件 token 预算：窗口 ≤64K 取 35%，其余取 40%，并夹在上下限之间 */
+const attachmentTokenBudget = computed(() => {
+  const win = modelContextWindow.value;
+  const ratio = win <= 64000 ? ATTACHMENT_BUDGET_RATIO_SMALL : ATTACHMENT_BUDGET_RATIO;
+  return Math.min(
+    ATTACHMENT_BUDGET_MAX_TOKENS,
+    Math.max(ATTACHMENT_BUDGET_MIN_TOKENS, Math.floor(win * ratio))
+  );
+});
+
+/** 已挂载附件占用的 token 估算（文本按 CJK/ASCII 加权，图片 1024/张，与主进程口径一致） */
+const mountedAttachmentTokens = computed(() =>
+  attachments.value.reduce((sum, a) => {
+    if (a.status !== 'ready') return sum;
+    return sum + (a.isImage ? 1024 : (a.tokenEstimate || 0));
+  }, 0)
+);
+
+/** 附件是否超出当前模型的预算 */
+const attachmentBudgetExceeded = computed(
+  () => mountedAttachmentTokens.value > attachmentTokenBudget.value
+);
+
+/**
+ * 估算文本 token 数（CJK ≈ 1 token/字，其余 ≈ 4 字符/token）
+ * 与 electron/context-usage.ts 的 estimateTextTokens 同一口径；
+ * 渲染进程无法直接引用主进程模块，故保留纯函数副本（改动时需两边同步）
+ */
+function estimateTextTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const isCjk =
+      (cp >= 0x2e80 && cp <= 0xa4cf) ||
+      (cp >= 0xac00 && cp <= 0xd7af) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe30 && cp <= 0xfe4f) ||
+      (cp >= 0xff00 && cp <= 0xffef) ||
+      (cp >= 0x1f300 && cp <= 0x1faff);
+    if (isCjk) cjk++;
+    else other++;
+  }
+  return cjk + Math.ceil(other / 4);
+}
+
+/** 按当前模型解析上下文窗口，刷新附件预算（模型切换/服务商更新时生效） */
+async function refreshAttachmentBudget(): Promise<void> {
+  try {
+    const res = await window.electron.llm.resolveContextWindow(currentModel.value || undefined);
+    if (res.success && res.contextWindow) {
+      modelContextWindow.value = res.contextWindow;
+    }
+  } catch (err) {
+    // 解析失败保留默认窗口，不影响附件挂载
+    console.warn('[ChatWindow] 解析模型上下文窗口失败:', err);
+  }
+}
+
+// 模型变化（首次加载 / 手动切换 / 服务商更新）时重新计算附件预算
+watch(currentModel, () => {
+  void refreshAttachmentBudget();
+}, { immediate: true });
+
 /** 新建对话：生成中禁止（当前为单流架构，不支持并行会话，实际禁用逻辑在按钮 disabled 上，此处兜底） */
 function handleNewSession() {
   if (isLoading.value) return;
@@ -1051,8 +1135,6 @@ const toastMessage = ref('');
 const toastType = ref<'success' | 'error'>('success');
 
 watch(() => props.sessionId, async (newId) => {
-  // 切换对话时清空附件列表
-  attachments.value = [];
   // 切换对话：上下文用量属于会话级数据，先清空（收到该会话首次请求事件后重新填充）
   contextUsage.value = null;
   // 峰值同样按会话隔离，避免把上一个会话的水位带到新会话
@@ -1060,13 +1142,19 @@ watch(() => props.sessionId, async (newId) => {
   // T1.6b：切换对话时重新加载该对话的 MCP 挂载列表（与附件清理同惯例）
   loadMountedServers(newId);
   if (newId) {
-    // If we are currently generating a session (just created it), 
-    // skip loading from DB to avoid overwriting local state
+    // 本次发送刚创建的新会话：sendMessage 正在消费 attachments（注入 + 元数据落库），
+    // 此处若清空会导致附件在读取前丢失（修复：附件未注入 + 消息气泡无附件标识）。
+    // 附件为会话级挂载，不随发送清空，交给切换逻辑按对话恢复
     if (newId === generatingSessionId.value) {
       return;
     }
+    // 切换到其他历史对话时才清空附件列表，并恢复该对话已挂载的附件
+    attachments.value = [];
+    await loadMountedAttachments(newId);
     await loadSession(newId);
   } else {
+    // 新建空对话：附件与消息一并清空
+    attachments.value = [];
     messages.value = [];
     // 会话清空时同步清空渲染缓存，避免残留旧会话的缓存条目
     clearMdRenderCache();
@@ -1251,21 +1339,31 @@ async function selectAttachmentFiles() {
         content: '',
         charCount: 0,
         status: 'loading',
+        sourcePath: file.path,
+        sent: false,
       };
       attachments.value.push(att);
 
       // 异步解析文件内容
       parseAttachment(att.id, file.path);
     }
+    // 选中即落库（charCount 待解析完成后回填）：避免解析期间切换对话导致挂载丢失
+    void persistMountedAttachments(props.sessionId);
   } catch (err: any) {
     showNotification('选择文件失败: ' + err.message, 'error');
   }
 }
 
-/** 解析单个附件文件内容 */
-async function parseAttachment(attId: string, filePath: string) {
+/**
+ * 解析单个附件文件内容
+ * @param silent 恢复会话挂载时为 true：失败不弹提示，避免一次恢复多个失效文件时刷屏
+ */
+async function parseAttachment(attId: string, filePath: string, silent = false) {
   const att = attachments.value.find(a => a.id === attId);
   if (!att) return;
+  // 固定解析发起时的对话归属：解析是异步的，期间可能已切换对话。
+  // 仅当会话未变化时才回写（当前 attachments 属于该会话），避免把别的会话挂载写进来
+  const mountConvId = props.sessionId;
 
   try {
     const result = await window.electron.attachment.parseFile(filePath);
@@ -1275,22 +1373,100 @@ async function parseAttachment(attId: string, filePath: string) {
       att.fileSize = result.fileSize || 0;
       att.content = result.content || '';
       att.charCount = result.charCount || 0;
+      att.tokenEstimate = estimateTextTokens(att.content);
+      att.sourcePath = filePath;
       att.status = 'ready';
     } else {
       att.status = 'error';
       att.error = result.error || '解析失败';
-      showNotification(`附件解析失败: ${result.error}`, 'error');
+      if (!silent) showNotification(`附件解析失败: ${result.error}`, 'error');
     }
   } catch (err: any) {
     att.status = 'error';
     att.error = err.message;
-    showNotification(`附件解析失败: ${err.message}`, 'error');
+    if (!silent) showNotification(`附件解析失败: ${err.message}`, 'error');
+  } finally {
+    // 会话未变化时回填 charCount 等元数据；选中时已落库，切换会话后无需重复写
+    if (!silent && mountConvId === props.sessionId) {
+      void persistMountedAttachments(mountConvId);
+    }
   }
 }
 
-/** 移除指定附件 */
+/** 移除指定附件（卸载即生效：下一次发送不再注入，并同步持久化） */
 function removeAttachment(attId: string) {
   attachments.value = attachments.value.filter(a => a.id !== attId);
+  void persistMountedAttachments(props.sessionId);
+}
+
+// ========== 会话级附件挂载（持久化 + 恢复） ==========
+
+/** 将当前附件列表作为会话挂载描述持久化（只存元数据，不存解析正文） */
+async function persistMountedAttachments(convId: string | null): Promise<void> {
+  if (!convId) return;
+  try {
+    const descriptors = attachments.value
+      .filter(a => !!a.sourcePath)
+      .map(a => ({
+        id: a.id,
+        fileName: a.fileName,
+        fileType: a.fileType,
+        fileSize: a.fileSize,
+        charCount: a.charCount,
+        sourcePath: a.sourcePath as string,
+        isImage: a.isImage,
+      }));
+    const res = await window.electron.attachment.setMountedAttachments(convId, descriptors);
+    if (!res.success) {
+      console.warn('[ChatWindow] 保存附件挂载失败:', res.error);
+    }
+  } catch (err) {
+    // 持久化失败不影响本会话内的挂载使用，仅记录日志
+    console.error('[ChatWindow] 保存附件挂载异常:', err);
+  }
+}
+
+/**
+ * 恢复指定对话的附件挂载
+ * 数据库只存元数据，此处按源路径重新解析正文（文本）或读取图片；
+ * 文件缺失/变更时条目置为 error，用户可手动卸载
+ */
+async function loadMountedAttachments(convId: string | null): Promise<void> {
+  if (!convId) {
+    attachments.value = [];
+    return;
+  }
+  try {
+    const res = await window.electron.attachment.getMountedAttachments(convId);
+    if (!res.success || !res.attachments) {
+      attachments.value = [];
+      return;
+    }
+    attachments.value = res.attachments.slice(0, MAX_ATTACHMENTS).map(a => ({
+      id: a.id || Date.now().toString() + Math.random().toString(36).slice(2, 6),
+      fileName: a.fileName,
+      fileType: a.fileType || '',
+      fileSize: a.fileSize || 0,
+      content: '',
+      charCount: a.charCount || 0,
+      status: 'loading' as const,
+      sourcePath: a.sourcePath,
+      isImage: a.isImage,
+      // 恢复的附件视为已参与过历史发送，避免切换对话后历史消息重复出现附件标识
+      sent: true,
+    }));
+    // 并行恢复正文；silent=true 避免批量恢复时弹多个失败提示
+    await Promise.all(
+      attachments.value.map(att =>
+        att.isImage
+          ? readImageAttachment(att.id, att.sourcePath as string, true)
+          : parseAttachment(att.id, att.sourcePath as string, true)
+      )
+    );
+  } catch (err) {
+    console.error('[ChatWindow] 恢复附件挂载失败:', err);
+    attachments.value = [];
+  }
 }
 
 // ========== 图片附件（视觉识别工具） ==========
@@ -1322,20 +1498,26 @@ async function selectImageFiles() {
         charCount: 0,
         status: 'loading',
         isImage: true,
+        sourcePath: file.path,
+        sent: false,
       };
       attachments.value.push(att);
       // 异步读取图片 base64 + 客户端压缩
       readImageAttachment(att.id, file.path);
     }
+    // 选中即落库（图片体积等元数据待读取完成后回填）：避免读取期间切换对话导致挂载丢失
+    void persistMountedAttachments(props.sessionId);
   } catch (err: any) {
     showNotification('选择图片失败: ' + err.message, 'error');
   }
 }
 
 /** 读取图片文件为 base64，并执行客户端压缩 */
-async function readImageAttachment(attId: string, filePath: string) {
+async function readImageAttachment(attId: string, filePath: string, silent = false) {
   const att = attachments.value.find(a => a.id === attId);
   if (!att) return;
+  // 同文本附件：固定读取发起时的对话归属，仅会话未变化时回写元数据
+  const mountConvId = props.sessionId;
 
   try {
     const result = await window.electron.attachment.readImage(filePath);
@@ -1346,16 +1528,22 @@ async function readImageAttachment(attId: string, filePath: string) {
       att.imageMime = compressed.mime;
       att.imagePreview = `data:${compressed.mime};base64,${compressed.base64}`;
       att.fileSize = result.size ?? 0;
+      att.sourcePath = filePath;
       att.status = 'ready';
     } else {
       att.status = 'error';
       att.error = result.error || '图片读取失败';
-      showNotification(`图片读取失败: ${result.error}`, 'error');
+      if (!silent) showNotification(`图片读取失败: ${result.error}`, 'error');
     }
   } catch (err: any) {
     att.status = 'error';
     att.error = err.message;
-    showNotification(`图片读取失败: ${err.message}`, 'error');
+    if (!silent) showNotification(`图片读取失败: ${err.message}`, 'error');
+  } finally {
+    // 会话未变化时回填文件大小等元数据；选中时已落库，切换会话后无需重复写
+    if (!silent && mountConvId === props.sessionId) {
+      void persistMountedAttachments(mountConvId);
+    }
   }
 }
 
@@ -1631,6 +1819,8 @@ onMounted(() => {
   });
   // 初始加载当前会话的挂载列表（组件挂载时 sessionId 可能已有值，如从历史列表切回）
   loadMountedServers(props.sessionId);
+  // 初始恢复当前会话已挂载的附件（会话级挂载，追问时持续生效）
+  loadMountedAttachments(props.sessionId);
   // Check periodically every 30s
   const intervalId = setInterval(checkVaultStatus, 30000);
 
@@ -2198,6 +2388,26 @@ async function sendMessage() {
   const content = inputValue.value.trim();
   if (!content || isLoading.value) return;
 
+  // 附件仍在解析中时禁止发送：解析未完成的附件不满足 ready 条件，会被静默丢弃
+  if (hasPendingAttachments.value) {
+    showNotification('附件解析中，请稍候再发送', 'error');
+    return;
+  }
+
+  // 会话挂载的附件每轮都会随当前消息携带一份，超出模型预算直接拦截（不做静默截断）
+  if (attachmentBudgetExceeded.value) {
+    showNotification(
+      `附件约 ${mountedAttachmentTokens.value.toLocaleString('zh-CN')} tokens，超出本模型预算 ${attachmentTokenBudget.value.toLocaleString('zh-CN')} tokens，请卸载部分附件`,
+      'error'
+    );
+    return;
+  }
+
+  // 附件快照：后续存在创建会话、持久化 MCP 挂载等多个 await，
+  // 期间 props.sessionId 变化会触发切换逻辑。在入口固定本轮要发送的附件，
+  // 保证注入内容与消息元数据使用同一份数据，不受响应式状态变化影响
+  const attachmentsSnapshot = [...attachments.value];
+
   // 快捷指令处理：匹配 /trigger 格式
   if (content.startsWith('/')) {
     if (!userStore.isPremium) {
@@ -2242,6 +2452,8 @@ async function sendMessage() {
   // 老会话的挂载变更已在勾选时即时落库，此处无需重复写
   if (createdNewSession) {
     await persistMountedServers(currentId);
+    // 会话级附件挂载同样在首条消息时落库（draft 阶段的附件选择此时才归属到具体对话）
+    await persistMountedAttachments(currentId);
   }
 
   // Process Context Injection
@@ -2267,7 +2479,8 @@ async function sendMessage() {
 
   // Process Attachment Injection（将附件内容拼接到上下文中）
   // 区分文本附件与图片附件：文本走拼接，图片走主进程缓存 + 占位符
-  const readyAttachments = attachments.value.filter(a => a.status === 'ready');
+  // 使用入口处的快照，避免 await 期间的会话切换清空 attachments 导致注入丢失
+  const readyAttachments = attachmentsSnapshot.filter(a => a.status === 'ready');
   const readyTextAttachments = readyAttachments.filter(a => !a.isImage);
   const readyImages = readyAttachments.filter(a => a.isImage);
 
@@ -2276,9 +2489,15 @@ async function sendMessage() {
 
   // 文本附件：拼接到上下文
   if (readyTextAttachments.length > 0) {
-    attachmentInjection = '\n\n--- Attached Files ---\n';
+    // 明确标注为会话挂载（非本轮重新上传），避免模型误判用户又传了一次文件
+    attachmentInjection =
+      '\n\n[以下为本会话持续挂载的附件，非本轮新上传；用户就附件内容追问时可直接引用]\n--- Attached Files ---\n';
     for (const att of readyTextAttachments) {
       attachmentInjection += `\n[File: ${att.fileName}]\n${att.content}\n`;
+    }
+    attachmentInjection += '\n--- End Attached Files ---\n';
+    // 消息元数据只记录本轮新挂载的附件，避免历史消息每轮重复展示同一批附件
+    for (const att of readyTextAttachments.filter(a => !a.sent)) {
       attachmentMetas.push({
         fileName: att.fileName,
         fileType: att.fileType,
@@ -2286,11 +2505,11 @@ async function sendMessage() {
         charCount: att.charCount,
       });
     }
-    attachmentInjection += '\n--- End Attached Files ---\n';
   }
 
-  // 图片附件：添加元数据（用于历史消息展示）
+  // 图片附件：添加元数据（仅本轮新挂载的图片写入历史展示）
   for (const img of readyImages) {
+    if (img.sent) continue;
     attachmentMetas.push({
       fileName: img.fileName,
       fileType: 'image',
@@ -2299,6 +2518,11 @@ async function sendMessage() {
       isImage: true,
       imagePreview: img.imagePreview,
     });
+  }
+
+  // 标记本轮已参与发送：后续轮次继续注入正文，但不再重复写入消息元数据
+  for (const att of readyAttachments) {
+    att.sent = true;
   }
 
   // 图片：缓存到主进程，生成占位符注入到 content（Agent 常驻，占位符由 vision_analyze 工具消费）
@@ -2348,8 +2572,8 @@ async function sendMessage() {
   
   inputValue.value = '';
   resetTextareaHeight();
-  // 发送后清空附件列表
-  attachments.value = [];
+  // 附件为会话级挂载：发送后保留挂载状态，后续追问继续注入；
+  // 用户主动点击 × 卸载后才从下一次发送中移除
   setLoading(true);
   scrollToBottom();
 
@@ -3070,8 +3294,10 @@ function toggleAgentSteps(msg: Message) {
             <button
               class="submit-btn"
               @click="sendMessage"
-              :disabled="isLoading || !inputValue.trim()"
-              title="发送消息"
+              :disabled="isLoading || !inputValue.trim() || hasPendingAttachments || attachmentBudgetExceeded"
+              :title="hasPendingAttachments
+                ? '附件解析中，请稍候'
+                : (attachmentBudgetExceeded ? '附件总量超出上限，请卸载部分附件' : '发送消息')"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
             </button>
@@ -3106,6 +3332,20 @@ function toggleAgentSteps(msg: Message) {
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
+      </div>
+
+      <!-- 附件生命周期提示：会话级挂载，追问持续生效；超预算时给出明确的卸载指引 -->
+      <div
+        v-if="attachments.length > 0"
+        class="attachment-hint"
+        :class="{ 'attachment-hint--over': attachmentBudgetExceeded }"
+      >
+        <template v-if="attachmentBudgetExceeded">
+          附件约 {{ mountedAttachmentTokens.toLocaleString('zh-CN') }} tokens，超出本模型预算 {{ attachmentTokenBudget.toLocaleString('zh-CN') }} tokens，请卸载部分附件
+        </template>
+        <template v-else>
+          附件已挂载到本会话，追问时持续生效（约 {{ mountedAttachmentTokens.toLocaleString('zh-CN') }} / {{ attachmentTokenBudget.toLocaleString('zh-CN') }} tokens），点击 × 可卸载
+        </template>
       </div>
 
       <!-- 底部合规提示条（C-4 决策项）：文件类型支持 + 本地存储说明（原 shortcut-hints 行升级，emoji 改线性图标） -->
@@ -5765,6 +6005,18 @@ function toggleAgentSteps(msg: Message) {
   padding: 4px 0;
   max-height: 64px;
   overflow-y: auto;
+}
+
+/* 附件生命周期提示：与底部合规条同级的弱化说明文字 */
+.attachment-hint {
+  padding: 2px 0 0;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* 超出单次请求预算：用错误色提示，引导用户卸载附件 */
+.attachment-hint--over {
+  color: var(--danger);
 }
 
 /* 单个附件标签 */

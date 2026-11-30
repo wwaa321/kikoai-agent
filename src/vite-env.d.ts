@@ -64,6 +64,8 @@ declare global {
         onContextUsage: (callback: (data: { conversationId?: string; model: string; tokens: number; contextWindow: number; source: 'estimate' | 'usage'; iteration?: number }) => void) => void;
         removeListener: (channel: string) => void;
         chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) => Promise<{ success: boolean; content?: string; error?: string }>;
+        /** 解析模型上下文窗口（附件 token 预算用） */
+        resolveContextWindow: (model?: string) => Promise<{ success: boolean; contextWindow?: number; error?: string }>;
         chatAbort: () => Promise<{ success: boolean; error?: string }>;
         /** 响应 HITL 请求，将用户确认/拒绝结果发送回主进程 */
         respondHITL: (response: { id: string; approved: boolean; value?: string }) => Promise<void>;
@@ -543,6 +545,33 @@ declare global {
         selectImages: () => Promise<{ success: boolean; canceled?: boolean; files?: Array<{ path: string; name: string; size: number }>; error?: string }>;
         /** 读取图片文件为 base64 编码（不含 data: 前缀） */
         readImage: (filePath: string) => Promise<{ success: boolean; base64?: string; mime?: string; fileName?: string; size?: number; error?: string }>;
+        /** 读取对话的会话级附件挂载列表 */
+        getMountedAttachments: (conversationId: string) => Promise<{
+          success: boolean;
+          attachments?: Array<{
+            id: string;
+            fileName: string;
+            fileType: string;
+            fileSize: number;
+            charCount: number;
+            sourcePath: string;
+            isImage?: boolean;
+          }>;
+          error?: string;
+        }>;
+        /** 写入对话的会话级附件挂载列表 */
+        setMountedAttachments: (
+          conversationId: string,
+          attachments: Array<{
+            id: string;
+            fileName: string;
+            fileType: string;
+            fileSize: number;
+            charCount: number;
+            sourcePath: string;
+            isImage?: boolean;
+          }>
+        ) => Promise<{ success: boolean; error?: string }>;
       };
       heartbeat: {
         /** 获取心跳全局状态 */

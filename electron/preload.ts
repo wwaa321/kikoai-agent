@@ -61,6 +61,9 @@ contextBridge.exposeInMainWorld('electron', {
     removeListener: (channel: string) => ipcRenderer.removeAllListeners(channel),
     chatOnce: (providerId: string, messages: any[], model?: string, agentMode?: boolean) =>
       ipcRenderer.invoke('llm-chat-once', { providerId, messages, model, agentMode }),
+    /** 解析模型上下文窗口（附件 token 预算用） */
+    resolveContextWindow: (model?: string) =>
+      ipcRenderer.invoke('llm-resolve-context-window', model),
     chatAbort: () =>
       ipcRenderer.invoke('llm-chat-abort'),
     /** 响应 HITL 请求（用户确认/拒绝后回调主进程） */
@@ -737,6 +740,12 @@ contextBridge.exposeInMainWorld('electron', {
     /** 读取图片文件为 base64 编码 */
     readImage: (filePath: string) =>
       ipcRenderer.invoke('attachment:read-image', filePath),
+    /** 读取对话的会话级附件挂载列表 */
+    getMountedAttachments: (conversationId: string) =>
+      ipcRenderer.invoke('attachment:get-mounted', conversationId),
+    /** 写入对话的会话级附件挂载列表 */
+    setMountedAttachments: (conversationId: string, attachments: any[]) =>
+      ipcRenderer.invoke('attachment:set-mounted', conversationId, attachments),
   },
   vision: {
     /** 缓存图片到主进程，返回 image_id（Agent 模式发送消息前调用） */
