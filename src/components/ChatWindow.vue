@@ -517,6 +517,65 @@ const noteSidebarFolders = ref<string[]>([]);
 const noteSidebarFolderPath = ref<string>('');
 const noteSidebarSearchQuery = ref('');
 
+// ===== 笔记抽屉（方案 B · 索引台账）交互状态 =====
+/** 排序：最近修改保留后端顺序（按 modifiedAt 倒序），标题 A–Z 仅本地重排 */
+const noteSidebarSortMode = ref<'date' | 'title'>('date');
+/** 键盘游标序号（-1 = 尚未定位，↑↓ 从 0 开始） */
+const noteSidebarCursor = ref(-1);
+/** 加载态：打开 / 切目录 / 搜索时显示骨架，避免闪空列表 */
+const noteSidebarLoading = ref(false);
+/** 「其余 N」抽屉索引浮层的开关与本地筛选词 */
+const noteFolderPopOpen = ref(false);
+const noteFolderFilter = ref('');
+/** 打开抽屉后自动聚焦，键盘操作可立即开始 */
+const noteSearchInputRef = ref<HTMLInputElement | null>(null);
+/** 请求序号：快速输入 / 连续切目录时丢弃过期响应，避免旧结果覆盖新结果 */
+let noteSidebarRequestSeq = 0;
+
+/** 行内最多直接展示的文件夹数，其余收进「其余 N」浮层（设计系统 3.6 密度降级） */
+const NOTE_FOLDER_INLINE_MAX = 3;
+const visibleSidebarFolders = computed(() => noteSidebarFolders.value.slice(0, NOTE_FOLDER_INLINE_MAX));
+const hiddenSidebarFolderCount = computed(() => Math.max(0, noteSidebarFolders.value.length - NOTE_FOLDER_INLINE_MAX));
+const filteredSidebarFolders = computed(() => {
+  const q = noteFolderFilter.value.trim().toLowerCase();
+  const list = noteSidebarFolders.value.map((name, idx) => ({ name, no: idx + 1 }));
+  return q ? list.filter(f => f.name.toLowerCase().includes(q)) : list;
+});
+
+/** 是否处于搜索态：搜索是全局的，路径条与抽屉标签都要让位给范围行 */
+const noteSidebarSearching = computed(() => noteSidebarSearchQuery.value.trim().length > 0);
+
+/** 展示顺序：标题排序不改原数组，切回「最近修改」即恢复后端顺序 */
+const displayedSidebarNotes = computed(() => {
+  if (noteSidebarSortMode.value !== 'title') return noteSidebarNotes.value;
+  return [...noteSidebarNotes.value].sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'));
+});
+
+/** 路径分段：mono 轨迹与逐级返回共用 */
+const sidebarFolderSegments = computed(() => noteSidebarFolderPath.value.split('/').filter(Boolean));
+
+/** 位次补零：台账编号统一两位 */
+function padNoteNo(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** modifiedAt 是 ISO 字符串，格式化成 MM/DD；无效值降级为「—」 */
+function formatNoteDate(value: string): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${padNoteNo(d.getMonth() + 1)}/${padNoteNo(d.getDate())}`;
+}
+
+/** 点击浮层外部收起「其余 N」清单（浮层内部点击由 @click.stop 挡住） */
+function handleNoteFolderDocClick(e: MouseEvent) {
+  if (!noteFolderPopOpen.value) return;
+  if ((e.target as HTMLElement)?.closest?.('.note-folder-more-wrap')) return;
+  noteFolderPopOpen.value = false;
+}
+onMounted(() => document.addEventListener('click', handleNoteFolderDocClick));
+onUnmounted(() => document.removeEventListener('click', handleNoteFolderDocClick));
+
 // 视觉识别工具状态
 const toolboxStore = useToolboxStore();
 // 视觉工具是否启用（从工具箱 store 读取）
@@ -1223,29 +1282,42 @@ async function checkVaultStatus() {
   }
 }
 
-/** 打开笔记选择侧边栏 */
+/** 打开笔记选择侧边栏：重置交互状态，聚焦搜索框让键盘操作可立即开始 */
 async function openNoteSidebar() {
   showNoteSidebar.value = true;
   noteSidebarSearchQuery.value = '';
   noteSidebarFolderPath.value = '';
+  noteSidebarSortMode.value = 'date';
+  noteSidebarCursor.value = -1;
+  noteFolderPopOpen.value = false;
+  noteFolderFilter.value = '';
   await loadNoteSidebarList();
+  await nextTick();
+  noteSearchInputRef.value?.focus();
 }
 
 /** 关闭笔记选择侧边栏 */
 function closeNoteSidebar() {
   showNoteSidebar.value = false;
+  noteFolderPopOpen.value = false;
+  noteSidebarCursor.value = -1;
 }
 
-/** 加载笔记列表（含文件夹） */
+/** 加载笔记列表（含文件夹）；加载期间显示骨架，失败时退回空列表 */
 async function loadNoteSidebarList() {
+  const seq = ++noteSidebarRequestSeq;
+  noteSidebarLoading.value = true;
+  noteSidebarCursor.value = -1;
   try {
-    // 加载当前目录下的笔记
+    // 加载当前目录下的笔记（后端已按 modifiedAt 倒序）
     const notesRes = await window.electron.vault.listNotes(noteSidebarFolderPath.value || undefined, true);
+    if (seq !== noteSidebarRequestSeq) return; // 已有更新的请求，丢弃这次结果
     if (notesRes.success) {
       noteSidebarNotes.value = notesRes.notes || [];
     }
     // 加载文件夹列表
     const foldersRes = await window.electron.vault.listFolders();
+    if (seq !== noteSidebarRequestSeq) return;
     if (foldersRes.success) {
       const allFolders: string[] = foldersRes.folders || [];
       // 根据当前路径过滤：只显示当前目录的直属子文件夹
@@ -1261,6 +1333,17 @@ async function loadNoteSidebarList() {
     }
   } catch (err) {
     console.error('加载笔记列表失败:', err);
+    // 异常时清空，避免旧目录内容与当前路径错配
+    if (seq === noteSidebarRequestSeq) {
+      noteSidebarNotes.value = [];
+      noteSidebarFolders.value = [];
+    }
+  } finally {
+    // 只有最新请求能结束加载态，避免旧请求提前收掉骨架
+    if (seq === noteSidebarRequestSeq) {
+      noteSidebarLoading.value = false;
+      noteSidebarCursor.value = -1;
+    }
   }
 }
 
@@ -1273,29 +1356,128 @@ async function navigateNoteFolder(folder: string) {
     noteSidebarFolderPath.value = folder;
   }
   noteSidebarSearchQuery.value = '';
+  noteFolderPopOpen.value = false;
+  noteFolderFilter.value = '';
   await loadNoteSidebarList();
 }
 
-/** 搜索笔记 */
+/** 返回上一级：路径去掉最后一段 */
+async function navigateNoteParent() {
+  const segs = sidebarFolderSegments.value;
+  await navigateNoteFolder(segs.slice(0, -1).join('/'));
+}
+
+/** 面包屑跳转到第 idx 级（-1 = 仓库根目录） */
+async function navigateNoteBreadcrumb(idx: number) {
+  const segs = sidebarFolderSegments.value.slice(0, idx + 1);
+  await navigateNoteFolder(segs.join('/'));
+}
+
+/** 搜索笔记（搜索是全局的，结果会替换当前目录内容） */
 async function searchNoteSidebar() {
   if (!noteSidebarSearchQuery.value.trim()) {
     await loadNoteSidebarList();
     return;
   }
+  const seq = ++noteSidebarRequestSeq;
+  noteSidebarLoading.value = true;
+  noteSidebarCursor.value = -1;
   try {
     const res = await window.electron.vault.search(noteSidebarSearchQuery.value);
+    if (seq !== noteSidebarRequestSeq) return; // 输入过快时丢弃过期结果
     if (res.success) {
       noteSidebarNotes.value = (res.results || []).map((r: any) => ({
         title: r.title,
         path: r.path,
-        wordCount: 0,
-        modifiedAt: '',
+        wordCount: r.wordCount || 0,
+        modifiedAt: r.modifiedAt || '',
       }));
       // 搜索时清空文件夹（搜索是全局的）
       noteSidebarFolders.value = [];
     }
   } catch (err) {
     console.error('搜索笔记失败:', err);
+    if (seq === noteSidebarRequestSeq) {
+      noteSidebarNotes.value = [];
+      noteSidebarFolders.value = [];
+    }
+  } finally {
+    if (seq === noteSidebarRequestSeq) {
+      noteSidebarLoading.value = false;
+      noteSidebarCursor.value = -1;
+    }
+  }
+}
+
+/** 清空搜索并回到当前目录列表 */
+async function clearNoteSidebarSearch() {
+  noteSidebarSearchQuery.value = '';
+  await loadNoteSidebarList();
+  await nextTick();
+  noteSearchInputRef.value?.focus();
+}
+
+/** 切换排序：顺序变了，游标要重置，避免指向旧位置 */
+function setNoteSidebarSort(mode: 'date' | 'title') {
+  noteSidebarSortMode.value = mode;
+  noteSidebarCursor.value = -1;
+}
+
+/** 「其余 N」抽屉索引浮层：开合时清空上一次筛选 */
+function toggleNoteFolderPop() {
+  noteFolderPopOpen.value = !noteFolderPopOpen.value;
+  noteFolderFilter.value = '';
+}
+
+/** 从「其余 N」浮层进入某个抽屉 */
+async function pickNoteFolder(folder: string) {
+  noteFolderPopOpen.value = false;
+  await navigateNoteFolder(folder);
+}
+
+/**
+ * 抽屉内键盘操作：↑↓ 定位、↵ 引用、esc 关闭。
+ * 搜索框内也生效——输入关键词后直接按 ↓ 就能挑第一条，减少鼠标往返。
+ */
+function handleNoteSidebarKeydown(e: KeyboardEvent) {
+  if (!showNoteSidebar.value) return;
+
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (noteFolderPopOpen.value) {
+      noteFolderPopOpen.value = false;
+    } else {
+      closeNoteSidebar();
+    }
+    return;
+  }
+
+  if (noteSidebarLoading.value) return;
+
+  // 浮层里的筛选框保留原生方向键行为，不驱动主台账游标
+  if ((e.target as HTMLElement)?.closest?.('.note-folder-pop')) return;
+
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const total = displayedSidebarNotes.value.length;
+    if (!total) return;
+    const next = noteSidebarCursor.value + (e.key === 'ArrowDown' ? 1 : -1);
+    noteSidebarCursor.value = Math.min(Math.max(next, 0), total - 1);
+    // 等游标类挂到 DOM 后再滚动，保证长列表里选中项始终可见
+    nextTick(() => {
+      const el = document.querySelector(`.note-sidebar-row[data-note-index="${noteSidebarCursor.value}"]`);
+      (el as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
+    });
+    return;
+  }
+
+  if (e.key === 'Enter') {
+    const list = displayedSidebarNotes.value;
+    const note = list[noteSidebarCursor.value] || list[0];
+    if (note) {
+      e.preventDefault();
+      selectConversationNote(note.path, note.title);
+    }
   }
 }
 
@@ -1303,7 +1485,7 @@ async function searchNoteSidebar() {
 async function selectConversationNote(notePath: string, noteTitle: string) {
   selectedNotePath.value = notePath;
   selectedNoteTitle.value = noteTitle;
-  showNoteSidebar.value = false;
+  closeNoteSidebar();
   showNotification(`已选择笔记: ${noteTitle}`, 'success');
 }
 
@@ -3365,60 +3547,213 @@ function toggleAgentSteps(msg: Message) {
       </div>
     </div>
 
-    <!-- 笔记选择侧边栏 -->
+    <!-- 笔记选择侧边栏（方案 B · 索引台账：单容器行式台账 + 抽屉索引 + 键盘操作） -->
     <div v-if="showNoteSidebar" class="note-sidebar-overlay" @click.self="closeNoteSidebar">
-      <div class="note-sidebar">
-        <div class="note-sidebar-header">
-          <button class="note-sidebar-back" @click="closeNoteSidebar" title="关闭">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-          <h3>选择对话笔记</h3>
-        </div>
-        <div class="note-sidebar-search">
-          <input
-            v-model="noteSidebarSearchQuery"
-            placeholder="搜索笔记..."
-            @input="searchNoteSidebar"
-          >
-        </div>
-        <!-- 文件夹导航面包屑 -->
-        <div v-if="noteSidebarFolderPath" class="note-sidebar-breadcrumb">
-          <button class="breadcrumb-item" @click="navigateNoteFolder('')">根目录</button>
-          <template v-for="(seg, idx) in noteSidebarFolderPath.split('/').filter(Boolean)" :key="idx + '-' + seg">
-            <span class="breadcrumb-sep">/</span>
-            <button class="breadcrumb-item" @click="navigateNoteFolder(noteSidebarFolderPath.split('/').filter(Boolean).slice(0, idx + 1).join('/'))">{{ seg }}</button>
-          </template>
-        </div>
-        <div class="note-sidebar-list">
-          <!-- 文件夹列表 -->
-          <div
-            v-for="folder in noteSidebarFolders"
-            :key="'f-' + folder"
-            class="note-sidebar-item folder-item"
-            @click="navigateNoteFolder(folder)"
-          >
-            <svg class="folder-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-            <span class="note-item-title">{{ folder.split('/').pop() }}</span>
+      <div class="note-sidebar" @keydown="handleNoteSidebarKeydown">
+        <!-- 抽屉头：mono 字标 + 仓库状态 / 标题 / 搜索 -->
+        <header class="note-head">
+          <div class="note-kicker">
+            <span class="note-kicker-mark">NOTE INDEX</span>
+            <span class="note-kicker-state">
+              <i class="note-dot" :class="{ ok: vaultReady }"></i>
+              {{ vaultReady ? '仓库就绪' : '未配置仓库' }}
+            </span>
           </div>
-          <!-- 笔记列表 -->
-          <div
-            v-for="note in noteSidebarNotes"
-            :key="'n-' + note.path"
-            class="note-sidebar-item"
-            :class="{ selected: note.path === selectedNotePath }"
-            @click="selectConversationNote(note.path, note.title)"
-          >
-            <span class="note-item-title">{{ note.title }}</span>
-            <span class="note-item-path">{{ note.path }}</span>
+          <div class="note-title-row">
+            <span class="note-icon-plate" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>
+            </span>
+            <div class="note-title-text">
+              <h3>选择对话笔记</h3>
+              <p>↑↓ 移动 · ↵ 引用 · 输入即筛选</p>
+            </div>
+            <button class="note-close" @click="closeNoteSidebar" title="关闭" aria-label="关闭">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
           </div>
-          <div v-if="noteSidebarNotes.length === 0 && noteSidebarFolders.length === 0" class="note-sidebar-empty">
-            暂无笔记，请先配置笔记仓库
+          <div class="note-search">
+            <svg class="note-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+            <input
+              ref="noteSearchInputRef"
+              v-model="noteSidebarSearchQuery"
+              type="text"
+              placeholder="输入标题或路径，即时筛选"
+              aria-label="搜索笔记"
+              @input="searchNoteSidebar"
+            >
+            <button
+              v-if="noteSidebarSearchQuery"
+              class="note-search-clear"
+              title="清除搜索"
+              aria-label="清除搜索"
+              @click="clearNoteSidebarSearch"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="note-body">
+          <!-- 索引头（粘顶）：路径 + 抽屉标签；搜索时换成范围行 -->
+          <section class="note-index-head" :class="{ searching: noteSidebarSearching }">
+            <div v-if="!noteSidebarSearching" class="note-trail-row">
+              <button v-if="noteSidebarFolderPath" class="note-back" @click="navigateNoteParent" title="返回上一层">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <nav class="note-trail" aria-label="路径">
+                <button
+                  class="note-trail-item"
+                  :class="{ current: !noteSidebarFolderPath }"
+                  title="仓库根目录"
+                  @click="navigateNoteBreadcrumb(-1)"
+                >~/vault</button>
+                <template v-for="(seg, idx) in sidebarFolderSegments" :key="idx + '-' + seg">
+                  <span class="note-trail-sep">/</span>
+                  <span v-if="idx === sidebarFolderSegments.length - 1" class="note-trail-item current">{{ seg }}</span>
+                  <button v-else class="note-trail-item" @click="navigateNoteBreadcrumb(idx)">{{ seg }}</button>
+                </template>
+              </nav>
+              <span class="note-count">抽屉 <b>{{ padNoteNo(noteSidebarFolders.length) }}</b> · 笔记 <b>{{ padNoteNo(noteSidebarNotes.length) }}</b></span>
+            </div>
+
+            <!-- 抽屉标签行：前 3 个直接铺开，其余收进「其余 N」（3.6 密度降级） -->
+            <div v-if="!noteSidebarSearching" class="note-folder-row">
+              <span class="note-row-label">抽屉</span>
+              <div class="note-folder-tabs">
+                <button v-if="noteSidebarFolderPath" class="note-folder-tab back" @click="navigateNoteParent" title="返回上一层">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  上一层
+                </button>
+                <button
+                  v-for="(folder, idx) in visibleSidebarFolders"
+                  :key="'f-' + folder"
+                  class="note-folder-tab"
+                  :title="'进入 ' + folder"
+                  @click="navigateNoteFolder(folder)"
+                >
+                  <span class="note-tab-no">{{ padNoteNo(idx + 1) }}</span>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  {{ folder }}
+                </button>
+              </div>
+
+              <!-- 收纳入口：固定在裁剪容器之外，强调描边 + 淡底 + 计数 -->
+              <div v-if="hiddenSidebarFolderCount > 0" class="note-folder-more-wrap">
+                <button
+                  class="note-folder-more"
+                  :aria-expanded="noteFolderPopOpen"
+                  :title="`展开全部抽屉（共 ${noteSidebarFolders.length} 个）`"
+                  @click.stop="toggleNoteFolderPop"
+                >
+                  其余 <span class="mono">{{ hiddenSidebarFolderCount }}</span>
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+
+                <!-- 抽屉清单：本地筛选，不触发扫描 -->
+                <div v-if="noteFolderPopOpen" class="note-folder-pop" @click.stop>
+                  <div class="note-pop-head"><span>Drawer index</span><span>共 {{ padNoteNo(noteSidebarFolders.length) }} 个</span></div>
+                  <div class="note-pop-filter">
+                    <input v-model="noteFolderFilter" type="text" placeholder="筛选抽屉…" aria-label="筛选抽屉">
+                  </div>
+                  <div class="note-pop-list">
+                    <button
+                      v-for="folder in filteredSidebarFolders"
+                      :key="'p-' + folder.name"
+                      class="note-pop-item"
+                      @click="pickNoteFolder(folder.name)"
+                    >
+                      <span class="note-pop-no">{{ padNoteNo(folder.no) }}</span>
+                      <span class="note-pop-name" :title="folder.name">{{ folder.name }}</span>
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </button>
+                    <div v-if="filteredSidebarFolders.length === 0" class="note-pop-empty">没有匹配的抽屉</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 搜索范围行：替代路径条与抽屉标签，避免与目录状态混淆 -->
+            <template v-else>
+              <div class="note-scope-row">
+                <span class="note-scope-chip">搜索</span>
+                <span class="note-scope-query">“{{ noteSidebarSearchQuery.trim() }}”</span>
+                <span class="note-scope-count">命中 <b>{{ padNoteNo(noteSidebarNotes.length) }}</b> 篇</span>
+              </div>
+              <div class="note-scope-sub">全仓库匹配标题与正文 · 结果按相关度排序</div>
+            </template>
+          </section>
+
+          <!-- 排序条：切标题排序只重排本地数组，编号随顺序重排 -->
+          <div v-if="!noteSidebarLoading && noteSidebarNotes.length > 0" class="note-list-bar">
+            <button class="note-sort" :class="{ on: noteSidebarSortMode === 'date' }" @click="setNoteSidebarSort('date')">最近修改</button>
+            <button class="note-sort" :class="{ on: noteSidebarSortMode === 'title' }" @click="setNoteSidebarSort('title')">标题 A–Z</button>
+            <span class="note-count">共 <b>{{ padNoteNo(noteSidebarNotes.length) }}</b> 篇</span>
+          </div>
+
+          <div class="note-ledger-wrap">
+            <!-- 载入骨架：只做透明度脉冲，不做渐变扫光 -->
+            <div v-if="noteSidebarLoading" class="note-ledger">
+              <div v-for="n in 5" :key="'skel-' + n" class="note-skel-row">
+                <span class="note-skel-line w30"></span>
+                <span class="note-skel-col">
+                  <span class="note-skel-line w75"></span>
+                  <span class="note-skel-line w45"></span>
+                </span>
+              </div>
+            </div>
+
+            <!-- 台账：单一容器 + 行间 1px 分隔，扫读成本最低 -->
+            <div v-else-if="displayedSidebarNotes.length > 0" class="note-ledger">
+              <button
+                v-for="(note, idx) in displayedSidebarNotes"
+                :key="'n-' + note.path"
+                class="note-sidebar-row"
+                :class="{ selected: note.path === selectedNotePath, cursor: noteSidebarCursor === idx }"
+                :data-note-index="idx"
+                @click="selectConversationNote(note.path, note.title)"
+              >
+                <span class="note-row-no">{{ padNoteNo(idx + 1) }}</span>
+                <span class="note-row-main">
+                  <span class="note-row-title" :title="note.title">{{ note.title }}</span>
+                  <span class="note-row-path" :title="note.path">{{ note.path }}</span>
+                </span>
+                <span class="note-row-meta">
+                  <span>{{ formatNoteDate(note.modifiedAt) }}</span>
+                  <span class="note-row-wc">{{ note.wordCount ? note.wordCount.toLocaleString() : '—' }}</span>
+                </span>
+              </button>
+            </div>
+
+            <!-- 空态：区分「搜索无结果」与「目录为空 / 仓库未配置」 -->
+            <div v-else class="note-sidebar-empty">
+              <div class="note-empty-face">·︿·</div>
+              <p class="note-empty-title">
+                {{ noteSidebarSearching ? '没有找到匹配的笔记' : (vaultReady ? '这个抽屉还是空的' : '笔记仓库还没配置') }}
+              </p>
+              <p class="note-empty-hint">
+                {{ noteSidebarSearching
+                  ? '换个关键词，或清空搜索回到目录列表'
+                  : (vaultReady ? '把 .md 文件放进当前目录即可自动识别' : '到 设置 → 笔记仓库 指定一个本地目录') }}
+              </p>
+              <button v-if="noteSidebarSearching" class="note-empty-btn" @click="clearNoteSidebarSearch">返回目录列表</button>
+            </div>
           </div>
         </div>
-        <div v-if="selectedNotePath" class="note-sidebar-footer">
-          <span class="selected-note-info">当前: {{ selectedNoteTitle }}</span>
-          <button class="btn-deselect" @click="deselectConversationNote">取消选择</button>
-        </div>
+
+        <!-- 抽屉脚：已选条 + 键位提示 -->
+        <footer class="note-foot">
+          <div v-if="selectedNotePath" class="note-selbar">
+            <span class="note-sel-dot"></span>
+            <span class="note-sel-text">当前引用：<b>{{ selectedNoteTitle }}</b></span>
+            <button class="note-sel-clear" @click="deselectConversationNote">取消选择</button>
+          </div>
+          <div class="note-keybar">
+            <span class="note-key-group"><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+            <span class="note-key-group"><kbd>↵</kbd> 引用</span>
+            <span class="note-key-group"><kbd>esc</kbd> 关闭</span>
+            <span class="note-key-count">END OF INDEX · 已载入 <b>{{ padNoteNo(noteSidebarNotes.length) }}</b></span>
+          </div>
+        </footer>
       </div>
     </div>
 
@@ -4793,7 +5128,7 @@ function toggleAgentSteps(msg: Message) {
   justify-content: flex-end;
 }
 
-/* 面板：420px（比笔记面板 320px 宽，承载长文阅读）+ 右滑入场动画（keyframes 复用 slideInRight） */
+/* 面板：420px（比笔记面板 360px 宽，承载长文阅读）+ 右滑入场动画（keyframes 复用 slideInRight） */
 .handoff-drawer {
   width: 420px;
   height: 100%;
@@ -5790,13 +6125,14 @@ function toggleAgentSteps(msg: Message) {
 }
 
 .note-sidebar {
-  width: 320px;
+  width: 360px;
   height: 100%;
   background: var(--panel);
   border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
-  padding-top: 48px;
+  padding-top: 48px; /* 顶部标题栏留白，保持与窗口拖拽区不冲突 */
   animation: slideInRight 0.2s ease;
 }
 
@@ -5805,188 +6141,839 @@ function toggleAgentSteps(msg: Message) {
   to { transform: translateX(0); }
 }
 
-.note-sidebar-header {
+/* ---- 抽屉头：mono 字标 + 标题 + 搜索 ---- */
+.note-head {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.note-kicker {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 16px;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 14px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border-soft);
 }
 
-.note-sidebar-header h3 {
-  margin: 0;
-  font-size: var(--fs-md);
-  color: var(--text);
-}
-
-.note-sidebar-back {
-  background: none;
-  border: none;
+.note-kicker-mark {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
   color: var(--text-2);
-  cursor: pointer;
-  padding: 4px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.note-sidebar-back:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.note-sidebar-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 6px 16px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
   white-space: nowrap;
 }
 
-.breadcrumb-item {
-  background: none;
-  border: none;
-  color: var(--accent);
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: var(--radius-xs);
-  font-size: var(--fs-sm);
-}
-
-.breadcrumb-item:hover {
-  background: var(--hover);
-}
-
-.breadcrumb-sep {
+.note-kicker-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
   color: var(--text-3);
-  margin: 0 1px;
+  white-space: nowrap;
 }
 
-.folder-item {
+.note-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-3);
+}
+
+.note-dot.ok {
+  background: var(--ok);
+}
+
+.note-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px 8px;
+}
+
+/* 点阵图标牌：32×32，与设计系统列表行档一致 */
+.note-icon-plate {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  color: var(--text-2);
+  overflow: hidden;
 }
 
-.folder-item .folder-icon {
-  flex-shrink: 0;
-  color: var(--accent);
+.note-icon-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  color: var(--text-2);
+  opacity: 0.18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
 }
 
-.folder-item .note-item-title {
-  color: var(--accent);
+.note-icon-plate > * {
+  position: relative;
 }
 
-.note-sidebar-search {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+.note-title-text {
+  flex: 1;
+  min-width: 0;
 }
 
-.note-sidebar-search input {
-  width: 100%;
-  padding: 8px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg);
+.note-title-text h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--text);
-  font-size: var(--fs-base);
+}
+
+.note-title-text p {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  transition: background 0.12s, color 0.12s;
+}
+
+.note-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ---- 粘顶索引头：路径 + 抽屉标签；搜索时整块换成范围行 ---- */
+.note-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  background: var(--panel);
+}
+
+.note-index-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 8px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.note-trail-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.note-back {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+}
+
+.note-back:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.note-trail {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  scrollbar-width: none;
+}
+
+.note-trail::-webkit-scrollbar {
+  display: none;
+}
+
+.note-trail-item {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 2px 3px;
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+button.note-trail-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.note-trail-item.current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.note-trail-sep {
+  flex: none;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.note-count {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.note-count b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+/* 抽屉标签行：前 3 个铺开，其余进「其余 N」浮层（3.6 密度降级） */
+.note-folder-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  min-width: 0;
+}
+
+.note-row-label {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.note-folder-tabs {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.note-folder-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  font-size: 10.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s;
+}
+
+.note-folder-tab:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.note-folder-tab.back {
+  border-style: dashed;
+  background: transparent;
+}
+
+.note-folder-tab svg {
+  color: var(--text-3);
+}
+
+.note-tab-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 收纳入口：固定在裁剪容器之外，强调描边 + 淡底 + 计数 */
+.note-folder-more-wrap {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+}
+
+.note-folder-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 6px;
+  border: 1px solid rgba(var(--accent-rgb), 0.38);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  font-size: 10.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.note-folder-more .mono {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+}
+
+/* 抽屉清单：本地筛选，不触发扫描 */
+.note-folder-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 6;
+  width: 228px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+
+.note-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+
+.note-pop-filter {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.note-pop-filter input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
+  color: var(--text);
+  font-size: 11px;
   outline: none;
   box-sizing: border-box;
 }
 
-.note-sidebar-search input:focus {
+.note-pop-filter input:focus {
   border-color: var(--accent);
 }
 
-.note-sidebar-list {
-  flex: 1;
+.note-pop-list {
+  max-height: 210px;
   overflow-y: auto;
-  padding: 8px;
+  padding: 4px;
 }
 
-.note-sidebar-item {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: background 0.15s;
-  margin-bottom: 2px;
+.note-pop-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
 }
 
-.note-sidebar-item:hover {
+.note-pop-item:hover {
   background: var(--hover);
 }
 
-/* 选中项：旧 indigo rgba 硬编码改为 accent 令牌 color-mix（随主题/强调色自适应） */
-.note-sidebar-item.selected {
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-}
-
-.note-item-title {
-  display: block;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  color: var(--text);
-  margin-bottom: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.note-item-path {
-  display: block;
-  font-size: var(--fs-sm);
+.note-pop-no {
+  font-family: var(--mono);
+  font-size: 10px;
   color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-pop-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.note-sidebar-empty {
+.note-pop-item svg {
+  color: var(--text-3);
+}
+
+.note-pop-empty {
+  padding: 12px;
   text-align: center;
-  padding: 40px 16px;
+  font-size: 11px;
   color: var(--text-3);
-  font-size: var(--fs-base);
 }
 
-.note-sidebar-footer {
-  padding: 12px 16px;
-  border-top: 1px solid var(--border);
+/* 搜索范围行：替代路径条与抽屉标签，避免与目录状态混淆 */
+.note-scope-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 7px;
+  min-width: 0;
 }
 
-.selected-note-info {
-  font-size: var(--fs-sm);
+.note-scope-chip {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+}
+
+.note-scope-query {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-scope-count {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.note-scope-count b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.note-scope-sub {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.note-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  margin: 0 14px 12px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--chip-bg);
+  transition: border-color 0.12s;
+}
+
+.note-search:focus-within {
+  border-color: var(--accent);
+}
+
+.note-search-icon {
+  color: var(--text-3);
+}
+
+.note-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: var(--fs-base);
+  color: var(--text);
+}
+
+.note-search input::placeholder {
+  color: var(--text-3);
+}
+
+.note-search-clear {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+}
+
+.note-search-clear:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 排序条：切标题排序只重排本地数组，位次随顺序重排 */
+.note-list-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 16px 7px;
+}
+
+.note-sort {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.note-sort:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.note-sort.on {
+  border-color: var(--border);
+  background: var(--chip-bg);
+  color: var(--text);
+}
+
+/* 台账：单一容器 + 行间 1px 分隔，扫读成本最低 */
+.note-ledger-wrap {
+  padding: 0 14px 16px;
+}
+
+.note-ledger {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.note-sidebar-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px 7px 11px;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  background: transparent;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.note-sidebar-row:last-child {
+  border-bottom: 0;
+}
+
+.note-sidebar-row:hover {
+  background: var(--hover);
+}
+
+/* 选中：3px 强调竖条 + 浅底，单选语义 */
+.note-sidebar-row.selected {
+  background: var(--accent-soft);
+}
+
+.note-sidebar-row.selected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+}
+
+/* 键盘游标：整行内描边，与「已选中」区分 */
+.note-sidebar-row.cursor {
+  outline: 1px solid rgba(var(--accent-rgb), 0.5);
+  outline-offset: -1px;
+}
+
+.note-row-no {
+  flex: none;
+  width: 20px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-row-title {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-row-path {
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-row-meta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-row-wc {
+  opacity: 0.75;
+}
+
+/* 载入骨架：只做透明度脉冲，不做渐变扫光 */
+.note-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.note-skel-row:last-child {
+  border-bottom: 0;
+}
+
+.note-skel-line {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--neutral-soft);
+  animation: note-skel-pulse 1.4s ease-in-out infinite;
+}
+
+.note-skel-line.w30 { width: 30%; }
+.note-skel-line.w45 { width: 45%; }
+.note-skel-line.w75 { width: 75%; }
+
+.note-skel-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+@keyframes note-skel-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* 键盘可达：默认焦点环换成强调色 */
+.note-sidebar button:focus-visible {
+  outline: 1px solid rgba(var(--accent-rgb), 0.55);
+  outline-offset: 1px;
+}
+
+/* 空态：区分「搜索无结果」与「目录为空 / 仓库未配置」 */
+.note-sidebar-empty {
+  padding: 40px 22px 20px;
+  text-align: center;
+}
+
+.note-empty-face {
+  font-family: var(--mono);
+  font-size: 17px;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.note-empty-title {
+  margin: 10px 0 0;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.note-empty-hint {
+  margin: 5px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+.note-empty-btn {
+  margin-top: 14px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.note-empty-btn:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+/* ---- 抽屉脚：已选条 + 键位提示 ---- */
+.note-foot {
+  flex: none;
+  background: var(--panel-2);
+}
+
+.note-selbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  background: var(--accent-soft);
+  border-top: 1px solid rgba(var(--accent-rgb), 0.2);
+}
+
+.note-sel-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.note-sel-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1;
 }
 
-.btn-deselect {
-  font-size: var(--fs-sm);
+.note-sel-text b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.note-sel-clear {
+  flex: none;
+  padding: 3px 7px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: var(--r-sm);
+  background: transparent;
+  font-size: 10.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.note-sel-clear:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.note-keybar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.note-key-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
   color: var(--text-3);
-  background: none;
+  white-space: nowrap;
+}
+
+.note-keybar kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 4px 8px;
-  cursor: pointer;
-  white-space: nowrap;
-  margin-left: 8px;
+  background: var(--kbd-bg);
+  color: var(--text-2);
 }
 
-.btn-deselect:hover {
+.note-key-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-key-count b {
   color: var(--text-2);
-  border-color: var(--text-3);
+  font-weight: 600;
 }
 
 /* Vault 状态文字色规则已删除（阶段7 批次A）：
