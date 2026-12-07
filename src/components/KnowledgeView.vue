@@ -129,10 +129,43 @@ const totalPages = computed(() => Math.ceil(totalNotes.value / pageSize));
 
 const hasSelectedNotes = computed(() => selectedNotes.value.size > 0);
 
-// 进度条百分比（0-100），用于浮层进度条宽度
+// 进度条百分比（0-100），用于作业条底边扫格线宽度
 const progressPercent = computed(() => {
   if (!indexProgress.value || indexProgress.value.total === 0) return 0;
   return Math.round((indexProgress.value.current / indexProgress.value.total) * 100);
+});
+
+// 编目覆盖率：已编目 / 卡片总数。没有卡片时返回 0，模板里显示「—」而不是 0%
+const coverPercent = computed(() => {
+  if (!stats.value.noteCount) return 0;
+  return Math.round((stats.value.indexedCount / stats.value.noteCount) * 100);
+});
+
+/**
+ * 页头「编目覆盖」量规的 20 格状态。
+ * 亮格数按真实占比取整（不编造刻度），一格 = 5%。
+ */
+const coverCells = computed(() => {
+  const lit = Math.round((coverPercent.value / 100) * 20);
+  return Array.from({ length: 20 }, (_, i) => i < lit);
+});
+
+// 未编目数量：用于筛选 chip 的计数（总数 - 已编目）
+const unindexedCount = computed(() => Math.max(0, stats.value.noteCount - stats.value.indexedCount));
+
+/**
+ * 卡号：当前页内的位次（offset + 行序 + 1）。
+ * 数据库里没有人类可读编号，所以这里只表示「它是本页第几张卡」，不虚构 ID。
+ */
+function cardNo(index: number): string {
+  return String((currentPage.value - 1) * pageSize + index + 1).padStart(3, '0');
+}
+
+// 详情卡头部的卡号：找不到对应行（异常情况）时显示占位，不显示错误位次
+const detailNo = computed(() => {
+  if (!selectedNote.value) return '—';
+  const idx = notes.value.findIndex(n => n.id === selectedNote.value!.id);
+  return idx >= 0 ? cardNo(idx) : '—';
 });
 
 // 方法
@@ -225,8 +258,8 @@ function closeIndexProgress() {
 function handleIndexProgress(data: IndexProgress) {
   indexProgress.value = data;
 
-  // 索引进行中：将当前处理的笔记行状态更新为「索引中」（is_indexed = 2）
-  // 这样行徽章会立即从「未索引」变为「索引中」，给用户即时反馈
+  // 索引进行中：将当前处理的笔记行状态更新为「编目中」（is_indexed = 2）
+  // 这样行徽章会立即从「未编目」变为「编目中」，给用户即时反馈
   if (data.phase === 'indexing' && data.currentNoteId) {
     const noteInList = notes.value.find(n => n.id === data.currentNoteId);
     if (noteInList && noteInList.is_indexed !== 1) {
@@ -281,11 +314,11 @@ async function indexSelectedNotes() {
 async function indexSingleNote(note: KBNote) {
   if (isBusy.value) return;
 
-  // 单篇索引：使用按钮 loading + 行徽章反馈，不显示进度浮层（只有1篇，浮层累赘）
+  // 单篇索引：使用按钮 loading + 行徽章反馈，不显示作业条（只有 1 篇，整条进度是累赘）
   isIndexing.value = true;
   indexProgressMode.value = 'single';
   singleIndexingId.value = note.id;
-  // 立即将行状态置为「索引中」，让用户看到即时反馈
+  // 立即将行状态置为「编目中」，让用户看到即时反馈
   note.is_indexed = 2;
   clearProgressHideTimeout();
 
@@ -339,6 +372,14 @@ async function removeFromIndex(note: KBNote) {
 function formatDate(dateStr: string | null): string {
   if (!dateStr) return '-';
   return new Date(dateStr).toLocaleDateString('zh-CN');
+}
+
+// 列表列里用的短日期（MM/DD）：等宽数字下与字数、状态同一行对齐，比完整年份更省宽
+function formatShortDate(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function viewNoteDetail(note: KBNote) {
@@ -431,7 +472,7 @@ function changePage(page: number) {
 }
 
 onMounted(async () => {
-  // 订阅索引进度事件：后端在每篇笔记索引前后推送，前端实时更新浮层和行状态
+  // 订阅索引进度事件：后端在每篇笔记索引前后推送，前端实时更新作业条和行状态
   window.electron.kb.onIndexProgress(handleIndexProgress);
   await loadStats();
   await loadNotes();
@@ -449,357 +490,381 @@ onUnmounted(() => {
 
 <template>
   <div class="knowledge-view">
+    <!-- 高级功能锁定：遮罩 + 一张解锁话术卡（保持原有付费门槛） -->
     <div v-if="!userStore.isPremium" class="premium-lock-overlay">
-      <div class="lock-content">
-        <div class="lock-icon">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        </div>
-        <h2>高级功能锁定</h2>
-        <p>知识库功能仅限高级用户使用。</p>
+      <div class="lock-card">
+        <span class="lock-mark">Premium Only</span>
+        <h3>知识库属于高级功能</h3>
+        <p>编目后的卡片会进入本地检索索引，供 Agent 在对话中引用你的笔记。解锁后即可建立索引。</p>
         <button class="btn-primary" @click="showActivationModal = true">立即解锁</button>
       </div>
     </div>
     <ActivationModal v-model="showActivationModal" />
 
-    <!-- 主内容 -->
     <div class="kb-container">
-      <!-- 顶部统计 -->
-      <div class="kb-header">
-        <!-- 页头范式：brand-label + h2 竖排（标题与侧栏「知识」入口文案对齐） -->
-        <div class="kb-brand">
-          <span class="brand-label">KNOWLEDGE BASE</span>
+      <!-- 页头：字标 + 标题 + 台账 + 编目覆盖量规 -->
+      <header class="kb-head">
+        <div class="kb-title">
+          <span class="brand-label">KNOWLEDGE INDEX</span>
           <h2>知识库</h2>
         </div>
-        <div class="kb-stats-bar">
-          <div class="stat-badge">
-            <span class="stat-num">{{ stats.folderCount }}</span>
-            <span class="stat-text">目录</span>
+
+        <div class="ledger">
+          <div class="ledger-item dir-item">
+            <span class="ledger-num">{{ stats.folderCount }}</span>
+            <span class="ledger-label">目录</span>
           </div>
-          <div class="stat-badge">
-            <span class="stat-num">{{ stats.noteCount }}</span>
-            <span class="stat-text">笔记</span>
+          <div class="ledger-item">
+            <span class="ledger-num">{{ stats.noteCount }}</span>
+            <span class="ledger-label">卡片</span>
           </div>
-          <div class="stat-badge highlight">
-            <span class="stat-num">{{ stats.indexedCount }}</span>
-            <span class="stat-text">已索引</span>
+          <div class="ledger-item">
+            <span class="ledger-num ok">{{ stats.indexedCount }}</span>
+            <span class="ledger-label">已编目</span>
           </div>
-          <div class="stat-badge">
-            <span class="stat-num">{{ stats.totalWords.toLocaleString() }}</span>
-            <span class="stat-text">字数</span>
+          <div class="ledger-item">
+            <span class="ledger-num">{{ stats.totalWords.toLocaleString() }}</span>
+            <span class="ledger-label">字数</span>
+          </div>
+
+          <!-- 编目覆盖：20 格 = 100%，亮格数按真实占比取整 -->
+          <div class="cover">
+            <div class="cover-top">
+              <span>编目覆盖</span>
+              <span class="cover-pct">{{ stats.noteCount ? coverPercent + '%' : '—' }}</span>
+            </div>
+            <div class="cover-track">
+              <i v-for="(on, i) in coverCells" :key="i" :class="{ on }"></i>
+            </div>
           </div>
         </div>
-      </div>
+      </header>
 
-      <!-- 索引进度浮层（顶部非阻塞） -->
-      <!-- 批量索引或同步更新时显示；单篇索引不显示（只走按钮 loading） -->
+      <!-- 作业条：批量编目 / 同步更新时显示；单篇索引只走行内状态，不出整条进度 -->
       <div
         v-if="showIndexProgress && indexProgressMode !== 'single' && indexProgress"
-        class="index-progress-panel"
-        :class="{ completed: indexProgress.phase === 'completed' }"
+        class="job-strip"
+        :class="{ done: indexProgress.phase === 'completed' }"
       >
-        <div class="progress-header">
-          <div class="progress-title">
-            <span class="progress-icon running" v-if="indexProgress.phase === 'indexing'"></span>
-            <span class="progress-icon done" v-else>✓</span>
-            <span v-if="indexProgress.phase === 'indexing'">
-              {{ indexProgressMode === 'sync' ? '正在同步更新知识库' : '正在索引知识库' }}
-            </span>
-            <span v-else>
-              {{ indexProgressMode === 'sync' ? '同步完成' : '索引完成' }}
-            </span>
-          </div>
-          <button
-            v-if="indexProgress.phase === 'completed'"
-            class="progress-close"
-            @click="closeIndexProgress"
-            aria-label="关闭"
-          >×</button>
-        </div>
-
-        <!-- 进度条：进行中显示动态宽度，完成态满宽 -->
-        <div class="progress-bar-track">
-          <div
-            class="progress-bar-fill"
-            :class="{ done: indexProgress.phase === 'completed' }"
-            :style="{ width: progressPercent + '%' }"
-          ></div>
-        </div>
-
-        <!-- 数字统计：当前/总数、成功、失败 -->
-        <div class="progress-stats">
-          <span class="progress-stat-item">
-            {{ indexProgress.current }} / {{ indexProgress.total }}
-          </span>
-          <span class="progress-stat-item success">成功 {{ indexProgress.successCount }}</span>
-          <span v-if="indexProgress.failCount > 0" class="progress-stat-item fail">
-            失败 {{ indexProgress.failCount }}
-          </span>
-        </div>
-
-        <!-- 当前正在索引的笔记标题：进行中且后端推送了标题时显示 -->
-        <div
+        <span class="job-dot"></span>
+        <span class="job-title">
+          <template v-if="indexProgress.phase === 'indexing'">
+            {{ indexProgressMode === 'sync' ? '同步更新中' : '编目中' }}
+          </template>
+          <template v-else>
+            {{ indexProgressMode === 'sync' ? '同步完成' : '编目完成' }}
+          </template>
+        </span>
+        <span class="job-count">{{ indexProgress.current }} / {{ indexProgress.total }}</span>
+        <span class="job-meta">
+          成功 <b>{{ indexProgress.successCount }}</b>
+          <template v-if="indexProgress.failCount > 0"> · 失败 <em>{{ indexProgress.failCount }}</em></template>
+        </span>
+        <span
           v-if="indexProgress.phase === 'indexing' && indexProgress.currentNoteTitle"
-          class="progress-current"
-        >
-          正在索引：{{ indexProgress.currentNoteTitle }}
-        </div>
+          class="job-current"
+        >正在编目：{{ indexProgress.currentNoteTitle }}</span>
+        <button
+          v-if="indexProgress.phase === 'completed'"
+          class="job-close"
+          @click="closeIndexProgress"
+          aria-label="关闭"
+        >×</button>
+        <!-- 底边扫格线：2px 推进条，替代原来的横向大进度条 -->
+        <span class="job-scan" :style="{ width: progressPercent + '%' }"></span>
       </div>
 
-      <!-- 搜索和筛选 -->
-      <div class="kb-toolbar">
-        <!-- 搜索框（规范 5.2 一体式 32px：容器描边 + 透明 input + 右侧图标按钮） -->
+      <!-- 检查更新结果：三条增量 + 一句后果说明 -->
+      <div
+        v-if="updateInfo && (updateInfo.newNotes > 0 || updateInfo.deletedNotes > 0 || updateInfo.updatedNotes > 0)"
+        class="delta-strip"
+      >
+        <span class="delta-title">检查结果</span>
+        <span v-if="updateInfo.newNotes > 0" class="delta-item add"><b>+{{ updateInfo.newNotes }}</b> 张新卡</span>
+        <span v-if="updateInfo.updatedNotes > 0" class="delta-item"><b>{{ updateInfo.updatedNotes }}</b> 张已变更</span>
+        <span v-if="updateInfo.deletedNotes > 0" class="delta-item del"><b>{{ updateInfo.deletedNotes }}</b> 张已移除</span>
+        <span class="delta-hint">同步后，新增与变更的卡片会重新编目</span>
+      </div>
+
+      <!-- 工具行：搜索 + 状态筛选（带计数）+ 检查更新 / 同步更新 -->
+      <div class="kb-tools">
         <div class="search-box">
           <input
             v-model="searchQuery"
-            placeholder="搜索知识库..."
+            placeholder="搜索卡片标题、路径或正文…"
             @keyup.enter="searchNotes"
           >
           <button class="btn-search" @click="searchNotes" aria-label="搜索">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </button>
         </div>
 
-        <div class="filter-tabs">
+        <div class="chips">
           <button
             class="chip"
             :class="{ active: filterMode === 'all' }"
             @click="filterMode = 'all'; currentPage = 1; loadNotes()"
-          >全部</button>
+          >全部<span class="n">{{ stats.noteCount }}</span></button>
           <button
             class="chip"
             :class="{ active: filterMode === 'indexed' }"
             @click="filterMode = 'indexed'; currentPage = 1; loadNotes()"
-          >已索引</button>
+          >已编目<span class="n">{{ stats.indexedCount }}</span></button>
           <button
             class="chip"
             :class="{ active: filterMode === 'unindexed' }"
             @click="filterMode = 'unindexed'; currentPage = 1; loadNotes()"
-          >未索引</button>
+          >未编目<span class="n">{{ unindexedCount }}</span></button>
         </div>
 
-        <!-- 同步按钮 -->
-        <div class="sync-actions">
-          <button
-            class="btn-sync"
-            @click="checkUpdates"
-            :disabled="isCheckingUpdates || isSyncing || isIndexing"
-          >
-            {{ isCheckingUpdates ? '检查中...' : '检查更新' }}
-          </button>
-          <button
-            v-if="updateInfo && (updateInfo.newNotes > 0 || updateInfo.updatedNotes > 0)"
-            class="btn-sync primary"
-            @click="syncUpdates"
-            :disabled="isBusy"
-          >
-            {{ isSyncing ? '同步中...' : '同步更新' }}
-          </button>
+        <div class="spacer"></div>
+
+        <button
+          class="btn"
+          @click="checkUpdates"
+          :disabled="isCheckingUpdates || isSyncing || isIndexing"
+        >{{ isCheckingUpdates ? '检查中…' : '检查更新' }}</button>
+        <button
+          v-if="updateInfo && (updateInfo.newNotes > 0 || updateInfo.updatedNotes > 0)"
+          class="btn primary"
+          @click="syncUpdates"
+          :disabled="isBusy"
+        >{{ isSyncing ? '同步中…' : '同步更新' }}</button>
+      </div>
+
+      <!-- 卡盒 -->
+      <section class="box">
+        <div class="box-head">
+          <span class="box-mark">CARD BOX</span>
+          <span class="box-note">
+            <template v-if="searchQuery.trim()">搜索 · 命中 {{ totalNotes }} 张</template>
+            <template v-else-if="filterMode === 'indexed'">筛选 · 已编目</template>
+            <template v-else-if="filterMode === 'unindexed'">筛选 · 未编目</template>
+            <template v-else>本页 {{ notes.length }} 张</template>
+          </span>
+          <div class="spacer"></div>
+          <span class="box-count">共 {{ totalNotes }} 张</span>
         </div>
-      </div>
 
-      <!-- 更新提示 -->
-      <div v-if="updateInfo && (updateInfo.newNotes > 0 || updateInfo.deletedNotes > 0 || updateInfo.updatedNotes > 0)" class="update-info">
-        <span v-if="updateInfo.newNotes > 0" class="update-badge new">
-          +{{ updateInfo.newNotes }} 新笔记
-        </span>
-        <span v-if="updateInfo.updatedNotes > 0" class="update-badge updated">
-          {{ updateInfo.updatedNotes }} 篇已更新
-        </span>
-        <span v-if="updateInfo.deletedNotes > 0" class="update-badge deleted">
-          {{ updateInfo.deletedNotes }} 篇已删除
-        </span>
-      </div>
-
-      <!-- 笔记列表 -->
-      <div class="notes-list">
-        <!-- notes-body 为真正的滚动区域：表头吸顶、行内容在内滚动，分页固定在列表外 -->
-        <div class="notes-body">
+        <div class="box-body">
           <div v-if="isLoading" class="state-block">
             <div class="loading-spinner"></div>
-            <p>加载中...</p>
+            <p>加载中…</p>
           </div>
 
-          <div v-else-if="notes.length === 0" class="empty-state">
-            <div class="face">·︿·</div>
-            <p class="title">暂无笔记</p>
-            <p class="hint">请先在设置中配置知识库目录并扫描笔记</p>
+          <div v-else-if="notes.length === 0" class="empty">
+            <div class="empty-face">·︿·</div>
+            <!-- 三种空态分开写：搜不到 / 该筛选下没有 / 真的还没有卡片 -->
+            <template v-if="searchQuery.trim()">
+              <p class="empty-title">没有匹配的卡片</p>
+              <p class="empty-hint">换个关键词再试，或清空搜索查看全部 {{ stats.noteCount }} 张卡片。</p>
+            </template>
+            <template v-else-if="filterMode === 'indexed'">
+              <p class="empty-title">还没有已编目的卡片</p>
+              <p class="empty-hint">切到「未编目」挑几张，点「编目」把它们写进索引。</p>
+            </template>
+            <template v-else-if="filterMode === 'unindexed'">
+              <p class="empty-title">所有卡片都已编目</p>
+              <p class="empty-hint">索引是最新的。新增笔记后点右上「检查更新」即可发现变化。</p>
+            </template>
+            <template v-else>
+              <p class="empty-title">卡盒里还没有卡片</p>
+              <p class="empty-hint">先到「设置 → 知识库」圈定笔记目录，扫描后这里会列出每一个可编目的笔记文件。</p>
+            </template>
           </div>
 
-          <div v-else>
-            <div class="list-header">
-              <label class="checkbox-cell">
-                <input type="checkbox" @change="selectAllNotes" :checked="selectedNotes.size === notes.length" :disabled="isBusy">
-              </label>
-              <span class="title-cell">标题</span>
-              <span class="status-cell">状态</span>
-              <span class="words-cell">字数</span>
-              <span class="date-cell">索引时间</span>
-              <span class="actions-cell">操作</span>
+          <template v-else>
+            <div class="col-head">
+              <div class="c-check">
+                <label class="box-check">
+                  <input
+                    type="checkbox"
+                    :checked="selectedNotes.size === notes.length"
+                    :disabled="isBusy"
+                    @change="selectAllNotes"
+                  >
+                </label>
+              </div>
+              <div class="c-tab"></div>
+              <div class="c-no">NO.</div>
+              <div class="c-main">CARD</div>
+              <div class="c-status">STATE</div>
+              <div class="c-words">WORDS</div>
+              <div class="c-date">INDEXED</div>
+              <div class="c-act"></div>
             </div>
 
             <div
-              v-for="note in notes"
+              v-for="(note, index) in notes"
               :key="note.id"
-              class="note-row"
+              class="row"
               :class="{ selected: selectedNotes.has(note.id) }"
             >
-              <label class="checkbox-cell">
-                <input
-                  type="checkbox"
-                  :checked="selectedNotes.has(note.id)"
-                  @change="toggleNoteSelection(note.id)"
-                  :disabled="isBusy"
-                >
-              </label>
-              <div class="title-cell">
-                <span class="note-title">{{ note.title }}</span>
-                <span class="note-path">{{ note.path }}</span>
+              <div class="c-check">
+                <label class="box-check">
+                  <input
+                    type="checkbox"
+                    :checked="selectedNotes.has(note.id)"
+                    :disabled="isBusy"
+                    @change="toggleNoteSelection(note.id)"
+                  >
+                </label>
               </div>
-              <div class="status-cell">
-                <span v-if="note.is_indexed === 1" class="status-pill ok"><i></i>已索引</span>
-                <span v-else-if="note.is_indexed === 2" class="status-pill running">
-                  <i class="pulse-dot"></i>索引中
-                </span>
-                <span v-else class="status-pill neutral"><i></i>未索引</span>
+
+              <!-- 卡沿索引标签：已编目=绿 / 编目中=琥珀 / 未编目=虚线空槽 -->
+              <div class="c-tab">
+                <span
+                  class="tab"
+                  :class="{ ok: note.is_indexed === 1, running: note.is_indexed === 2, off: note.is_indexed === 0 }"
+                ></span>
               </div>
-              <div class="words-cell">{{ (note.word_count ?? 0).toLocaleString() }}</div>
-              <div class="date-cell">{{ formatDate(note.indexed_at) }}</div>
-              <div class="actions-cell">
-                <button
-                  v-if="note.is_indexed === 1"
-                  class="btn-small"
-                  @click="viewNoteDetail(note)"
-                  :disabled="isBusy"
-                >详情</button>
+
+              <div class="c-no"><span>{{ cardNo(index) }}</span></div>
+
+              <div class="c-main">
+                <span class="card-title" :title="note.title">{{ note.title }}</span>
+                <span class="card-path" :title="note.path">{{ note.path }}</span>
+              </div>
+
+              <div class="c-status">
+                <span v-if="note.is_indexed === 1" class="stamp ok"><i></i>已编目</span>
+                <span v-else-if="note.is_indexed === 2" class="stamp running"><i></i>编目中</span>
+                <span v-else class="stamp off">未编目</span>
+              </div>
+
+              <div class="c-words">
+                <span>{{ note.is_indexed === 1 ? (note.word_count ?? 0).toLocaleString() : '—' }}</span>
+              </div>
+
+              <div class="c-date">
+                <span>{{ note.is_indexed === 1 ? formatShortDate(note.indexed_at) : '—' }}</span>
+              </div>
+
+              <div class="c-act">
+                <button v-if="note.is_indexed === 1" :disabled="isBusy" @click="viewNoteDetail(note)">详情</button>
                 <button
                   v-if="note.is_indexed === 0"
-                  class="btn-small primary"
-                  @click="indexSingleNote(note)"
+                  class="go"
                   :disabled="isBusy || singleIndexingId === note.id"
-                >
-                  <span v-if="singleIndexingId === note.id" class="btn-loading">
-                    <span class="spinner-mini"></span>索引中
-                  </span>
-                  <span v-else>索引</span>
-                </button>
-                <button
-                  v-if="note.is_indexed === 1"
-                  class="btn-small"
-                  @click="removeFromIndex(note)"
-                  :disabled="isBusy"
-                >移除</button>
+                  @click="indexSingleNote(note)"
+                >{{ singleIndexingId === note.id ? '编目中' : '编目' }}</button>
+                <button v-if="note.is_indexed === 1" :disabled="isBusy" @click="removeFromIndex(note)">移除</button>
+                <span v-if="note.is_indexed === 2" class="working"><i></i>写入中</span>
               </div>
             </div>
+          </template>
+        </div>
+
+        <!-- 撕线页脚：载入量与页码都印在页脚上 -->
+        <footer class="perf-divider perf">
+          <span class="perf-mark">END OF INDEX</span>
+          <span class="perf-count">已载入 <b>{{ notes.length }}</b> / 共 <b>{{ totalNotes }}</b> 张</span>
+          <div class="spacer"></div>
+          <div class="pager">
+            <button :disabled="currentPage === 1" @click="changePage(currentPage - 1)" aria-label="上一页">‹</button>
+            <span class="page-now"><b>{{ currentPage }}</b> / {{ totalPages || 1 }}</span>
+            <button :disabled="currentPage === totalPages || totalPages === 0" @click="changePage(currentPage + 1)" aria-label="下一页">›</button>
           </div>
-        </div>
-
-        <!-- 分页 -->
-        <div v-if="totalPages > 1" class="pagination">
-          <button
-            :disabled="currentPage === 1"
-            @click="changePage(currentPage - 1)"
-          >上一页</button>
-          <span class="page-info">{{ currentPage }} / {{ totalPages }}</span>
-          <button
-            :disabled="currentPage === totalPages"
-            @click="changePage(currentPage + 1)"
-          >下一页</button>
-        </div>
-      </div>
-
-      <!-- 批量操作浮条：选中笔记后从列表底部浮现（knowledge demo） -->
-      <Transition name="bulk">
-        <div v-if="hasSelectedNotes" class="bulk-bar">
-          <span class="n">{{ selectedNotes.size }}</span>
-          <span class="bulk-label">篇已选</span>
-          <span class="sep"></span>
-          <button class="bulk-primary" @click="indexSelectedNotes" :disabled="isBusy">
-            {{ isIndexing ? '索引中...' : '索引选中' }}
-          </button>
-          <button @click="clearSelection" :disabled="isBusy">取消选择</button>
-        </div>
-      </Transition>
+        </footer>
+      </section>
     </div>
 
-    <!-- 笔记详情弹窗 -->
+    <!-- 批量操作浮条：选中后从底部浮现（深色胶囊，固定深底不随主题翻转） -->
+    <Transition name="bulk">
+      <div v-if="hasSelectedNotes" class="bulk">
+        <span class="n">{{ selectedNotes.size }}</span>
+        <span class="bulk-label">张已选</span>
+        <span class="sep"></span>
+        <button class="solid" @click="indexSelectedNotes" :disabled="isBusy">
+          {{ isIndexing ? '编目中…' : '编目选中' }}
+        </button>
+        <button @click="clearSelection" :disabled="isBusy">取消选择</button>
+      </div>
+    </Transition>
+
+    <!-- 详情：单张索引卡的展开 -->
     <Teleport to="body">
-    <div v-if="showNoteDetail && selectedNote" class="modal-overlay" @click.self="showNoteDetail = false">
-      <div class="modal-card modal-lg modal-content">
-        <div class="modal-header">
-          <h3>{{ selectedNote.title }}</h3>
-          <button class="modal-close" @click="showNoteDetail = false">✕</button>
-        </div>
-        
-        <div class="modal-body">
-          <div class="detail-section">
-            <label>路径</label>
-            <p class="detail-value">{{ selectedNote.path }}</p>
-          </div>
-          
-          <div class="detail-row">
-            <div class="detail-section half">
-              <label>字数</label>
-              <p class="detail-value">{{ (selectedNote.word_count ?? 0).toLocaleString() }}</p>
+      <div v-if="showNoteDetail && selectedNote" class="detail-mask" @click.self="showNoteDetail = false">
+        <div class="detail-card">
+          <header class="detail-head">
+            <div class="detail-no">NO. {{ detailNo }}</div>
+            <div class="detail-titles">
+              <h3>{{ selectedNote.title }}</h3>
+              <span class="card-path" :title="selectedNote.path">{{ selectedNote.path }}</span>
             </div>
-            <div class="detail-section half">
-              <label>索引时间</label>
-              <p class="detail-value">{{ formatDate(selectedNote.indexed_at) }}</p>
-            </div>
+            <button class="detail-close" @click="showNoteDetail = false" aria-label="关闭">✕</button>
+          </header>
+
+          <div class="detail-body">
+            <dl class="detail-meta">
+              <div><dt>WORDS</dt><dd>{{ (selectedNote.word_count ?? 0).toLocaleString() }}</dd></div>
+              <div><dt>INDEXED</dt><dd>{{ formatDate(selectedNote.indexed_at) }}</dd></div>
+              <div><dt>KEYWORDS</dt><dd>{{ selectedNote.keywords ? selectedNote.keywords.split(',').length : 0 }}</dd></div>
+              <div>
+                <dt>STATE</dt>
+                <dd><span class="stamp ok"><i></i>已编目</span></dd>
+              </div>
+            </dl>
+
+            <section class="sec">
+              <div class="sec-head">
+                <span class="sec-label">SUMMARY / 摘要</span>
+                <button class="sec-action" @click="regenerateSummary" :disabled="isRegenerating">
+                  {{ isRegenerating ? '生成中…' : '重新生成' }}
+                </button>
+              </div>
+              <p v-if="selectedNote.summary" class="summary-text">{{ selectedNote.summary }}</p>
+              <p v-else class="summary-empty">暂无摘要，可以点「重新生成」让 Agent 补一份。</p>
+            </section>
+
+            <section class="sec">
+              <div class="sec-head">
+                <span class="sec-label">KEYWORDS / 关键词</span>
+              </div>
+              <div v-if="selectedNote.keywords" class="tags">
+                <span
+                  v-for="(keyword, i) in selectedNote.keywords.split(',')"
+                  :key="keyword + '-' + i"
+                  class="tag"
+                >{{ keyword.trim() }}</span>
+              </div>
+              <p v-else class="summary-empty">暂无关键词</p>
+            </section>
+
+            <section class="sec">
+              <div class="sec-head">
+                <span class="sec-label">PREVIEW / 正文预览</span>
+              </div>
+              <div class="preview">
+                {{ selectedNote.content?.substring(0, 500) || '无内容' }}{{ selectedNote.content && selectedNote.content.length > 500 ? '…' : '' }}
+              </div>
+            </section>
           </div>
-          
-          <div class="detail-section">
-            <div class="section-header">
-              <label>摘要</label>
-              <button 
-                class="btn-regenerate" 
-                @click="regenerateSummary" 
-                :disabled="isRegenerating"
-              >
-                {{ isRegenerating ? '生成中...' : '重新生成' }}
-              </button>
-            </div>
-            <p class="detail-value summary" v-if="selectedNote.summary">{{ selectedNote.summary }}</p>
-            <p class="detail-value empty" v-else>暂无摘要</p>
-          </div>
-          
-          <div class="detail-section">
-            <label>关键词</label>
-            <div class="keywords-list" v-if="selectedNote.keywords">
-              <span
-                v-for="(keyword, index) in selectedNote.keywords.split(',')"
-                :key="keyword + '-' + index"
-                class="keyword-tag"
-              >{{ keyword.trim() }}</span>
-            </div>
-            <p class="detail-value empty" v-else>暂无关键词</p>
-          </div>
-          
-          <div class="detail-section">
-            <label>内容预览</label>
-            <div class="content-preview">
-              {{ selectedNote.content?.substring(0, 500) || '无内容' }}{{ selectedNote.content && selectedNote.content.length > 500 ? '...' : '' }}
-            </div>
-          </div>
+
+          <footer class="detail-foot">
+            <span class="perf-mark">CARD · INDEXED</span>
+            <div class="spacer"></div>
+            <button class="btn" @click="showNoteDetail = false">关闭</button>
+          </footer>
         </div>
       </div>
-    </div>
     </Teleport>
 
     <!-- 确认对话框 -->
     <Teleport to="body">
-    <div v-if="showConfirm" class="modal-overlay" @click.self="handleConfirm(false)">
-      <div class="modal-card modal-sm">
-        <div class="modal-header">
-          <h3>{{ confirmTitle }}</h3>
-          <button class="modal-close" @click="handleConfirm(false)">✕</button>
-        </div>
-        <p class="confirm-message">{{ confirmMessage }}</p>
-        <div class="modal-actions">
-          <button class="btn-cancel" @click="handleConfirm(false)">取消</button>
-          <button class="btn-save" @click="handleConfirm(true)">确定</button>
+      <div v-if="showConfirm" class="modal-overlay" @click.self="handleConfirm(false)">
+        <div class="modal-card modal-sm">
+          <div class="modal-header">
+            <h3>{{ confirmTitle }}</h3>
+            <button class="modal-close" @click="handleConfirm(false)">✕</button>
+          </div>
+          <p class="confirm-message">{{ confirmMessage }}</p>
+          <div class="modal-actions">
+            <button class="btn-cancel" @click="handleConfirm(false)">取消</button>
+            <button class="btn-save" @click="handleConfirm(true)">确定</button>
+          </div>
         </div>
       </div>
-    </div>
     </Teleport>
 
     <!-- Toast Notification -->
@@ -810,154 +875,381 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* ============================================================
+   隐喻：索引卡盒 / 编目台（Index Cabinet）
+   - 整页 = 一只卡盒；每篇笔记 = 一张索引卡（卡沿标签 + 状态章 + 卡号）
+   - 卡盒内部：盒头字标 + 吸顶列标 + 行间虚线（索引卡横格）+ 撕线页脚（页码印在页脚）
+   - 全局令牌与基元（perf-divider / chip / state-block）优先复用，只在本模块内补卡片语言
+   ============================================================ */
 .knowledge-view {
+  position: relative;
   display: flex;
   height: 100%;
   color: var(--text);
   background: var(--bg);
-  position: relative;
-  padding-top: 38px;
+  overflow: hidden;
+  /* 顶部让位给 TitleBar（38px，与 HistoryView / MemoryView 惯例一致）；
+     底部留 20px：卡盒是一张有描边的卡，贴着窗口底边会读成「被裁掉」 */
+  padding: 38px 0 20px;
 }
 
+/* ============ 付费锁定 ============ */
 .premium-lock-overlay {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(12px);
-  z-index: var(--z-modal);
+  inset: 0;
   display: flex;
-  justify-content: center;
   align-items: center;
+  justify-content: center;
+  background: rgba(28, 27, 24, .5);
+  z-index: var(--z-modal);
 }
 
-.lock-content {
-  text-align: center;
-  background: var(--panel);
-  padding: 48px 40px;
-  border-radius: var(--radius-2xl);
+:root[data-theme='dark'] .premium-lock-overlay {
+  background: rgba(0, 0, 0, .62);
+}
+
+.lock-card {
+  width: 360px;
+  padding: 32px 28px;
   border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
   box-shadow: var(--shadow-modal);
-  max-width: 420px;
+  text-align: center;
 }
 
-.lock-icon {
-  display: inline-flex;
-  margin-bottom: 20px;
+/* 封条：虚线标签，暗示「未拆封」而不是普通徽章 */
+.lock-mark {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 3px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
   color: var(--text-3);
 }
 
-.lock-content h2 {
-  font-size: var(--fs-xl);
-  font-weight: 500;
-  margin-bottom: 12px;
-  color: var(--text);
-}
-
-.lock-content p {
-  color: var(--text-2);
-  font-size: var(--fs-md);
-  line-height: 1.6;
+.lock-card h3 {
+  font-size: 15px;
+  font-weight: 600;
   margin-bottom: 8px;
 }
 
-/* 立即解锁按钮挂全局 .btn-primary */
-.lock-content .btn-primary {
-  margin-top: 20px;
-  height: 34px;
-  padding: 0 20px;
+.lock-card p {
+  margin-bottom: 18px;
+  font-size: var(--fs-base);
+  line-height: 1.7;
+  color: var(--text-2);
 }
 
+.lock-card .btn-primary {
+  height: 32px;
+  padding: 0 16px;
+  margin: 0;
+}
+
+/* ============ 页面骨架 ============ */
 .kb-container {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.kb-header {
+/* ============ 页头 ============ */
+.kb-head {
+  flex: none;
   display: flex;
+  align-items: flex-end;
   justify-content: space-between;
-  align-items: center;
+  gap: 24px;
+  /* 20px 顶距对齐对话历史（.history-header 的 20px 0 14px），
+     叠加外层 38px 的 TitleBar 让位，页头字标不会贴住窗口上沿 */
   padding: 20px 0 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-/* 页头范式：brand-label + h2 竖排，标题规格与 MemoView 等一致（18px · 500） */
-.kb-brand {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .brand-label {
-  font-size: var(--fs-xs);
-  letter-spacing: 1.5px;
+  display: block;
+  margin-bottom: 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
   text-transform: uppercase;
   color: var(--text-3);
 }
 
-.kb-header h2 {
+.kb-title h2 {
   margin: 0;
-  font-size: var(--fs-xl);
-  font-weight: 500;
-  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -.01em;
 }
 
-.kb-stats-bar {
+/* 台账：mono 数字 + 10.5px 标签，分栏用左描边（隐藏某栏时不会留下悬空分隔线） */
+.ledger {
   display: flex;
-  gap: 28px;
-}
-
-/* 统计数字：19px mono 大数字 + 11px 辅助标签（knowledge demo） */
-.stat-badge {
-  display: flex;
-  flex-direction: column;
   align-items: flex-end;
+  gap: 20px;
 }
 
-.stat-badge.highlight .stat-num {
+.ledger-item {
+  text-align: right;
+  padding-left: 20px;
+  border-left: 1px solid var(--border-soft);
+}
+
+.ledger-item:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.ledger-num {
+  display: block;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -.02em;
+}
+
+.ledger-num.ok {
   color: var(--ok);
 }
 
-.stat-num {
-  font-size: 19px;
-  font-weight: 600;
+.ledger-label {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* 编目覆盖：20 格小量规（一格 = 5%） */
+.cover {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 168px;
+  padding-left: 20px;
+  border-left: 1px solid var(--border-soft);
+  margin-bottom: 1px;
+}
+
+.cover-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.cover-pct {
   font-family: var(--mono);
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.cover-track {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+
+.cover-track i {
+  flex: 1;
+  border-radius: 1px;
+  background: var(--border-soft);
+}
+
+.cover-track i.on {
+  background: var(--text-3);
+}
+
+/* ============ 作业条 ============ */
+.job-strip {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  font-size: 11.5px;
+  color: var(--text-2);
+  overflow: hidden;
+}
+
+.job-strip.done {
+  border-color: var(--success-border);
+  background: var(--ok-soft);
+}
+
+.job-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warn);
+  animation: jobPulse 1.2s ease-in-out infinite;
+}
+
+.job-strip.done .job-dot {
+  background: var(--ok);
+  animation: none;
+}
+
+@keyframes jobPulse {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.job-title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.job-count {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--text);
 }
 
-.stat-text {
-  font-size: 11px;
+.job-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
   color: var(--text-3);
-  margin-top: 3px;
 }
 
-.kb-toolbar {
+.job-meta b {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.job-meta em {
+  color: var(--danger);
+  font-style: normal;
+}
+
+.job-current {
+  margin-left: auto;
+  max-width: 300px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 完成态没有「当前卡片」占位，关闭按钮自己靠右 */
+.job-close {
+  flex: none;
+  margin-left: auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.job-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* 底边 2px 扫格线：真实进度，不额外占版面 */
+.job-scan {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--warn);
+  transition: width .3s ease;
+}
+
+.job-strip.done .job-scan {
+  background: var(--ok);
+}
+
+/* ============ 检查更新结果条 ============ */
+.delta-strip {
+  flex: none;
   display: flex;
-  align-items: center;   /* 搜索框与筛选 chips / 同步按钮垂直居中（默认 stretch 会顶对齐） */
+  align-items: center;
   gap: 14px;
-  padding: 14px 0;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  background: var(--panel-2);
+  font-size: var(--fs-base);
+  color: var(--text-2);
 }
 
-/* 搜索框（规范 5.2：32px 高 · 圆角 8px · 1px 描边 · :focus-within 描边转 --text-3）
-   与 HistoryView 同语言；差别仅在右侧保留点击搜索按钮（本视图为 Enter/点击双触发） */
+.delta-title {
+  font-size: 10.5px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+
+.delta-item {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.delta-item b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.delta-item.add b { color: var(--ok); }
+.delta-item.del b { color: var(--danger); }
+
+.delta-hint {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* ============ 工具行 ============ */
+.kb-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 12px;
+}
+
 .search-box {
   flex: 1;
-  max-width: 420px;
+  max-width: 360px;
   display: flex;
   align-items: center;
   gap: 8px;
   height: 32px;
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
-  transition: border-color 0.12s;
+  transition: border-color .12s;
 }
 
 .search-box:focus-within {
@@ -971,7 +1263,7 @@ onUnmounted(() => {
   outline: 0;
   background: transparent;
   font-family: inherit;
-  font-size: var(--fs-base);
+  font-size: 12.5px;
   color: var(--text);
 }
 
@@ -979,7 +1271,6 @@ onUnmounted(() => {
   color: var(--text-3);
 }
 
-/* 搜索按钮：容器内右侧图标按钮（icon-btn 语言：透明底 hover 浮现） */
 .btn-search {
   width: 24px;
   height: 24px;
@@ -988,11 +1279,11 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   border: 0;
+  border-radius: var(--r-sm);
   background: transparent;
-  border-radius: 6px;
   color: var(--text-3);
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
+  transition: background .12s, color .12s;
 }
 
 .btn-search:hover {
@@ -1000,88 +1291,541 @@ onUnmounted(() => {
   color: var(--text);
 }
 
-.filter-tabs {
+.chips {
   display: flex;
+  gap: 4px;
+}
+
+/* 筛选 chip 复用全局 .chip / .chip.active，这里只补高度与 mono 计数 */
+.chips .chip {
+  height: 28px;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.chips .chip .n {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.chips .chip.active .n {
+  color: var(--accent);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 次级按钮：描边，不抢本屏唯一的实心强调 */
+.btn {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-}
-
-/* 筛选 chip 挂全局 .chip / .chip.active */
-
-.sync-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.btn-sync {
-  padding: 10px 16px;
-  background: var(--chip-bg);
+  height: 30px;
+  padding: 0 11px;
   border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  font-weight: 500;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
   font-family: inherit;
-  transition: border-color 0.12s, background 0.12s;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color .12s, background .12s, color .12s;
 }
 
-.btn-sync:hover:not(:disabled) {
+.btn:hover:not(:disabled) {
   border-color: var(--text-3);
   background: var(--hover);
+  color: var(--text);
 }
 
-/* 有可同步内容时的主动作：强调实底 */
-.btn-sync.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.btn-sync.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-.btn-sync:disabled {
-  opacity: 0.4;
+.btn:disabled {
+  opacity: .4;
   cursor: not-allowed;
 }
 
-.update-info {
+/* 唯一实心强调：同步更新（只在真的有更新时出现） */
+.btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.btn.primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  color: #fff;
+}
+
+/* ============ 卡盒 ============ */
+.box {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-border);
-  border-radius: var(--radius-lg);
-  margin-bottom: 16px;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  /* 必须裁剪：撕线缺口的半圆依赖这一层 */
+  overflow: hidden;
 }
 
-.update-badge {
-  padding: 4px 10px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-sm);
+.box-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.box-mark {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.box-note {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.box-count {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+
+/* 滚动体：独立滚动 + 预留滚动条槽，避免滚动条出现时列宽跳动 */
+.box-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* 列标吸顶；底色必须不透明，否则行内容会透出来 */
+.col-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ============ 行：一张索引卡 ============ */
+.row {
+  display: flex;
+  align-items: center;
+  height: 54px;
+  padding: 0 14px;
+  border-bottom: 1px dashed var(--border);
+  transition: background .12s;
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row.selected {
+  background: var(--accent-soft);
+}
+
+/* 单元格列宽（窄屏会隐藏其中的字数与日期列） */
+.c-check {
+  width: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.c-tab {
+  width: 12px;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.c-no {
+  width: 38px;
+  flex: none;
+}
+
+.c-main {
+  flex: 1;
+  min-width: 0;
+  padding-right: 12px;
+}
+
+.c-status {
+  width: 78px;
+  flex: none;
+}
+
+.c-words {
+  width: 66px;
+  flex: none;
+  text-align: right;
+}
+
+.c-date {
+  width: 74px;
+  flex: none;
+  text-align: center;
+}
+
+.c-act {
+  width: 128px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* 卡沿标签：贴在卡左沿的一小片色条（未编目是虚线空槽 = 待填格） */
+.tab {
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+}
+
+.tab.ok { background: var(--ok); }
+.tab.running { background: var(--warn); }
+
+.tab.off {
+  border: 1px dashed var(--border);
+}
+
+.c-no span {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.card-title {
+  display: block;
+  font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.update-badge.new {
+.card-path {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 状态章：与全局胶囊不同，这里用方角描边章 —— 索引卡上盖的章，
+   未编目用虚线（待填），让「没编目」在扫视时自动跳到眼前 */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.stamp i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.stamp.ok {
+  border: 1px solid var(--success-border);
   background: var(--ok-soft);
   color: var(--ok);
 }
 
-.update-badge.updated {
+.stamp.running {
+  border: 1px solid var(--warn-border);
   background: var(--warn-bg);
   color: var(--warn);
 }
 
-.update-badge.deleted {
-  background: var(--danger-soft);
-  color: var(--danger);
+.stamp.running i {
+  animation: jobPulse 1.2s ease-in-out infinite;
 }
 
-/* ========== 批量操作浮条：深色悬浮胶囊（knowledge demo） ========== */
-/* 悬浮层语义：固定深底白字（同 snackbar 惯例），不随主题翻转——
-   若挂 --sidebar 令牌，亮色主题会翻成浅底导致白字不可读 */
-.bulk-bar {
+.stamp.off {
+  border: 1px dashed var(--border);
+  color: var(--text-3);
+}
+
+.stamp.off i {
+  display: none;
+}
+
+.c-words span {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.c-date span {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* 行内操作默认半隐，hover / 选中才实写，避免整屏都是按钮 */
+.c-act button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .12s, border-color .12s, background .12s, color .12s;
+}
+
+.row:hover .c-act button,
+.row.selected .c-act button {
+  opacity: 1;
+}
+
+.c-act button:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.c-act button:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+
+/* 未编目行的主动作「编目」：常显，描边强调（不做实心，实心留给同步） */
+.c-act button.go {
+  opacity: 1;
+  border-color: rgba(var(--accent-rgb), .45);
+  color: var(--accent);
+}
+
+.c-act button.go:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 批量编目 / 同步进行中，行内「编目」也要明确失效（覆盖 .go 的常显规则） */
+.c-act button.go:disabled {
+  opacity: .35;
+  border-color: var(--border);
+  color: var(--text-3);
+}
+
+.working {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.working i {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--warn);
+  border-radius: 50%;
+  animation: spin .7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 勾选框：印刷式，勾上只加笔迹不做实心块 */
+.box-check {
+  position: relative;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+.box-check input {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--text-3);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+
+.box-check input:hover {
+  border-color: var(--text-2);
+}
+
+.box-check input:checked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.box-check input:checked::after {
+  content: '';
+  position: absolute;
+  left: 4.5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(40deg);
+}
+
+.box-check input:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+/* ============ 撕线页脚（几何来自全局 .perf-divider，这里只排内容） ============ */
+.perf {
+  padding: 7px 14px;
+  gap: 10px;
+}
+
+.perf-mark {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.perf-count {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.perf-count b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pager button {
+  width: 22px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+  transition: border-color .12s, background .12s, color .12s;
+}
+
+.pager button:hover:not(:disabled) {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.pager button:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+
+.page-now {
+  padding: 0 4px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.page-now b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ============ 空态：卡盒空着，内容在盒内垂直居中 ============ */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  min-height: 260px;
+  padding: 40px 24px;
+  text-align: center;
+}
+
+.empty-face {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: .1em;
+  color: var(--text-3);
+}
+
+.empty-title {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.empty-hint {
+  max-width: 340px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-3);
+}
+
+/* ============ 批量浮条（深色胶囊，固定深底不随主题翻转） ============ */
+.bulk {
   position: absolute;
   left: 50%;
   bottom: 24px;
@@ -1089,67 +1833,68 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: var(--r-lg);
   background: #1F1E1B;
   color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-lg);
-  padding: 8px 10px 8px 16px;
-  font-size: 12.5px;
   box-shadow: var(--shadow-2);
   z-index: 10;
 }
 
-.bulk-bar .n {
+.bulk .n {
   font-family: var(--mono);
-  color: #F0B79F;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   font-weight: 600;
+  color: #F0B79F;
 }
 
-.bulk-bar .sep {
+.bulk-label {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, .72);
+}
+
+.bulk .sep {
   width: 1px;
   height: 16px;
-  background: rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, .15);
 }
 
-.bulk-bar button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.bulk button {
   height: 26px;
   padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: var(--r-sm);
   background: transparent;
   color: #fff;
-  font-size: 12px;
   font-family: inherit;
+  font-size: 11.5px;
   cursor: pointer;
-  transition: background 0.12s;
+  transition: background .12s;
 }
 
-.bulk-bar button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+.bulk button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, .1);
 }
 
-.bulk-bar button:disabled {
-  opacity: 0.5;
+.bulk button:disabled {
+  opacity: .5;
   cursor: not-allowed;
 }
 
-/* 主操作：强调色实底 */
-.bulk-bar .bulk-primary {
-  background: var(--accent);
+.bulk button.solid {
   border-color: var(--accent);
+  background: var(--accent);
 }
 
-.bulk-bar .bulk-primary:hover:not(:disabled) {
+.bulk button.solid:hover:not(:disabled) {
   background: var(--accent-hover);
 }
 
-/* 浮条进出场：上浮/下沉 */
 .bulk-enter-active,
 .bulk-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition: opacity .18s ease, transform .18s ease;
 }
 
 .bulk-enter-from,
@@ -1158,518 +1903,306 @@ onUnmounted(() => {
   transform: translateX(-50%) translateY(16px);
 }
 
-/* 列表容器：纵向 flex，滚动交给内部的 .notes-body，
-   分页作为固定尾部（不随滚动移动） */
-.notes-list {
-  flex: 1;
-  min-height: 0;
+/* ============ 详情：单张索引卡 ============ */
+.detail-mask {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  background: rgba(28, 27, 24, .38);
+  z-index: var(--z-modal);
+}
+
+:root[data-theme='dark'] .detail-mask {
+  background: rgba(0, 0, 0, .58);
+}
+
+.detail-card {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  width: 640px;
+  max-width: 100%;
+  max-height: 100%;
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--r-lg);
   background: var(--panel);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
 }
 
-.notes-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* 加载/空状态挂全局 .state-block / .empty-state */
-
-/* 表头吸附在列表滚动容器顶部，避免随笔记行一起滚走
-   （background 必须为不透明色，否则滚动时下方行内容会透出来） */
-.list-header {
+.detail-head {
+  flex: none;
   display: flex;
-  align-items: center;
-  padding: 12px 18px;
-  background: var(--panel-2);
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid var(--border);
-  font-size: var(--fs-sm);
+}
+
+.detail-no {
+  flex: none;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
   color: var(--text-3);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  position: sticky;
-  top: 0;
-  z-index: 2;
 }
 
-/* 表头列头统一表头语言：words-cell/date-cell 的数据行字体特化
-   （mono 数字/大一号字号）不应渗入表头，仅保留列宽与对齐 */
-.list-header .words-cell,
-.list-header .date-cell {
-  font-size: var(--fs-sm);
-  color: inherit;
-  font-family: inherit;
-}
-
-.note-row {
-  display: flex;
-  align-items: center;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--border-soft);
-  transition: background 0.12s;
-}
-
-.note-row:hover {
-  background: var(--hover);
-}
-
-.note-row.selected {
-  background: var(--accent-soft);
-}
-
-.checkbox-cell {
-  width: 44px;
-}
-
-.title-cell {
+.detail-titles {
   flex: 1;
   min-width: 0;
 }
 
-.note-title {
-  display: block;
+.detail-titles h3 {
+  margin: 0 0 4px;
   font-size: var(--fs-md);
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 600;
+  line-height: 1.4;
   color: var(--text);
 }
 
-.note-path {
-  display: block;
-  font-size: var(--fs-sm);
+.detail-titles .card-path {
+  margin-top: 0;
+}
+
+.detail-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
   color: var(--text-3);
-  font-family: var(--mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .12s, color .12s;
 }
 
-.status-cell {
-  width: 90px;
-  text-align: center;
+.detail-close:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 
-/* 状态徽章挂全局 .status-pill（ok/running/neutral）；
-   running 的呼吸点在全局 i 基础上追加脉冲动画 */
-.status-pill .pulse-dot {
-  animation: indexingPulse 1.2s ease-in-out infinite;
+.detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 14px 16px;
 }
 
-@keyframes indexingPulse {
-  0%, 100% { opacity: 0.4; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.15); }
-}
-
-.words-cell {
-  width: 90px;
-  text-align: right;
-  font-size: var(--fs-base);
-  color: var(--text-2);
-  font-family: var(--mono);
-}
-
-.date-cell {
-  width: 110px;
-  text-align: center;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-  font-family: var(--mono);
-}
-
-/* 操作列：双按钮（详情+移除）需要约 100px + 间隙，加宽并居中分布 */
-.actions-cell {
-  width: 132px;
+.detail-meta {
   display: flex;
-  justify-content: center;
   align-items: center;
+  gap: 18px;
+  margin: 0 0 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.detail-meta > div {
+  display: flex;
+  align-items: baseline;
   gap: 6px;
 }
 
-.btn-small {
-  padding: 5px 10px;
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  color: var(--text-2);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  font-family: inherit;
-  transition: border-color 0.12s, background 0.12s, color 0.12s;
-}
-
-.btn-small:hover {
-  border-color: var(--text-3);
-  color: var(--text);
-  background: var(--hover);
-}
-
-/* 未索引行的「索引」引导动作：强调浅底 */
-.btn-small.primary {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* 分页作为列表固定尾部：不参与 .notes-body 滚动，始终可见 */
-.pagination {
-  flex: none;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 16px;
-  padding: 16px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.pagination button {
-  padding: 8px 18px;
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  font-family: inherit;
-  transition: border-color 0.12s, background 0.12s;
-}
-
-.pagination button:hover:not(:disabled) {
-  border-color: var(--text-3);
-  background: var(--hover);
-}
-
-.pagination button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.page-info {
-  font-size: var(--fs-base);
-  color: var(--text-3);
+.detail-meta dt {
   font-family: var(--mono);
-}
-
-/* ========== 模态框 ========== */
-/* 遮罩/面板/头部/关闭钮挂全局 .modal-overlay / .modal-card / .modal-header；
-   详情卡为内部滚动结构，本地覆盖 overflow 并保留 flex 纵向布局 */
-.modal-content {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.modal-body {
-  padding: 0;
-  overflow-y: auto;
-}
-
-.detail-section {
-  margin-bottom: 24px;
-}
-
-.detail-section.half {
-  flex: 1;
-}
-
-.detail-row {
-  display: flex;
-  gap: 24px;
-}
-
-.detail-section label {
-  display: block;
-  font-size: var(--fs-sm);
+  font-size: 10px;
+  letter-spacing: .12em;
   color: var(--text-3);
-  margin-bottom: 8px;
-  letter-spacing: 0.5px;
-  font-weight: 500;
 }
 
-.detail-value {
-  font-size: var(--fs-md);
-  color: var(--text);
+.detail-meta dd {
   margin: 0;
-  line-height: 1.6;
-}
-
-.detail-value.summary {
-  line-height: 1.7;
-  padding: 14px 16px;
-  background: var(--panel-2);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-}
-
-.detail-value.empty {
-  color: var(--text-3);
-  font-style: italic;
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.section-header label {
-  margin-bottom: 0;
-}
-
-.btn-regenerate {
-  padding: 5px 12px;
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
   color: var(--text-2);
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  font-weight: 500;
+}
+
+.sec {
+  margin-bottom: 16px;
+}
+
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 7px;
+}
+
+.sec-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  color: var(--text-3);
+}
+
+.sec-action {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
   font-family: inherit;
-  transition: border-color 0.12s, background 0.12s;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: border-color .12s, background .12s, color .12s;
 }
 
-.btn-regenerate:hover:not(:disabled) {
-  background: var(--hover);
+.sec-action:hover:not(:disabled) {
   border-color: var(--text-3);
+  background: var(--hover);
+  color: var(--text);
 }
 
-.btn-regenerate:disabled {
-  opacity: 0.4;
+.sec-action:disabled {
+  opacity: .4;
   cursor: not-allowed;
 }
 
-.keywords-list {
+/* 摘要 = 卡上的批注：左侧强调竖线替代整块浅底卡 */
+.summary-text {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--border-soft);
+  border-left: 2px solid rgba(var(--accent-rgb), .5);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--panel-2);
+  font-size: var(--fs-base);
+  line-height: 1.75;
+  color: var(--text-2);
+}
+
+.summary-empty {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 6px;
 }
 
-.keyword-tag {
-  padding: 5px 12px;
+.tag {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-sm);
-  color: var(--text);
-  font-weight: 500;
+  font-size: 10.5px;
+  color: var(--text-2);
 }
 
-.content-preview {
-  font-size: var(--fs-base);
-  line-height: 1.7;
-  color: var(--text-2);
-  padding: 16px;
+/* 正文只有 500 字，不做内层滚动：滚动交给卡身，避免双滚动条与半截文字 */
+.preview {
+  padding: 11px 13px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
   background: var(--panel-2);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  max-height: 180px;
-  overflow-y: auto;
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: var(--text-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-/* 单篇索引按钮 loading 态：迷你 spinner + 文字 */
-.btn-loading {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.spinner-mini {
-  display: inline-block;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--border);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ========== 索引进度浮层：顶部非阻塞面板 ========== */
-.index-progress-panel {
-  background: var(--panel-2);
-  border: 1px solid var(--warn-border);
-  border-radius: var(--radius-lg);
-  padding: 16px 20px;
-  margin-bottom: 16px;
-  animation: progressFadeIn 0.25s ease;
-}
-
-/* 完成态：边框变绿，表示索引已结束 */
-.index-progress-panel.completed {
-  border-color: var(--ok);
-  background: var(--ok-soft);
-}
-
-.progress-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.progress-title {
+.detail-foot {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
+  gap: 10px;
+  padding: 8px 16px;
+  border-top: 1px dashed var(--border);
+  background: var(--panel);
 }
 
-/* 进行中：琥珀呼吸圆点；完成：绿色对勾 */
-.progress-icon.running {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--warn);
-  animation: indexingPulse 1.2s ease-in-out infinite;
-}
-
-.progress-icon.done {
-  color: var(--ok);
-  font-size: var(--fs-md);
-  line-height: 1;
-}
-
-.progress-close {
-  background: none;
-  border: none;
-  color: var(--text-3);
-  font-size: var(--fs-xl);
-  cursor: pointer;
-  padding: 0 4px;
-  line-height: 1;
-  border-radius: var(--radius-md);
-  transition: color 0.12s, background 0.12s;
-}
-
-.progress-close:hover {
-  color: var(--text);
-  background: var(--hover);
-}
-
-/* 进度条轨道 */
-.progress-bar-track {
-  width: 100%;
-  height: 6px;
-  background: var(--track-off);
-  border-radius: var(--radius-xs);
-  overflow: hidden;
-  margin-bottom: 10px;
-}
-
-/* 进度条填充：进行中琥珀，完成绿 */
-.progress-bar-fill {
-  height: 100%;
-  background: var(--warn);
-  border-radius: var(--radius-xs);
-  transition: width 0.35s ease;
-}
-
-.progress-bar-fill.done {
-  background: var(--ok);
-}
-
-.progress-stats {
-  display: flex;
-  gap: 16px;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-  margin-bottom: 6px;
-}
-
-.progress-stat-item.success {
-  color: var(--ok);
-}
-
-.progress-stat-item.fail {
-  color: var(--danger);
-}
-
-/* 当前正在索引的笔记标题：截断过长标题 */
-.progress-current {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-top: 4px;
-  border-top: 1px solid var(--border-soft);
-  margin-top: 4px;
-}
-
-@keyframes progressFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* 确认对话框挂全局 .modal-overlay / .modal-card.modal-sm / .modal-actions */
+/* ============ 确认对话框（几何走全局 .modal-*，这里只补正文） ============ */
 .confirm-message {
-  font-size: var(--fs-md);
-  color: var(--text-2);
-  line-height: 1.6;
   margin: 0 0 20px;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  color: var(--text-2);
 }
 
-/* ========== Toast ========== */
+/* ============ Toast ============ */
 .toast {
   position: fixed;
   bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
-  background: var(--panel);
-  border: 1px solid var(--border);
   padding: 13px 22px;
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-md);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
   color: var(--text);
-  z-index: var(--z-toast);
+  font-size: var(--fs-md);
   box-shadow: var(--shadow-2);
-  animation: toastUp 0.3s ease;
+  z-index: var(--z-toast);
+  animation: toastUp .3s ease;
 }
 
-.toast.success {
-  border-left: 3px solid var(--ok);
-}
-
-.toast.error {
-  border-left: 3px solid var(--danger);
-}
-
-.toast.info {
-  border-left: 3px solid var(--info);
-}
+.toast.success { border-left: 3px solid var(--ok); }
+.toast.error { border-left: 3px solid var(--danger); }
+.toast.info { border-left: 3px solid var(--info); }
 
 @keyframes toastUp {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(20px);
+  from { opacity: 0; transform: translateX(-50%) translateY(20px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* ============ 窄屏 ============ */
+/* 1100px 以下先舍字数与编目日：它们只影响「值不值得点详情」，不影响编目判断 */
+@media (max-width: 1100px) {
+  .c-words,
+  .c-date {
+    display: none;
   }
-  to {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
+  .ledger {
+    gap: 14px;
+  }
+  .ledger-item {
+    padding-left: 14px;
+  }
+}
+
+/* 900px 以下再舍卡号与「目录」栏，保证标题与状态章还能各占一段 */
+@media (max-width: 900px) {
+  .ledger-item.dir-item {
+    display: none;
+  }
+  .cover {
+    width: 140px;
+    padding-left: 14px;
+  }
+  .c-no {
+    display: none;
+  }
+  .c-status {
+    width: 66px;
+  }
+  .c-act {
+    width: 92px;
+  }
+  .chips .chip .n {
+    display: none;
+  }
+  .search-box {
+    max-width: none;
+  }
+  .delta-hint,
+  .job-current {
+    display: none;
   }
 }
 </style>

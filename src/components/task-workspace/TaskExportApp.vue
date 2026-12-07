@@ -283,8 +283,8 @@ onMounted(() => {
           :key="frame.id"
           class="ex-frame"
         >
-          <!-- 帧序号：仅导出文档内标记，打印时保留便于翻阅 -->
-          <div class="ex-frame-index">第 {{ idx + 1 }} / {{ frames.length }} 帧</div>
+          <!-- 页码：仅导出文档内标记，打印时保留便于翻阅 -->
+          <div class="ex-frame-index">第 {{ idx + 1 }} / {{ frames.length }} 页</div>
           <!-- 只读渲染：隐藏 actions 按钮区与底部操作栏 -->
           <FrameRenderer :frame="frame" :is-current="false" :readonly="true" />
         </article>
@@ -454,7 +454,8 @@ html.task-export-mode body {
     padding: 0;
   }
 
-  .ex-frame :deep(.fr-widget-cell) {
+  /* 图块类名随图纸改版从 .fr-widget-cell 改为 .cell，打印断页规则同步更新 */
+  .ex-frame :deep(.cell) {
     break-inside: avoid;
   }
 

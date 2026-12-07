@@ -1,25 +1,24 @@
 <script setup lang="ts">
 /**
- * TaskWorkspace — 任务工作空间主容器
+ * TaskWorkspace — 任务工作空间主容器（工单台）
  *
  * 职责：
- * 1. 作为侧边栏「任务工作空间」入口的顶层组件
- * 2. 左侧：TaskList（任务列表）
- * 3. 右侧：TaskWorkbench（任务工作台）或 TaskCreator（创建任务）
+ * 1. 作为侧边栏「任务空间」入口的顶层组件
+ * 2. 左侧：TaskList（工单夹）
+ * 3. 右侧：TaskWorkbench（图纸台）或 TaskCreator（开新工单）
  * 4. 管理任务列表的加载、选中、创建、删除、归档、完成
  *
- * 布局：
+ * 布局（页内全高双栏，不加外层容器）：
  * ┌──────────────┬──────────────────────────────┐
- * │              │                              │
- * │   TaskList   │   TaskWorkbench / Creator    │
- * │   (280px)    │      (flex: 1)               │
- * │              │                              │
+ * │   工单夹 288  │   图纸台（工单条/工序卡/图纸/   │
+ * │              │   页码条/指令行 + 作业日志栏）  │
  * └──────────────┴──────────────────────────────┘
  *
  * 设计要点：
  * - Widget 注册在 onMounted 中触发（registerTaskWorkspaceWidgets 幂等）
- * - 任务列表只在 active 状态时默认展示，归档任务通过状态过滤查看
+ * - 任务列表默认展示全部状态，归档任务通过状态筛选查看
  * - 创建任务后自动选中并切换到工作台
+ * - 空态是本屏唯一的实心强调（「开第一张工单」）
  */
 import { ref, computed, onMounted } from 'vue';
 import type { Task, TaskListItem } from '../../task-workspace/types';
@@ -212,8 +211,8 @@ onMounted(() => {
 
 <template>
   <div class="tw-container">
-    <!-- 左侧：任务列表 -->
-    <aside class="tw-sidebar">
+    <!-- 左：工单夹 -->
+    <aside class="tw-rail">
       <TaskList
         :tasks="tasks"
         :active-task-id="currentTask?.id ?? null"
@@ -226,13 +225,13 @@ onMounted(() => {
       />
     </aside>
 
-    <!-- 右侧：工作台 / 创建器 / 空态 -->
+    <!-- 右：图纸台 / 开新工单 / 空态 -->
     <section class="tw-main">
-      <!-- 创建任务时的加载遮罩（独立于 v-if 链，覆盖在内容上方） -->
+      <!-- 创建任务时的加载提示（独立于 v-if 链，覆盖在内容上方） -->
       <div v-if="loading && creating" class="tw-creating-overlay">
-        <div class="tw-creating-spinner"></div>
-        <p class="tw-creating-text">正在创建任务并启动 Agent...</p>
-        <p class="tw-creating-subtext">Agent 即将开始生成第一帧</p>
+        <span class="tw-creating-face">[ ⟳ ]</span>
+        <p class="tw-creating-text">正在开单并启动 Agent…</p>
+        <p class="tw-creating-subtext">Agent 即将交出第一页内容</p>
       </div>
 
       <!-- 创建器 -->
@@ -251,17 +250,14 @@ onMounted(() => {
         @task-changed="handleTaskChanged"
       />
 
-      <!-- 空态 -->
-      <div v-else class="tw-welcome">
-        <div class="tw-welcome-icon">🎯</div>
-        <h2 class="tw-welcome-title">任务工作空间</h2>
-        <p class="tw-welcome-desc">
-          围绕一个任务持续组织 Agent 的工作过程。
-        </p>
-        <p class="tw-welcome-hint">
-          从左侧选择一个任务，或点击「新建任务」开始。
-        </p>
-        <button class="tw-welcome-btn" @click="handleCreate">+ 新建任务</button>
+      <!-- 空态：图纸台还空着 -->
+      <div v-else class="tw-empty">
+        <span class="tw-empty-face">[ ⌗ ]</span>
+        <span class="tw-empty-title">图纸台还空着</span>
+        <span class="tw-empty-hint">
+          一条工单推进一件事：描述目标后，Agent 会一页页交出可点的内容页——不是一段聊天，而是能直接用的阶段成果。
+        </span>
+        <button class="tw-empty-btn" @click="handleCreate">+ 开第一张工单</button>
       </div>
     </section>
 
@@ -280,19 +276,21 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 外壳：顶部给 TitleBar 让位；两栏直接落在页面上，不再套一层圆角面板
+   （其它模块都是「页面 + 卡片」，模块外面再包一个框属于多余嵌套） */
 .tw-container {
   display: flex;
   width: 100%;
   height: 100%;
-  overflow: hidden;
-  /* 顶部留白，与备忘录模块保持一致，避免内容紧贴顶栏 */
-  padding-top: 48px;
+  min-height: 0;
+  padding: 38px 0 0;
+  box-sizing: border-box;
 }
 
-/* 左侧任务列表 */
-.tw-sidebar {
-  width: 280px;
-  flex-shrink: 0;
+/* 左侧工单夹：用一条竖线分栏，不给整列铺底色 */
+.tw-rail {
+  width: 288px;
+  flex: none;
   border-right: 1px solid var(--border);
   overflow: hidden;
 }
@@ -300,107 +298,120 @@ onMounted(() => {
 /* 右侧主区 */
 .tw-main {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  position: relative; /* 为创建遮罩提供定位基准 */
+  position: relative; /* 为创建遮罩与窄屏日志浮层提供定位基准 */
 }
 
-/* 创建任务时的加载遮罩 */
+/* 创建任务时的加载提示 */
 .tw-creating-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(4px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 8px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   z-index: var(--z-dropdown);
 }
 
-.tw-creating-spinner {
-  width: 44px;
-  height: 44px;
-  border: 3px solid rgba(59, 130, 246, 0.2);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: tw-creating-spin 0.8s linear infinite;
+.tw-creating-face {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+  animation: tw-face-pulse 1.4s ease-in-out infinite;
 }
 
-@keyframes tw-creating-spin {
-  to { transform: rotate(360deg); }
+@keyframes tw-face-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
 }
 
 .tw-creating-text {
-  font-size: var(--fs-md);
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text);
   margin: 0;
 }
 
 .tw-creating-subtext {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
+  font-size: 11.5px;
+  color: var(--text-3);
   margin: 0;
 }
 
-/* 空态欢迎页 */
-.tw-welcome {
+/* 空态：图纸台还空着 */
+.tw-empty {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 7px;
   padding: 40px 20px;
+  text-align: center;
+}
+
+.tw-empty-face {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+}
+
+.tw-empty-title {
+  font-size: 13px;
   color: var(--text-2);
-  gap: 8px;
 }
 
-.tw-welcome-icon {
-  font-size: 56px;
-  margin-bottom: 12px;
-  opacity: 0.6;
+.tw-empty-hint {
+  font-size: 11.5px;
+  color: var(--text-3);
+  max-width: 380px;
+  line-height: 1.7;
 }
 
-.tw-welcome-title {
-  font-size: var(--fs-2xl);
-  font-weight: 600;
-  color: var(--text);
-  margin: 0;
-}
-
-.tw-welcome-desc {
-  font-size: var(--fs-md);
-  margin: 0;
-}
-
-.tw-welcome-hint {
-  font-size: var(--fs-base);
-  margin: 0 0 20px;
-  opacity: 0.8;
-}
-
-.tw-welcome-btn {
-  padding: 10px 20px;
-  border-radius: var(--radius-md);
-  border: none;
+/* 本屏唯一的实心强调 */
+.tw-empty-btn {
+  margin-top: 10px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
   background: var(--accent);
   color: #fff;
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  transition: filter 0.15s;
+  transition: background 0.12s, border-color 0.12s;
 }
 
-.tw-welcome-btn:hover {
-  filter: brightness(1.1);
+.tw-empty-btn:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
-/* 窄屏：侧边栏隐藏为抽屉（简化处理：保持固定宽度但整体可滚动） */
-@media (max-width: 720px) {
-  .tw-sidebar {
-    width: 220px;
+/* 窄屏：工单夹收窄 */
+@media (max-width: 1120px) {
+  .tw-rail {
+    width: 246px;
+  }
+}
+
+@media (max-width: 980px) {
+  .tw-container {
+    padding: 34px 0 0;
+  }
+
+  .tw-rail {
+    width: 212px;
   }
 }
 
@@ -408,29 +419,31 @@ onMounted(() => {
 .tw-alert-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: var(--z-overlay);
-  animation: tw-alert-fade-in 0.2s ease;
+  animation: tw-alert-fade-in 0.16s ease;
 }
 
 .tw-alert-dialog {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 24px;
+  border-radius: var(--r-md);
+  padding: 20px;
   max-width: 400px;
   width: 90%;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-modal);
 }
 
 .tw-alert-message {
-  font-size: var(--fs-md);
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.7;
   color: var(--text);
-  margin: 0 0 20px;
+  margin: 0 0 18px;
   word-break: break-word;
 }
 
@@ -440,18 +453,21 @@ onMounted(() => {
 }
 
 .tw-alert-btn {
-  padding: 8px 20px;
-  border-radius: var(--radius-md);
-  border: none;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
   background: var(--accent);
   color: #fff;
-  font-size: var(--fs-base);
+  font-family: inherit;
+  font-size: 12px;
   cursor: pointer;
-  transition: filter 0.15s;
+  transition: background 0.12s, border-color 0.12s;
 }
 
 .tw-alert-btn:hover {
-  filter: brightness(1.1);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 @keyframes tw-alert-fade-in {

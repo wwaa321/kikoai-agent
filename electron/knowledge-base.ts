@@ -238,7 +238,46 @@ function dbGet<T>(db: sqlite3.Database, sql: string, params: any[] = []): Promis
 
 // 初始化知识库模块
 export function initKnowledgeBase(db: sqlite3.Database) {
-  
+
+  /**
+   * 读取已选目录并归一化为「锚点目录」。
+   * 新语义：勾选父级 = 纳入整棵子树，因此只保留最顶层的锚点；
+   * 父子同选属于历史数据，就地降级为未选中，避免同一篇笔记被重复扫描 / 重复归属。
+   */
+  async function loadAnchorFolders(): Promise<KBFolder[]> {
+    const selected = await dbAll<KBFolder>(db, 'SELECT * FROM kb_folders WHERE is_selected = 1');
+    const anchors = selected.filter(f =>
+      !selected.some(other => other.path !== f.path && f.path.startsWith(other.path + '/'))
+    );
+    const nested = selected.filter(f => !anchors.includes(f));
+    if (nested.length > 0) {
+      const placeholders = nested.map(() => '?').join(',');
+      await dbRun(
+        db,
+        `UPDATE kb_folders SET is_selected = 0 WHERE id IN (${placeholders})`,
+        nested.map(f => f.id)
+      );
+    }
+    return anchors;
+  }
+
+  /**
+   * 收集锚点目录及其全部后代目录中的直属笔记。
+   * vaultService.listNotes(folder) 只返回该目录直属的 .md（不递归），
+   * 故先按路径前缀找出整棵子树的目录，再逐个目录取笔记。
+   */
+  function collectNotesInSubtree(folderPath: string, allFolders: string[]): ObsidianFile[] {
+    const subtreeDirs = allFolders.filter(p => p === folderPath || p.startsWith(folderPath + '/'));
+    // 目录已不存在时仍保留原路径，交给后续「已删除笔记清理」处理，不静默丢数据
+    if (subtreeDirs.length === 0) subtreeDirs.push(folderPath);
+
+    const notes: ObsidianFile[] = [];
+    for (const dir of subtreeDirs) {
+      notes.push(...fetchNotesFromVault(dir));
+    }
+    return notes;
+  }
+
   // 获取文件夹列表（从 VaultService 同步）
   ipcMain.handle('kb-fetch-folders', async () => {
     try {
@@ -289,11 +328,15 @@ export function initKnowledgeBase(db: sqlite3.Database) {
   // 扫描已选目录中的笔记
   ipcMain.handle('kb-scan-notes', async () => {
     try {
-      const selectedFolders = await dbAll<KBFolder>(db, 'SELECT * FROM kb_folders WHERE is_selected = 1');
+      // 已选目录归一化为锚点（父级勾选 = 整棵子树）
+      const selectedFolders = await loadAnchorFolders();
       
       if (selectedFolders.length === 0) {
         return { success: false, error: '请先选择知识库目录' };
       }
+
+      // 仓库内全部目录，用于把锚点展开成整棵子树
+      const allFolders = fetchFoldersFromVault();
 
       const now = getNow();
       let totalNotes = 0;
@@ -306,7 +349,8 @@ export function initKnowledgeBase(db: sqlite3.Database) {
 
       try {
         for (const folder of selectedFolders) {
-          const notes = fetchNotesFromVault(folder.path);
+          // 锚点目录 → 整棵子树，笔记归属统一挂到锚点 folder_id 上
+          const notes = collectNotesInSubtree(folder.path, allFolders);
           // 使用 per-folder 计数器，避免跨文件夹累加导致 note_count 不准
           let folderNoteCount = 0;
           
@@ -812,11 +856,15 @@ export function initKnowledgeBase(db: sqlite3.Database) {
   // 检查知识库更新
   ipcMain.handle('kb-check-updates', async () => {
     try {
-      const selectedFolders = await dbAll<KBFolder>(db, 'SELECT * FROM kb_folders WHERE is_selected = 1');
+      // 已选目录归一化为锚点（父级勾选 = 整棵子树）
+      const selectedFolders = await loadAnchorFolders();
       
       if (selectedFolders.length === 0) {
         return { success: false, error: '请先选择知识库目录' };
       }
+
+      // 仓库内全部目录，用于把锚点展开成整棵子树
+      const allFolders = fetchFoldersFromVault();
 
       const now = getNow();
       const newNotes: string[] = [];
@@ -824,9 +872,9 @@ export function initKnowledgeBase(db: sqlite3.Database) {
       const updatedNotes: string[] = [];
       const currentPaths = new Set<string>();
 
-      // 扫描所有已选目录
+      // 扫描所有已选目录（含其全部子目录）
       for (const folder of selectedFolders) {
-        const notes = fetchNotesFromVault(folder.path);
+        const notes = collectNotesInSubtree(folder.path, allFolders);
         
         for (const note of notes) {
           const notePath = note.filename || note.path || '';
@@ -903,11 +951,15 @@ export function initKnowledgeBase(db: sqlite3.Database) {
       
       // 检查阶段使用事务保护，确保扫描和标记删除的原子性
       const checkResult: CheckResult = await (async (): Promise<CheckResult> => {
-        const selectedFolders = await dbAll<KBFolder>(db, 'SELECT * FROM kb_folders WHERE is_selected = 1');
+        // 已选目录归一化为锚点（父级勾选 = 整棵子树）
+        const selectedFolders = await loadAnchorFolders();
         
         if (selectedFolders.length === 0) {
           return { success: false, error: '请先选择知识库目录' };
         }
+
+        // 仓库内全部目录，用于把锚点展开成整棵子树
+        const allFolders = fetchFoldersFromVault();
 
         const now = getNow();
         const toIndex: string[] = [];
@@ -917,7 +969,7 @@ export function initKnowledgeBase(db: sqlite3.Database) {
 
         try {
           for (const folder of selectedFolders) {
-            const notes = fetchNotesFromVault(folder.path);
+            const notes = collectNotesInSubtree(folder.path, allFolders);
             
             for (const note of notes) {
               const notePath = note.filename || note.path || '';

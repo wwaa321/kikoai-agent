@@ -241,6 +241,71 @@ function handleUserInteraction() {
   expressionStore.wakeUp();
 }
 
+// ========== 状态铭牌：表情 ID → 中文状态词 / mono 代号 ==========
+// 纯展示映射，取值全部来自 expression store（系统状态 / 情绪 / 自定义表情），不新增状态
+const EXPRESSION_META: Record<string, { label: string; code: string }> = {
+  idle: { label: '空闲', code: 'IDLE' },
+  thinking: { label: '思考中', code: 'THINKING' },
+  speaking: { label: '回应中', code: 'SPEAKING' },
+  listening: { label: '倾听中', code: 'LISTENING' },
+  loading: { label: '载入中', code: 'LOADING' },
+  sleeping: { label: '休眠', code: 'SLEEPING' },
+  happy: { label: '高兴', code: 'HAPPY' },
+  excited: { label: '兴奋', code: 'EXCITED' },
+  confident: { label: '自信', code: 'CONFIDENT' },
+  confused: { label: '困惑', code: 'CONFUSED' },
+  embarrassed: { label: '害羞', code: 'EMBARRASSED' },
+  sad: { label: '失落', code: 'SAD' },
+  angry: { label: '生气', code: 'ANGRY' },
+  serious: { label: '认真', code: 'SERIOUS' },
+  shocked: { label: '惊讶', code: 'SHOCKED' },
+  sleepy_emotion: { label: '困倦', code: 'SLEEPY' },
+  [CUSTOM_EXPRESSION_ID]: { label: '自定义表情', code: 'CUSTOM' },
+};
+
+// 未知 ID 回落 idle 文案，避免铭牌出现空白
+const activeMeta = computed(
+  () => EXPRESSION_META[expressionStore.activeExpression.value] ?? EXPRESSION_META.idle
+);
+
+// 收缩态铭牌只有 52px：先用 canvas 量当前帧宽度，
+// 放不下就退回「括号里的脸」，把后缀（省略号 / 音符 / zzZ）留给展开态
+const COLLAPSED_TEXT_MAX = 52; // 56px 铭牌 - 左右各 2px 安全边（实测脸核含括号约 51.8px）
+const COLLAPSED_FONT = "11px 'SF Mono','Cascadia Code','JetBrains Mono',Consolas,monospace";
+let measureCtx: CanvasRenderingContext2D | null = null;
+
+/** 量等宽文本宽度（失败时按字符数估算，保证不抛错） */
+function measureTextWidth(text: string): number {
+  try {
+    if (!measureCtx) {
+      measureCtx = document.createElement('canvas').getContext('2d');
+    }
+    if (!measureCtx) throw new Error('2d context unavailable');
+    measureCtx.font = COLLAPSED_FONT;
+    return measureCtx.measureText(text).width;
+  } catch {
+    return text.length * 6.6;
+  }
+}
+
+// 收缩态展示帧：能放下就完整显示，放不下就去掉后缀只留脸
+const collapsedFrame = computed(() => {
+  const frame = currentFrame.value;
+  if (measureTextWidth(frame) <= COLLAPSED_TEXT_MAX) return frame;
+  const faceCore = frame.match(/^\(\s*[^)]*\)/)?.[0];
+  return faceCore && measureTextWidth(faceCore) <= COLLAPSED_TEXT_MAX ? faceCore : frame;
+});
+
+// 收缩态字号微调：极宽帧（( ˶•▿•˶ ) 之类）或自定义长文案按比例缩一档，
+// 下限 10px；再放不下就交给 overflow:hidden 裁切，完整文本仍在 title 里
+const collapsedTextStyle = computed(() => {
+  const width = measureTextWidth(collapsedFrame.value);
+  if (!width || width <= COLLAPSED_TEXT_MAX) return {};
+  const size = Math.max(10, Math.floor((11 * COLLAPSED_TEXT_MAX * 10) / width) / 10);
+  // 缩字号时同时收掉 0.5px 字距，否则宽帧仍会差半像素被裁
+  return { fontSize: `${size}px`, letterSpacing: '0px' };
+});
+
 onMounted(async () => {
   // 阶段0（T0-5）：index.html 防闪烁脚本已完成主题初始化与旧键迁移，
   // 此处仅需同步开关状态（kiko-theme 恒为 light/dark 之一，异常缺失时按默认亮色处理）
@@ -299,8 +364,18 @@ onUnmounted(() => {
 
 <template>
   <aside class="left-rail" :class="{ expanded: expanded }" @click="closeOverflowPopover">
-    <div class="expression-area" :class="expressionAnimation">
-      <span class="expression-text">{{ currentFrame }}</span>
+    <!-- 表情窗口：面板静止，只有屏内的脸在动；展开态显示完整帧（不铺状态词文字） -->
+    <div
+      class="expression-area"
+      role="img"
+      :aria-label="`Agent 当前状态：${activeMeta.label}`"
+      :title="`${activeMeta.label} ${currentFrame}`"
+    >
+      <span
+        class="expression-text"
+        :class="expressionAnimation"
+        :style="expanded ? undefined : collapsedTextStyle"
+      >{{ expanded ? currentFrame : collapsedFrame }}</span>
     </div>
 
     <!-- 分组导航（demo kiko-agent-ui 语言）：组标签仅展开态渲染，
@@ -459,61 +534,124 @@ onUnmounted(() => {
   padding-right: 14px;
 }
 
-/* ========== 表情反馈区域（脸标底色随主题自适应） ========== */
+/* ========== 表情铭牌（脸 + 状态，底色随主题自适应） ========== */
+/* 收缩态：56×56 方牌，只承担「这是一张脸」；
+   展开态：通栏铭牌上下两行——脸在上、状态词与 mono 代号在下。
+   设计取向＝小型显示窗：屏面铺 4px 点阵底纹 + 内嵌一圈屏框（bezel），
+   脸与状态词浮在点阵之上。点阵只做纹理，不做扫描线 / 渐变反光（3.5.2 红线）。
+   增色只留强调色的脸，不铺第二处实心。 */
 .expression-area {
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-xl);
+  position: relative;
+  isolation: isolate;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-md);
   background: var(--face-bg);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   margin-bottom: 18px;
-  transition: all 0.3s ease;
   overflow: hidden;
   cursor: default;
   user-select: none;
   flex-shrink: 0;
+  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1), height 0.3s ease, padding 0.3s ease,
+    margin 0.3s ease, gap 0.3s ease;
+}
+
+/* 屏面点阵：1px 点 + 8px 网格（太密会像噪点，56px 方块里留 7 列刚好） */
+.expression-area::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  color: var(--text);
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+  background-position: 2px 2px;
+  opacity: 0.1;
+  pointer-events: none;
+}
+
+:root[data-theme='dark'] .expression-area::before {
+  opacity: 0.14;
+}
+
+/* 内嵌屏框：沿牌内缩 3px 的一圈 1px 描边，暗示「屏幕凹陷」而非外发光 */
+.expression-area::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 1;
+  border-radius: calc(var(--r-md) - 3px);
+  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+  pointer-events: none;
+}
+
+:root[data-theme='dark'] .expression-area {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .left-rail.expanded .expression-area {
   width: 100%;
-  height: 56px;
+  /* 只剩一张脸，通栏屏收窄成 44px 的横条，不再留两行的高度 */
+  height: 44px;
+  padding: 0 12px;
+  gap: 0;
   /* 品牌区下间距收敛（窗口矮 + 工具多时为工具组让空间） */
   margin-bottom: 16px;
 }
 
+/* 内容压在点阵与屏框之上 */
+.expression-text {
+  position: relative;
+  z-index: 2;
+}
+
 .expression-text {
   font-family: var(--mono);
-  font-size: var(--fs-sm);
+  /* 11px：56px 铭牌里 idle 帧（48.8px @12px）刚好放不下，降一档才不裁括号 */
+  font-size: 11px;
+  line-height: 1;
   white-space: nowrap;
+  /* 自定义长文案兜底：放不下时以省略号收尾（完整文本仍在 title 里） */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--accent);
   letter-spacing: 0.5px;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.15s ease, font-size 0.15s ease;
 }
 
 .left-rail.expanded .expression-text {
-  font-size: var(--fs-base);
+  font-size: 13px;
+  letter-spacing: 0.6px;
 }
 
-/* ========== 表情动画（帧动画引擎，全数保留） ========== */
-.expression-area.anim-breathe {
+/* 状态行已按反馈移除：窗口里不再出现文字，状态只经 aria-label / title 提供给读屏与悬停 */
+
+/* ========== 表情动画（只作用在屏内的脸上，窗口面板保持静止） ========== */
+.expression-text.anim-breathe {
   animation: breathe 3s ease-in-out infinite;
 }
 
-.expression-area.anim-pulse {
+.expression-text.anim-pulse {
   animation: pulse 1.5s ease-in-out infinite;
 }
 
-.expression-area.anim-float {
+.expression-text.anim-float {
   animation: float 2.5s ease-in-out infinite;
 }
 
-.expression-area.anim-shake {
+.expression-text.anim-shake {
   animation: shake 0.4s ease-in-out;
 }
 
-.expression-area.anim-bounce {
+.expression-text.anim-bounce {
   animation: bounce 0.6s ease-in-out;
 }
 

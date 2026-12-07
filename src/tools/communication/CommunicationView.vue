@@ -132,30 +132,60 @@ const logDetail = ref<LogItem | null>(null);
 let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
 // ========== 计算属性 ==========
-// 方向标签（图标改用模板内联 svg，去 emoji）
+// 方向标签（与台账列的「来信 / 去信」保持同一套词，别让用户在两个词之间换算）
 const directionLabels: Record<string, { label: string }> = {
-  inbound: { label: '接收' },
-  outbound: { label: '发送' },
+  inbound: { label: '来信' },
+  outbound: { label: '去信' },
 };
 
-// 状态标签色（令牌语义化：处理中=warn / 已处理=ok / 失败=danger）
-const statusLabels: Record<string, { label: string; color: string }> = {
-  pending: { label: '处理中', color: 'var(--warn)' },
-  processed: { label: '已处理', color: 'var(--ok)' },
-  failed: { label: '失败', color: 'var(--danger)' },
+// 状态标签（邮戳章文案；样式在 statusPillClass 里按状态取）
+const statusLabels: Record<string, { label: string }> = {
+  pending: { label: '处理中' },
+  processed: { label: '已处理' },
+  failed: { label: '失败' },
 };
 
 // 状态 → status-pill 语义类映射（ok/danger/running→warn）
+// 状态 → 邮戳章样式（处理中=虚线琥珀 / 已处理=实线绿 / 失败=实线红）
 const statusPillClass: Record<string, string> = {
-  pending: 'running',
+  pending: 'warn dashed',
   processed: 'ok',
-  failed: 'danger',
+  failed: 'fail',
 };
 
 const totalProcessed = computed(() => monitorStatus.value.successCount + monitorStatus.value.failCount);
 const failRate = computed(() => {
   if (totalProcessed.value === 0) return '0%';
   return ((monitorStatus.value.failCount / totalProcessed.value) * 100).toFixed(1) + '%';
+});
+
+// 页头状态签：未开户 / 巡查中 · 每 N 分钟 / 巡查已停
+const statePillText = computed(() => {
+  if (!hasConfig.value) return '未开户';
+  if (monitorStatus.value.isRunning) {
+    return `巡查中 · 每 ${formatInterval(monitorStatus.value.monitorInterval)}`;
+  }
+  return '巡查已停';
+});
+
+// 白名单数量：allowed_senders 是逗号 / 换行分隔的字符串，这里只做展示统计
+const allowedSenderCount = computed(
+  () =>
+    (formAllowedSenders.value || '')
+      .split(/[,，\n]/)
+      .map(s => s.trim())
+      .filter(Boolean).length
+);
+
+// 白名单预览：最多显示前两个，其余用 +N 收口，避免门规行被撑成两行
+const allowedSenderPreview = computed(() => {
+  const list = (formAllowedSenders.value || '')
+    .split(/[,，\n]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (list.length === 0) return '留空表示不限制发件人';
+  if (list.length <= 2) return list.join(' · ');
+  return `${list[0]} · ${list[1]} · +${list.length - 2}`;
 });
 
 const filteredLogs = computed(() => {
@@ -199,30 +229,36 @@ const logPageNumbers = computed(() => {
 });
 
 // ========== 工具函数 ==========
-function formatTime(dateStr: string | null): string {
-  if (!dateStr) return '-';
-  try {
-    const d = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - d.getTime();
-    const diffMin = Math.floor(diffMs / 60000);
-    const diffHour = Math.floor(diffMs / 3600000);
-    const diffDay = Math.floor(diffMs / 86400000);
+function formatInterval(seconds: number): string {
+  if (seconds < 60) return `${seconds} 秒`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟`;
+  return `${(seconds / 3600).toFixed(1)} 小时`;
+}
 
-    if (diffMin < 1) return '刚刚';
-    if (diffMin < 60) return `${diffMin}分钟前`;
-    if (diffHour < 24) return `${diffHour}小时前`;
-    if (diffDay < 7) return `${diffDay}天前`;
-    return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+// 只取时钟（HH:mm）：监看盘与页头的巡查时刻要用精确时间，不用「几分钟前」
+function formatClock(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  try {
+    return new Date(dateStr).toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
   } catch {
-    return dateStr;
+    return '—';
   }
 }
 
-function formatInterval(seconds: number): string {
-  if (seconds < 60) return `${seconds}秒`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}分钟`;
-  return `${(seconds / 3600).toFixed(1)}小时`;
+// 台账 / 往来表的紧凑时刻（MM/DD HH:mm）：等宽数字才能跨行对齐
+function formatShortTime(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  try {
+    const d = new Date(dateStr);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  } catch {
+    return '—';
+  }
 }
 
 // ========== 数据加载 ==========
@@ -415,6 +451,20 @@ function onLogFilterChange() {
   loadLogs();
 }
 
+// 方向筛选：点同一项不重复请求，避免无谓刷新
+function setDirectionFilter(value: string) {
+  if (logDirectionFilter.value === value) return;
+  logDirectionFilter.value = value;
+  onLogFilterChange();
+}
+
+// 状态筛选：与后台 status 取值严格对齐（processed / pending / failed）
+function setStatusFilter(value: string) {
+  if (logStatusFilter.value === value) return;
+  logStatusFilter.value = value;
+  onLogFilterChange();
+}
+
 // 清空所有日志
 async function clearAllLogs() {
   logClearing.value = true;
@@ -478,369 +528,511 @@ onUnmounted(() => {
 
 <template>
   <div class="communication-view">
-    <!-- 顶部栏 -->
-    <header class="comm-topbar">
-      <div class="comm-brand">
-        <span class="brand-label">COMMUNICATION</span>
-        <h2>通信模块</h2>
+    <!-- ========== 页头：巡查状态 + 下次巡查 + 值班开关 ========== -->
+    <header class="cm-header">
+      <div class="cm-head-main">
+        <span class="brand-label">Agent Mailroom</span>
+        <div class="cm-title-row">
+          <h2>通信模块</h2>
+          <span class="cm-state-pill" :class="{ off: !hasConfig || !monitorStatus.isRunning }">
+            <i></i>{{ statePillText }}
+          </span>
+          <span v-if="hasConfig && monitorStatus.isRunning && monitorStatus.nextCheckAt" class="cm-head-meta">
+            下次巡查 <b>{{ formatClock(monitorStatus.nextCheckAt) }}</b>
+          </span>
+          <span v-else-if="hasConfig" class="cm-head-meta">
+            下次巡查 <b>—</b> · 打开巡查后重新计时
+          </span>
+          <span v-else class="cm-head-meta">填好 IMAP / SMTP 才能巡查</span>
+        </div>
+        <p class="page-sub">给 KIKO 开一个收发信箱：来信带上 <b>[kiko]</b>，它就自己读、自己回，回完在台账里留底；回不了的也留，写明为什么。</p>
       </div>
-      <div class="topbar-actions">
-        <!-- 监控开关（chip 语言：运行=ok 实心圆点 / 停止=danger 圆点，去 emoji） -->
+      <div class="cm-head-actions">
+        <!-- 值班开关：一个明确的开 / 关，比「启动监控」按钮更贴近收发室的值班语义 -->
         <button
-          v-if="activeTab === 'overview'"
-          class="btn-monitor"
+          v-if="hasConfig"
+          class="cm-watch"
           :class="{ running: monitorStatus.isRunning }"
+          :aria-pressed="monitorStatus.isRunning"
           @click="toggleMonitor"
         >
-          <i></i>{{ monitorStatus.isRunning ? '停止监控' : '启动监控' }}
+          <span class="switch" :class="{ on: monitorStatus.isRunning }"></span>
+          <span>{{ monitorStatus.isRunning ? '巡查中' : '已停巡查' }}</span>
         </button>
       </div>
     </header>
 
-    <!-- 标签页切换 -->
-    <div class="tab-bar">
-      <button class="tab-btn" :class="{ active: activeTab === 'overview' }" @click="switchTab('overview')">通信总览</button>
-      <button class="tab-btn" :class="{ active: activeTab === 'config' }" @click="switchTab('config')">Email 配置</button>
-      <button class="tab-btn" :class="{ active: activeTab === 'logs' }" @click="switchTab('logs')">通信日志</button>
-    </div>
+    <!-- ========== 页签 ========== -->
+    <nav class="cm-tabs" aria-label="通信模块视图">
+      <button class="cm-tab" :class="{ active: activeTab === 'overview' }" @click="switchTab('overview')">收发台</button>
+      <button class="cm-tab" :class="{ active: activeTab === 'config' }" @click="switchTab('config')">邮局设置</button>
+      <button class="cm-tab" :class="{ active: activeTab === 'logs' }" @click="switchTab('logs')">邮件台账</button>
+    </nav>
 
-    <!-- ===== 通信总览页 ===== -->
-    <main v-if="activeTab === 'overview'" class="comm-content">
-      <!-- 未配置提示 -->
-      <div v-if="!hasConfig" class="state-block">
-        <div class="empty-icon">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 7l10 6 10-6"/></svg>
-        </div>
-        <p class="empty-title">尚未配置 Email 服务</p>
-        <p class="empty-hint">请先完成 Email 配置才能使用通信功能</p>
-        <button class="btn-primary" @click="switchTab('config')">前往配置</button>
+    <!-- ===== 收发台 ===== -->
+    <main v-if="activeTab === 'overview'" class="cm-body">
+      <!-- 未开户：整页空态，别让用户对着空统计卡发呆 -->
+      <div v-if="!hasConfig" class="cm-empty-box">
+        <span class="cm-plate">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3.5 20V11a5 5 0 0 1 5-5h7a5 5 0 0 1 5 5v9"/><path d="M3.5 20h17"/><path d="M8.5 6V4h7"/><path d="M8.5 11h3"/></svg>
+        </span>
+        <h3>还没有开箱</h3>
+        <p>填好 IMAP 与 SMTP 两条线，KIKO 才能替你收信、回信。之后来信只要带上 <b>[kiko]</b>，它就会读、会回，并把每一封留在台账里。</p>
+        <button class="btn-primary" @click="switchTab('config')">去开户</button>
       </div>
 
       <template v-else>
-        <!-- 统计卡片区 -->
-        <div class="stats-grid">
-          <!-- 监控状态卡片（挂全局 .card 底座，svg 替代 emoji 图标） -->
-          <div class="stat-card card">
-            <div class="stat-header">
-              <span class="stat-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-              </span>
-              <span class="stat-title">监控状态</span>
-            </div>
-            <div class="stat-value" :class="{ running: monitorStatus.isRunning }">
-              {{ monitorStatus.isRunning ? '运行中' : '未运行' }}
-            </div>
-            <div class="stat-details">
-              <span v-if="monitorStatus.lastCheckAt">上次检查: {{ formatTime(monitorStatus.lastCheckAt) }}</span>
-              <span v-if="monitorStatus.nextCheckAt">下次检查: {{ formatTime(monitorStatus.nextCheckAt) }}</span>
-              <span>频率: {{ formatInterval(monitorStatus.monitorInterval) }}</span>
-            </div>
-          </div>
-
-          <!-- 成功处理卡片 -->
-          <div class="stat-card card">
-            <div class="stat-header">
-              <span class="stat-icon ok">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
-              </span>
-              <span class="stat-title">成功处理</span>
-            </div>
-            <div class="stat-value success">{{ monitorStatus.successCount }}</div>
-            <div class="stat-details">
-              <span>总处理: {{ totalProcessed }}</span>
-            </div>
-          </div>
-
-          <!-- 处理失败卡片 -->
-          <div class="stat-card card">
-            <div class="stat-header">
-              <span class="stat-icon danger">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </span>
-              <span class="stat-title">处理失败</span>
-            </div>
-            <div class="stat-value error">{{ monitorStatus.failCount }}</div>
-            <div class="stat-details">
-              <span>失败率: {{ failRate }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- 快速操作区 -->
-        <div class="quick-actions">
-          <button class="action-card card card-hover" @click="switchTab('config')">
-            <span class="action-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        <!-- 签名单元：收发监看盘（门规 + 结算，全部取自 config / monitorStatus） -->
+        <article class="cm-board" :class="{ 'is-off': !monitorStatus.isRunning }">
+          <div class="cm-board-head">
+            <span class="cm-rec-dot"></span>
+            <span class="cm-board-title">收发监看盘</span>
+            <span class="cm-board-id">MAILROOM · WATCH</span>
+            <span class="cm-board-state">
+              上次巡查 <b>{{ monitorStatus.lastCheckAt ? formatClock(monitorStatus.lastCheckAt) : '—' }}</b>
+              · 间隔 <b>{{ monitorStatus.monitorInterval }}s</b>
             </span>
-            <span class="action-label">配置管理</span>
-          </button>
-          <button class="action-card card card-hover" @click="switchTab('logs')">
-            <span class="action-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-            </span>
-            <span class="action-label">查看日志</span>
-          </button>
-        </div>
+          </div>
 
-        <!-- 最近通信记录 -->
-        <div class="recent-section">
-          <div class="section-header">
-            <h3>最近通信</h3>
-            <button class="btn-link" @click="switchTab('logs')">查看全部</button>
-          </div>
-          <div v-if="logs.length === 0" class="empty-logs">
-            <p>暂无通信记录</p>
-          </div>
-          <div v-else class="recent-list">
-            <div v-for="log in logs.slice(0, 5)" :key="log.id" class="recent-item" @click="viewLogDetail(log)">
-              <!-- 方向图标（inbound=接收下箭头 / outbound=发送上箭头，svg 替代 emoji） -->
-              <span class="direction-icon" :class="log.direction">
-                <svg v-if="log.direction === 'outbound'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-                <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
-              </span>
-              <div class="recent-info">
-                <span class="recent-subject">{{ log.subject }}</span>
-                <div class="recent-meta">
-                  <span class="status-pill" :class="statusPillClass[log.status] || 'neutral'">
-                    <i></i>{{ statusLabels[log.status]?.label || log.status }}
-                  </span>
-                  <span class="recent-sender">{{ log.sender }}</span>
-                  <span class="recent-time">{{ formatTime(log.created_at) }}</span>
+          <div class="cm-board-body">
+            <!-- 左：分拣门规（谁的信进得来） -->
+            <div class="cm-gate">
+              <span class="cm-col-label">分拣门规 · Gate</span>
+
+              <div class="cm-gate-row">
+                <span class="cm-gate-no">01</span>
+                <div class="cm-gate-main">
+                  <b>主题必须带 <span class="mono">[kiko]</span></b>
+                  <span>不带标记的来信只记一条台账，不会触发回信</span>
                 </div>
+                <span class="cm-stamp mono">内置</span>
+              </div>
+
+              <div class="cm-gate-row">
+                <span class="cm-gate-no">02</span>
+                <div class="cm-gate-main">
+                  <b>发件人白名单 · {{ allowedSenderCount }} 个</b>
+                  <span class="mono">{{ allowedSenderPreview }}</span>
+                </div>
+                <span class="cm-stamp mono">{{ allowedSenderCount > 0 ? '已设置' : '未设置' }}</span>
+              </div>
+
+              <div class="cm-gate-row">
+                <span class="cm-gate-no">03</span>
+                <div class="cm-gate-main">
+                  <b>只翻一个文件夹</b>
+                  <span class="mono">{{ config?.mail_folder || 'INBOX' }}</span>
+                </div>
+                <span class="cm-stamp mono">已设置</span>
               </div>
             </div>
+
+            <!-- 右：巡查结算（成了几封、败了几封） -->
+            <div class="cm-settle">
+              <span class="cm-col-label">巡查结算 · Settle</span>
+              <div class="cm-set-main">
+                <div class="cm-set-big">
+                  <b>{{ totalProcessed }}</b>
+                  <span>累计处理</span>
+                </div>
+                <div class="cm-set-pair">
+                  <div><b class="ok">{{ monitorStatus.successCount }}</b><span>成功</span></div>
+                  <div><b class="fail">{{ monitorStatus.failCount }}</b><span>失败</span></div>
+                </div>
+              </div>
+              <div class="cm-set-rate">
+                <div class="cm-rate-track"><i :style="{ width: failRate }"></i></div>
+                <span>失败率 <b>{{ failRate }}</b></span>
+              </div>
+              <p class="cm-set-note">失败的信不会丢，台账里留着原因。</p>
+            </div>
+          </div>
+
+          <!-- 撕线页脚：巡查节拍与状态必须和页头一致 -->
+          <div class="perf-divider cm-board-foot">
+            <span>
+              巡查节拍 <b>{{ monitorStatus.monitorInterval }}s</b>
+              · 上次 <b>{{ monitorStatus.lastCheckAt ? formatClock(monitorStatus.lastCheckAt) : '—' }}</b>
+              · 下次 <b>{{ monitorStatus.isRunning && monitorStatus.nextCheckAt ? formatClock(monitorStatus.nextCheckAt) : '—' }}</b>
+            </span>
+            <span>状态 <b>{{ monitorStatus.isRunning ? '巡查中' : '已停' }}</b></span>
+          </div>
+        </article>
+
+        <!-- 最近往来：只列 5 封，来信与回信成对出现 -->
+        <div class="cm-panel-bar">
+          <div>
+            <span class="cm-panel-label">Recent Mail</span>
+            <h3 class="cm-panel-title">最近往来 <span class="cm-count">{{ String(logs.length).padStart(2, '0') }}</span></h3>
+            <p class="cm-panel-hint">只列最近 5 封。来信挨着它的回信，一眼看出哪封还没回。</p>
+          </div>
+          <button class="chip" @click="switchTab('logs')">打开台账</button>
+        </div>
+
+        <div class="cm-sheet">
+          <div class="cm-recent-head">
+            <span>时刻</span>
+            <span>方向</span>
+            <span>主题</span>
+            <span class="cm-c-party">往来对象</span>
+            <span>状态</span>
+            <span></span>
+          </div>
+
+          <div
+            v-for="log in logs.slice(0, 5)"
+            :key="log.id"
+            class="cm-recent-row"
+            @click="viewLogDetail(log)"
+          >
+            <span class="cm-time">{{ formatShortTime(log.created_at) }}</span>
+            <span class="cm-dir" :class="log.direction">
+              <i>{{ log.direction === 'inbound' ? '↘' : '↗' }}</i>{{ log.direction === 'inbound' ? '来信' : '去信' }}
+            </span>
+            <span class="cm-mail-main">
+              <span class="cm-mail-subject">{{ log.subject }}</span>
+              <!-- 被规则拦下的仍是 processed，用副行说明，避免与后台筛选口径打架 -->
+              <span
+                v-if="log.error_message"
+                class="cm-mail-sub"
+                :class="log.status === 'failed' ? 'err' : 'rule'"
+              >{{ log.status === 'failed' ? log.error_message : '规则拦下 · ' + log.error_message }}</span>
+            </span>
+            <span class="cm-party">{{ log.direction === 'inbound' ? log.sender : log.recipient }}</span>
+            <span class="cm-stamp" :class="statusPillClass[log.status] || 'mono'">
+              <i></i>{{ statusLabels[log.status]?.label || log.status }}
+            </span>
+            <span class="cm-go">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+            </span>
+          </div>
+
+          <div v-if="logs.length === 0" class="cm-sheet-empty">暂时没有往来记录</div>
+
+          <div class="perf-divider cm-sheet-foot">
+            <span>End of recent · 只显示最近 <b>5</b> 封</span>
+            <button class="cm-foot-link" @click="switchTab('logs')">打开完整台账</button>
           </div>
         </div>
       </template>
     </main>
 
-    <!-- ===== Email 配置页 ===== -->
-    <main v-else-if="activeTab === 'config'" class="comm-content">
-      <div class="config-form">
-        <!-- IMAP 配置区（挂全局 .card 底座） -->
-        <div class="config-section card">
-          <h3 class="section-title">IMAP 配置（接收邮件）</h3>
-          <div class="form-row">
-            <div class="form-field flex-1">
-              <label>服务器地址</label>
-              <input v-model="formImapServer" type="text" placeholder="imap.example.com" class="form-input" />
+    <!-- ===== 邮局设置 ===== -->
+    <main v-else-if="activeTab === 'config'" class="cm-body">
+      <div class="cm-panel-bar">
+        <div>
+          <span class="cm-panel-label">Post Office</span>
+          <h3 class="cm-panel-title">邮局设置</h3>
+          <p class="cm-panel-hint">IMAP 收信、SMTP 发信，两条线都要通，巡查才跑得动。密码只以脱敏形式回显。</p>
+        </div>
+        <span class="cm-bar-meta">当前账号 <b>{{ formImapUsername || '未填写' }}</b></span>
+      </div>
+
+      <div class="cm-offers">
+        <!-- 01 收件通道 -->
+        <div class="cm-offer">
+          <div class="cm-offer-head">
+            <span class="cm-offer-no">01</span>
+            <div class="cm-offer-title">
+              <span class="cm-offer-label">Inbound · IMAP</span>
+              <h4>收件通道</h4>
             </div>
-            <div class="form-field port-field">
-              <label>端口</label>
-              <input v-model.number="formImapPort" type="number" class="form-input" />
+            <span
+              v-if="imapTestResult"
+              class="cm-stamp"
+              :class="imapTestResult.success ? 'ok' : 'fail'"
+            ><i></i>{{ imapTestResult.success ? '已连接' : '连接失败' }}</span>
+            <span v-else class="cm-stamp mono">未测试</span>
+          </div>
+          <div class="cm-offer-body">
+            <div class="cm-field-row">
+              <div class="cm-field flex-1">
+                <label>服务器地址</label>
+                <input v-model="formImapServer" type="text" placeholder="imap.example.com" class="form-input" />
+              </div>
+              <div class="cm-field port">
+                <label>端口</label>
+                <input v-model.number="formImapPort" type="number" class="form-input mono" />
+              </div>
             </div>
-          </div>
-          <div class="form-field">
-            <label>用户名</label>
-            <input v-model="formImapUsername" type="text" placeholder="your@email.com" class="form-input" />
-          </div>
-          <div class="form-field">
-            <label>密码 / 授权码</label>
-            <div class="password-field">
-              <input
-                v-model="formImapPassword"
-                :type="showImapPassword ? 'text' : 'password'"
-                placeholder="邮箱密码或授权码"
-                class="form-input"
-              />
-              <!-- 密码可见性切换（眼睛 svg 替代 emoji） -->
-              <button class="btn-toggle-pw" @click="showImapPassword = !showImapPassword" :title="showImapPassword ? '隐藏密码' : '显示密码'">
-                <svg v-if="showImapPassword" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <div class="cm-field">
+              <label>用户名</label>
+              <input v-model="formImapUsername" type="text" placeholder="your@email.com" class="form-input" />
+            </div>
+            <div class="cm-field">
+              <label>密码 / 授权码</label>
+              <div class="cm-pw">
+                <input
+                  v-model="formImapPassword"
+                  :type="showImapPassword ? 'text' : 'password'"
+                  placeholder="邮箱密码或授权码"
+                  class="form-input"
+                />
+                <button class="cm-eye" type="button" :title="showImapPassword ? '隐藏密码' : '显示密码'" @click="showImapPassword = !showImapPassword">
+                  <svg v-if="showImapPassword" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                  <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="cm-offer-test">
+              <button class="chip" :disabled="testingImap || !formImapServer" @click="testConnection('imap')">
+                {{ testingImap ? '测试中...' : '测试 IMAP 连接' }}
               </button>
-            </div>
-          </div>
-          <div class="test-section">
-            <button class="chip chip-sm" :disabled="testingImap || !formImapServer" @click="testConnection('imap')">
-              {{ testingImap ? '测试中...' : '测试 IMAP 连接' }}
-            </button>
-            <div v-if="imapTestResult" class="test-result" :class="{ success: imapTestResult.success, fail: !imapTestResult.success }">
-              <i class="result-dot"></i>{{ imapTestResult.success ? '连接成功' : imapTestResult.error }}
+              <span v-if="imapTestResult" class="cm-test-res" :class="{ bad: !imapTestResult.success }">
+                <i></i>{{ imapTestResult.success ? '连接成功' : imapTestResult.error }}
+              </span>
             </div>
           </div>
         </div>
 
-        <!-- SMTP 配置区 -->
-        <div class="config-section card">
-          <h3 class="section-title">SMTP 配置（发送邮件）</h3>
-          <div class="form-row">
-            <div class="form-field flex-1">
-              <label>服务器地址</label>
-              <input v-model="formSmtpServer" type="text" placeholder="smtp.example.com" class="form-input" />
+        <!-- 02 发件通道 -->
+        <div class="cm-offer">
+          <div class="cm-offer-head">
+            <span class="cm-offer-no">02</span>
+            <div class="cm-offer-title">
+              <span class="cm-offer-label">Outbound · SMTP</span>
+              <h4>发件通道</h4>
             </div>
-            <div class="form-field port-field">
-              <label>端口</label>
-              <input v-model.number="formSmtpPort" type="number" class="form-input" />
+            <span
+              v-if="smtpTestResult"
+              class="cm-stamp"
+              :class="smtpTestResult.success ? 'ok' : 'fail'"
+            ><i></i>{{ smtpTestResult.success ? '已连接' : '连接失败' }}</span>
+            <span v-else class="cm-stamp mono">未测试</span>
+          </div>
+          <div class="cm-offer-body">
+            <div class="cm-field-row">
+              <div class="cm-field flex-1">
+                <label>服务器地址</label>
+                <input v-model="formSmtpServer" type="text" placeholder="smtp.example.com" class="form-input" />
+              </div>
+              <div class="cm-field port">
+                <label>端口</label>
+                <input v-model.number="formSmtpPort" type="number" class="form-input mono" />
+              </div>
             </div>
-          </div>
-          <div class="form-field">
-            <label>用户名</label>
-            <input v-model="formSmtpUsername" type="text" placeholder="your@email.com" class="form-input" />
-          </div>
-          <div class="form-field">
-            <label>密码 / 授权码</label>
-            <div class="password-field">
-              <input
-                v-model="formSmtpPassword"
-                :type="showSmtpPassword ? 'text' : 'password'"
-                placeholder="邮箱密码或授权码"
-                class="form-input"
-              />
-              <button class="btn-toggle-pw" @click="showSmtpPassword = !showSmtpPassword" :title="showSmtpPassword ? '隐藏密码' : '显示密码'">
-                <svg v-if="showSmtpPassword" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
-                <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            <div class="cm-field">
+              <label>用户名</label>
+              <input v-model="formSmtpUsername" type="text" placeholder="your@email.com" class="form-input" />
+            </div>
+            <div class="cm-field">
+              <label>密码 / 授权码</label>
+              <div class="cm-pw">
+                <input
+                  v-model="formSmtpPassword"
+                  :type="showSmtpPassword ? 'text' : 'password'"
+                  placeholder="邮箱密码或授权码"
+                  class="form-input"
+                />
+                <button class="cm-eye" type="button" :title="showSmtpPassword ? '隐藏密码' : '显示密码'" @click="showSmtpPassword = !showSmtpPassword">
+                  <svg v-if="showSmtpPassword" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                  <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="cm-offer-test">
+              <button class="chip" :disabled="testingSmtp || !formSmtpServer" @click="testConnection('smtp')">
+                {{ testingSmtp ? '测试中...' : '测试 SMTP 连接' }}
               </button>
-            </div>
-          </div>
-          <div class="test-section">
-            <button class="chip chip-sm" :disabled="testingSmtp || !formSmtpServer" @click="testConnection('smtp')">
-              {{ testingSmtp ? '测试中...' : '测试 SMTP 连接' }}
-            </button>
-            <div v-if="smtpTestResult" class="test-result" :class="{ success: smtpTestResult.success, fail: !smtpTestResult.success }">
-              <i class="result-dot"></i>{{ smtpTestResult.success ? '连接成功' : smtpTestResult.error }}
+              <span v-if="smtpTestResult" class="cm-test-res" :class="{ bad: !smtpTestResult.success }">
+                <i></i>{{ smtpTestResult.success ? '连接成功' : smtpTestResult.error }}
+              </span>
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- 监控配置区 -->
-        <div class="config-section card">
-          <h3 class="section-title">监控配置</h3>
-          <div class="form-row">
-            <div class="form-field flex-1">
-              <label>监控频率（秒）</label>
-              <input v-model.number="formMonitorInterval" type="number" min="60" class="form-input" />
+      <!-- 03 巡查设置（朴素表单，不套隐喻） -->
+      <div class="cm-offer cm-offer-block">
+        <div class="cm-offer-head">
+          <span class="cm-offer-no">03</span>
+          <div class="cm-offer-title">
+            <span class="cm-offer-label">Watch</span>
+            <h4>巡查设置</h4>
+          </div>
+          <span class="cm-stamp mono">{{ formMonitorInterval }}s · {{ formMailFolder || 'INBOX' }}</span>
+        </div>
+        <div class="cm-offer-body">
+          <div class="cm-field-row">
+            <div class="cm-field flex-1">
+              <label>巡查频率（秒）</label>
+              <input v-model.number="formMonitorInterval" type="number" min="60" class="form-input mono" />
+              <p class="cm-field-help">最低 <b>60</b> 秒。太密容易被邮箱服务商限流。</p>
             </div>
-            <div class="form-field flex-1">
+            <div class="cm-field flex-1">
               <label>邮件文件夹</label>
-              <input v-model="formMailFolder" type="text" class="form-input" />
+              <input v-model="formMailFolder" type="text" class="form-input mono" />
+              <p class="cm-field-help">只翻这一个文件夹，默认 <b>INBOX</b>。</p>
             </div>
           </div>
-          <div class="form-field">
-            <label class="toggle-label">
-              <input type="checkbox" v-model="formMonitorEnabled" class="toggle-checkbox" />
-              <span class="toggle-switch"></span>
-              <span>启用邮件监控</span>
-            </label>
-          </div>
+          <label class="cm-toggle-line">
+            <input type="checkbox" v-model="formMonitorEnabled" class="cm-toggle-input" />
+            <span class="switch" :class="{ on: formMonitorEnabled }"></span>
+            <span class="cm-toggle-text">启用邮件巡查
+              <small>关掉后即使服务在跑，也不会再去收信。</small>
+            </span>
+          </label>
         </div>
+      </div>
 
-        <!-- 发件人白名单区 -->
-        <div class="config-section card">
-          <h3 class="section-title">发件人白名单</h3>
-          <div class="form-field">
+      <!-- 04 分拣门规 -->
+      <div class="cm-offer cm-offer-block">
+        <div class="cm-offer-head">
+          <span class="cm-offer-no">04</span>
+          <div class="cm-offer-title">
+            <span class="cm-offer-label">Gate Rules</span>
+            <h4>分拣门规</h4>
+          </div>
+          <span class="cm-stamp mono">{{ allowedSenderCount }} 个白名单</span>
+        </div>
+        <div class="cm-offer-body">
+          <div class="cm-field">
+            <label>发件人白名单</label>
             <textarea
               v-model="formAllowedSenders"
               placeholder="允许的发件人邮箱，逗号分隔或每行一个。留空表示允许所有发件人。"
               class="form-textarea"
               rows="3"
             ></textarea>
-            <p class="field-hint">建议设置白名单，避免处理恶意邮件</p>
+            <p class="cm-field-help">留空表示不限制发件人；建议填写，避免被无关来信触发回信。</p>
+          </div>
+          <div class="cm-gate-row cm-gate-fixed">
+            <span class="cm-gate-no">—</span>
+            <div class="cm-gate-main">
+              <b>主题必须带 <span class="mono">[kiko]</span></b>
+              <span>这条是内置规则，不可关闭；不带标记的来信只记台账。</span>
+            </div>
+            <span class="cm-stamp mono">内置</span>
           </div>
         </div>
+      </div>
 
-        <!-- 操作按钮（挂全局 .btn-save / .chip） -->
-        <div class="config-actions">
-          <button class="chip" :disabled="testingAll" @click="testConnection('all')">
-            {{ testingAll ? '测试中...' : '测试所有连接' }}
-          </button>
-          <button
-            class="btn-save"
-            :disabled="!formImapServer || !formSmtpServer || isLoading"
-            @click="saveConfig"
-          >
-            {{ isLoading ? '保存中...' : '保存配置' }}
-          </button>
-        </div>
+      <div class="cm-actions">
+        <span class="cm-actions-hint">保存后会重新读一次配置，巡查按新频率计时</span>
+        <button class="chip" :disabled="testingAll" @click="testConnection('all')">
+          {{ testingAll ? '测试中...' : '测试所有连接' }}
+        </button>
+        <button
+          class="btn-primary"
+          :disabled="!formImapServer || !formSmtpServer || isLoading"
+          @click="saveConfig"
+        >
+          {{ isLoading ? '保存中...' : '保存配置' }}
+        </button>
       </div>
     </main>
 
-    <!-- ===== 通信日志页 ===== -->
-    <main v-else class="comm-content">
-      <!-- 筛选栏（select 挂全局 .form-select） -->
-      <div class="log-filter-bar">
-        <select v-model="logDirectionFilter" class="form-select" @change="onLogFilterChange()">
-          <option value="">全部方向</option>
-          <option value="inbound">接收</option>
-          <option value="outbound">发送</option>
-        </select>
-        <select v-model="logStatusFilter" class="form-select" @change="onLogFilterChange()">
-          <option value="">全部状态</option>
-          <option value="processed">已处理</option>
-          <option value="pending">处理中</option>
-          <option value="failed">失败</option>
-        </select>
-        <button class="icon-btn" @click="loadLogs()" title="刷新">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+    <!-- ===== 邮件台账 ===== -->
+    <main v-else class="cm-body">
+      <div class="cm-panel-bar">
+        <div>
+          <span class="cm-panel-label">Mail Ledger</span>
+          <h3 class="cm-panel-title">邮件台账 <span class="cm-count">{{ String(logTotalCount).padStart(2, '0') }}</span></h3>
+          <p class="cm-panel-hint">每封信处理完都留一条：谁发来的、回没回、为什么没回。点行看信件单。</p>
+        </div>
+        <span class="cm-bar-meta">共 <b>{{ logTotalCount }}</b> 条 · 每页 <b>{{ logPageSize }}</b> 条</span>
+      </div>
+
+      <div class="cm-toolbar">
+        <div class="mode-toggle" role="group" aria-label="按方向筛选">
+          <button :class="{ active: logDirectionFilter === '' }" @click="setDirectionFilter('')">全部方向</button>
+          <button :class="{ active: logDirectionFilter === 'inbound' }" @click="setDirectionFilter('inbound')">来信</button>
+          <button :class="{ active: logDirectionFilter === 'outbound' }" @click="setDirectionFilter('outbound')">去信</button>
+        </div>
+        <div class="mode-toggle" role="group" aria-label="按状态筛选">
+          <button :class="{ active: logStatusFilter === '' }" @click="setStatusFilter('')">全部状态</button>
+          <button :class="{ active: logStatusFilter === 'processed' }" @click="setStatusFilter('processed')">已处理</button>
+          <button :class="{ active: logStatusFilter === 'pending' }" @click="setStatusFilter('pending')">处理中</button>
+          <button :class="{ active: logStatusFilter === 'failed' }" @click="setStatusFilter('failed')">失败</button>
+        </div>
+        <button class="cm-icon-sq" title="刷新" @click="loadLogs()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
         </button>
-        <div class="filter-spacer"></div>
-        <span class="log-count-label">共 {{ logTotalCount }} 条</span>
+        <span class="cm-toolbar-spacer"></span>
         <button
-          class="chip chip-sm btn-danger-ghost"
+          class="chip cm-danger-ghost"
           :disabled="logClearing || logTotalCount === 0"
           @click="clearAllLogs"
         >
-          {{ logClearing ? '清空中...' : '清空日志' }}
+          {{ logClearing ? '清空中...' : '清空台账' }}
         </button>
       </div>
 
-      <div v-if="filteredLogs.length === 0" class="state-block">
-        <div class="empty-icon">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-        </div>
-        <p class="empty-title">暂无通信日志</p>
-        <p class="empty-hint">邮件处理后将在此显示日志记录</p>
+      <div v-if="filteredLogs.length === 0" class="cm-empty-box">
+        <span class="cm-plate">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3.5 7.5l8.5 6 8.5-6"/></svg>
+        </span>
+        <h3>台账还是空的</h3>
+        <p>第一封信处理过之后，这里会留下它的方向、状态和原因；被规则拦下的也会留一条，写明是哪条门规。</p>
       </div>
 
       <template v-else>
-        <div class="log-list">
-          <div v-for="log in filteredLogs" :key="log.id" class="log-card">
-            <div class="log-left">
-              <span class="direction-icon" :class="log.direction">
-                <svg v-if="log.direction === 'outbound'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-                <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
-              </span>
-              <div class="log-info">
-                <span class="log-subject">{{ log.subject }}</span>
-                <div class="log-meta">
-                  <span class="status-pill" :class="statusPillClass[log.status] || 'neutral'">
-                    <i></i>{{ statusLabels[log.status]?.label || log.status }}
-                  </span>
-                  <span class="meta-item">{{ log.direction === 'inbound' ? '来自' : '发至' }}: {{ log.direction === 'inbound' ? log.sender : log.recipient }}</span>
-                  <span class="meta-item">{{ formatTime(log.created_at) }}</span>
-                </div>
-                <p v-if="log.error_message" class="log-error">{{ log.error_message }}</p>
-              </div>
-            </div>
-            <button class="chip chip-sm" @click="viewLogDetail(log)">查看</button>
+        <div class="cm-sheet">
+          <div class="cm-log-head">
+            <span>时刻</span>
+            <span>方向</span>
+            <span>主题</span>
+            <span class="cm-c-party">往来对象</span>
+            <span>状态</span>
+            <span></span>
+          </div>
+
+          <div
+            v-for="log in filteredLogs"
+            :key="log.id"
+            class="cm-log-row"
+            @click="viewLogDetail(log)"
+          >
+            <span class="cm-time">{{ formatShortTime(log.created_at) }}</span>
+            <span class="cm-dir" :class="log.direction">
+              <i>{{ log.direction === 'inbound' ? '↘' : '↗' }}</i>{{ log.direction === 'inbound' ? '来信' : '去信' }}
+            </span>
+            <span class="cm-mail-main">
+              <span class="cm-mail-subject">{{ log.subject }}</span>
+              <span
+                v-if="log.error_message"
+                class="cm-mail-sub"
+                :class="log.status === 'failed' ? 'err' : 'rule'"
+              >{{ log.status === 'failed' ? log.error_message : '规则拦下 · ' + log.error_message }}</span>
+            </span>
+            <span class="cm-party">{{ log.direction === 'inbound' ? log.sender : log.recipient }}</span>
+            <span class="cm-stamp" :class="statusPillClass[log.status] || 'mono'">
+              <i></i>{{ statusLabels[log.status]?.label || log.status }}
+            </span>
+            <span class="cm-go">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+            </span>
+          </div>
+
+          <div class="perf-divider cm-log-foot">
+            <span>End of ledger</span>
+            <span>已载入 <b>{{ filteredLogs.length }}</b> 条 · 共 <b>{{ logTotalCount }}</b> 条</span>
           </div>
         </div>
 
-        <!-- 分页控件 -->
-        <div v-if="logTotalPages > 1" class="pagination">
-          <button
-            class="page-btn"
-            :disabled="logCurrentPage <= 1"
-            @click="goToLogPage(logCurrentPage - 1)"
-          >‹</button>
-          <template v-for="p in logPageNumbers" :key="p">
-            <span v-if="p < 0" class="page-ellipsis">…</span>
-            <button
-              v-else
-              class="page-btn"
-              :class="{ active: p === logCurrentPage }"
-              @click="goToLogPage(p)"
-            >{{ p }}</button>
-          </template>
-          <button
-            class="page-btn"
-            :disabled="logCurrentPage >= logTotalPages"
-            @click="goToLogPage(logCurrentPage + 1)"
-          >›</button>
+        <!-- 分页：只有多页时才出现 -->
+        <div v-if="logTotalPages > 1" class="cm-pager">
+          <span class="cm-pager-info">
+            第 <b>{{ logCurrentPage }}</b> / <b>{{ logTotalPages }}</b> 页 · 每页 <b>{{ logPageSize }}</b> 条
+          </span>
+          <div class="cm-pager-btns">
+            <button class="cm-page-btn" :disabled="logCurrentPage <= 1" @click="goToLogPage(logCurrentPage - 1)">‹</button>
+            <template v-for="p in logPageNumbers" :key="p">
+              <span v-if="p < 0" class="cm-page-ellipsis">…</span>
+              <button
+                v-else
+                class="cm-page-btn"
+                :class="{ active: p === logCurrentPage }"
+                @click="goToLogPage(p)"
+              >{{ p }}</button>
+            </template>
+            <button class="cm-page-btn" :disabled="logCurrentPage >= logTotalPages" @click="goToLogPage(logCurrentPage + 1)">›</button>
+          </div>
         </div>
       </template>
     </main>
 
-    <!-- ===== Toast 通知（语义色圆点替代 emoji 图标） ===== -->
+    <!-- ===== Toast 通知 ===== -->
     <Teleport to="body">
       <Transition name="toast">
         <div v-if="showToast" class="toast-container" :class="toastType">
@@ -850,63 +1042,68 @@ onUnmounted(() => {
       </Transition>
     </Teleport>
 
-    <!-- ===== 日志详情弹窗 ===== -->
+    <!-- ===== 信件单 ===== -->
     <Teleport to="body">
       <div v-if="showLogDetail" class="modal-overlay" @click.self="closeLogDetail">
-        <div class="modal-card modal-lg" ref="showLogDetailModalRef" v-bind="showLogDetailModalAttrs">
+        <div class="modal-card modal-lg cm-record-card" ref="showLogDetailModalRef" v-bind="showLogDetailModalAttrs">
           <div class="modal-header">
-            <h3>通信详情</h3>
-            <button class="modal-close" @click="closeLogDetail">✕</button>
+            <div>
+              <span class="cm-modal-label">
+                Mail Record · {{ logDetail?.direction === 'outbound' ? 'OUTBOUND' : 'INBOUND' }}
+              </span>
+              <h3>信件单</h3>
+            </div>
+            <button class="modal-close" aria-label="关闭" @click="closeLogDetail">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
 
-          <div v-if="logDetail" class="log-detail">
-            <div class="detail-meta">
-              <div class="detail-row">
-                <span class="detail-label">方向</span>
-                <span class="detail-value">{{ directionLabels[logDetail.direction]?.label || logDetail.direction }}</span>
+          <div v-if="logDetail">
+            <div class="cm-record">
+              <div class="cm-dl">
+                <span>方向</span>
+                <b>{{ directionLabels[logDetail.direction]?.label || logDetail.direction }}</b>
               </div>
-              <div class="detail-row">
-                <span class="detail-label">状态</span>
-                <span class="detail-value" :style="{ color: statusLabels[logDetail.status]?.color }">
-                  {{ statusLabels[logDetail.status]?.label || logDetail.status }}
-                </span>
+              <div class="cm-dl">
+                <span>状态</span>
+                <b><span class="cm-stamp" :class="statusPillClass[logDetail.status] || 'mono'"><i></i>{{ statusLabels[logDetail.status]?.label || logDetail.status }}</span></b>
               </div>
-              <div class="detail-row">
-                <span class="detail-label">发件人</span>
-                <span class="detail-value">{{ logDetail.sender }}</span>
+              <div class="cm-dl">
+                <span>发件人</span>
+                <b class="mono">{{ logDetail.sender }}</b>
               </div>
-              <div class="detail-row">
-                <span class="detail-label">收件人</span>
-                <span class="detail-value">{{ logDetail.recipient }}</span>
+              <div class="cm-dl">
+                <span>收件人</span>
+                <b class="mono">{{ logDetail.recipient }}</b>
               </div>
-              <div class="detail-row">
-                <span class="detail-label">接收时间</span>
-                <span class="detail-value">{{ logDetail.received_at ? new Date(logDetail.received_at).toLocaleString('zh-CN') : '-' }}</span>
+              <div class="cm-dl">
+                <span>接收时间</span>
+                <b class="mono">{{ logDetail.received_at ? new Date(logDetail.received_at).toLocaleString('zh-CN') : '—' }}</b>
               </div>
-              <div class="detail-row">
-                <span class="detail-label">处理时间</span>
-                <span class="detail-value">{{ logDetail.processed_at ? new Date(logDetail.processed_at).toLocaleString('zh-CN') : '-' }}</span>
+              <div class="cm-dl">
+                <span>处理时间</span>
+                <b class="mono">{{ logDetail.processed_at ? new Date(logDetail.processed_at).toLocaleString('zh-CN') : '—' }}</b>
               </div>
             </div>
 
-            <div class="detail-section">
-              <span class="detail-label">邮件主题</span>
-              <p class="detail-text">{{ logDetail.subject }}</p>
+            <div class="cm-block">
+              <span class="cm-block-label">主题</span>
+              <div class="cm-letter">{{ logDetail.subject }}</div>
             </div>
 
-            <div class="detail-section">
-              <span class="detail-label">邮件内容</span>
-              <div class="detail-content-box">{{ logDetail.content }}</div>
+            <div class="cm-block">
+              <span class="cm-block-label">邮件内容</span>
+              <div class="cm-letter">{{ logDetail.content }}</div>
             </div>
 
-            <div v-if="logDetail.agent_response" class="detail-section">
-              <span class="detail-label">Agent 响应</span>
-              <div class="detail-content-box agent-response">{{ logDetail.agent_response }}</div>
+            <div v-if="logDetail.agent_response" class="cm-block">
+              <span class="cm-block-label">Agent 回信</span>
+              <div class="cm-letter cm-reply">{{ logDetail.agent_response }}</div>
             </div>
 
-            <div v-if="logDetail.error_message" class="detail-section">
-              <span class="detail-label error-label">错误信息</span>
-              <p class="detail-text error-text">{{ logDetail.error_message }}</p>
+            <div v-if="logDetail.error_message" class="cm-block">
+              <span class="cm-block-label danger">错误信息</span>
+              <p class="cm-error">{{ logDetail.error_message }}</p>
             </div>
           </div>
 
@@ -920,785 +1117,916 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* ========== 布局（TitleBar 让位：padding-top 38px，左右由 App 外壳提供） ========== */
+/* ============================================================
+   通信模块 · 收发室 / 邮局柜台（Mailroom）
+   - 签名单元 = 收发监看盘：左「分拣门规」回答「谁的信进得来」，
+     右「巡查结算」回答「巡查跑成什么样」；数据来自 config + monitorStatus。
+   - 往来 / 台账用表而非卡片墙：这一页要扫描与比较，来信与回信成对出现。
+   - 状态不发明新取值：只显示 pending / processed / failed 三态；被规则拦下的
+     仍是 processed，用副行「规则拦下 · 具体原因」说明，避免与后台筛选口径打架。
+   - 不新增字段、不新增接口：往来对象取 sender / recipient，白名单数由逗号切分得到。
+   布局：顶部 38px 让位 TitleBar，左右 28px 由 App 外壳提供。
+   ============================================================ */
+
+/* ═══════ 骨架：页头 / 页签固定，内容区独立滚动 ═══════ */
 .communication-view {
-  height: 100%;
   display: flex;
   flex-direction: column;
+  height: 100%;
+  padding: 38px 0 0;
   overflow: hidden;
-  padding-top: 38px;
 }
 
-/* ========== 顶部栏（page-title 语言） ========== */
-.comm-topbar {
+/* ═══════ 页头 ═══════ */
+.cm-header {
   flex-shrink: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
-  padding: 14px 28px 0;
+  gap: 24px;
+  padding: 18px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
-
-.comm-brand {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
+.cm-head-main { min-width: 0; }
 .brand-label {
-  font-size: var(--fs-xs);
-  letter-spacing: 1.5px;
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-3);
+  margin-bottom: 6px;
 }
-
-.comm-brand h2 {
-  font-size: 16px;
+.cm-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cm-title-row h2 {
+  margin: 0;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  line-height: 1.2;
   color: var(--text);
 }
-
-.topbar-actions {
-  display: flex;
+/* 页头状态签：未开户 / 巡查中 / 已停 都用同一个圆点签 */
+.cm-state-pill {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  white-space: nowrap;
 }
+.cm-state-pill i { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+.cm-state-pill.off i { background: var(--text-3); }
+.cm-head-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  letter-spacing: 0.03em;
+}
+.cm-head-meta b { color: var(--text-2); font-weight: 500; }
+.page-sub {
+  margin: 6px 0 0;
+  max-width: 640px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-3);
+}
+.page-sub b {
+  font-family: var(--mono);
+  font-weight: 500;
+  color: var(--text-2);
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+}
+.cm-head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 
-/* 监控开关（chip 语义语言：圆点指示状态） */
-.btn-monitor {
-  display: flex;
+/* 值班开关（页头主操作） */
+.cm-watch {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 28px;
-  padding: 0 11px;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px 0 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--panel);
   color: var(--text-2);
-  font-size: var(--fs-sm);
+  font-size: 12.5px;
   font-family: inherit;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.12s, color 0.12s;
+}
+.cm-watch:hover { border-color: var(--text-3); color: var(--text); }
+
+/* ═══════ 页签（下划线式，同心跳 / 设置页语言） ═══════ */
+.cm-tabs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cm-tabs::-webkit-scrollbar { display: none; }
+.cm-tab {
+  position: relative;
+  margin-bottom: -1px;
+  padding: 9px 14px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-family: inherit;
   white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+.cm-tab:hover { color: var(--text); }
+.cm-tab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+
+/* ═══════ 内容区 ═══════ */
+.cm-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 16px 0 28px;
 }
 
-.btn-monitor i {
+/* 面板标题行 */
+.cm-panel-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.cm-panel-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 5px;
+}
+.cm-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.cm-count {
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+.cm-panel-hint { margin: 4px 0 0; font-size: 11.5px; color: var(--text-3); }
+.cm-bar-meta {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  color: var(--text-3);
+}
+.cm-bar-meta b { color: var(--text-2); font-weight: 500; }
+
+/* ═══════ 签名单元：收发监看盘 ═══════ */
+.cm-board {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+.cm-board-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+/* 巡查中呼吸点；停巡查后转灰并停止呼吸 */
+.cm-rec-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--danger);
+  background: var(--accent);
   flex: none;
+  animation: cmPulse 1.8s ease-in-out infinite;
 }
-
-/* 运行中：ok 色呼吸点 */
-.btn-monitor.running i {
-  background: var(--ok);
-  animation: kikoPulse 1.6s ease-in-out infinite;
-}
-
-.btn-monitor.running {
-  color: var(--ok);
-  border-color: var(--ok);
-}
-
-/* 呼吸点动画（运行中指示） */
-@keyframes kikoPulse {
+@keyframes cmPulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+  50% { opacity: 0.35; }
 }
-
-.btn-monitor:hover {
-  border-color: var(--text-3);
-  color: var(--text);
-}
-
-/* ========== 标签页（下划线式，同 heartbeat/设置页语言） ========== */
-.tab-bar {
-  flex-shrink: 0;
-  display: flex;
-  gap: 4px;
-  padding: 6px 28px 0;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.tab-btn {
-  padding: 10px 13px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--fs-base);
-  font-family: inherit;
-  cursor: pointer;
-  transition: color 0.12s;
-  white-space: nowrap;
-}
-
-.tab-btn.active {
-  color: var(--text);
-  font-weight: 600;
-  border-bottom-color: var(--accent);
-}
-
-.tab-btn:hover:not(.active) {
-  color: var(--text);
-}
-
-/* ========== 内容区 ========== */
-.comm-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 0 24px;
-}
-
-/* ========== 状态提示（svg 图标 + 令牌化） ========== */
-.state-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 0;
+.cm-board.is-off .cm-rec-dot { background: var(--text-3); animation: none; }
+.cm-board-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.cm-board-id {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
   color: var(--text-3);
-  gap: 12px;
 }
-
-.empty-icon {
+.cm-board-state {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
   color: var(--text-3);
-  opacity: 0.7;
 }
+.cm-board-state b { color: var(--text-2); font-weight: 500; }
 
-.empty-title {
-  font-size: var(--fs-md);
-  color: var(--text-2);
-}
-
-.empty-hint {
-  font-size: var(--fs-sm);
-}
-
-/* ========== 统计卡片（挂全局 .card 底座，本地仅布局与语义色） ========== */
-.stats-grid {
+.cm-board-body {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 20px;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 18px;
+  padding: 16px 14px 14px;
 }
-
-.stat-card {
-  padding: 16px;
-}
-
-.stat-header {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 8px;
-}
-
-/* svg 图标语义色（中性/ok/danger） */
-.stat-icon {
-  display: flex;
-  align-items: center;
+.cm-col-label {
+  display: block;
+  margin-bottom: 9px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--text-3);
+}
+
+/* 左：分拣门规 */
+.cm-gate { min-width: 0; }
+.cm-gate-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.cm-gate-row + .cm-gate-row { margin-top: 6px; }
+.cm-gate-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+.cm-gate-main { min-width: 0; }
+.cm-gate-main b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cm-gate-main b .mono { font-weight: 600; color: var(--accent); }
+.cm-gate-main span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cm-gate-main span.mono { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.01em; }
+
+/* 邮戳式状态章：实线 = 已定，虚线 = 待定 / 进行中 */
+.cm-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  white-space: nowrap;
   flex: none;
 }
+.cm-stamp i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.cm-stamp.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, var(--border)); }
+.cm-stamp.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 38%, var(--border)); }
+.cm-stamp.fail { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); }
+.cm-stamp.dashed { border-style: dashed; }
+.cm-stamp.mono { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: var(--text-2); }
 
-.stat-icon.ok {
-  color: var(--ok);
+/* 右：巡查结算 */
+.cm-settle {
+  min-width: 0;
+  padding-left: 16px;
+  border-left: 1px dashed var(--border-soft);
 }
-
-.stat-icon.danger {
-  color: var(--danger);
+.cm-set-main {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
 }
-
-.stat-title {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-.stat-value {
+.cm-set-big b {
+  display: block;
   font-family: var(--mono);
-  font-size: var(--fs-2xl);
-  font-weight: 600;
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.05;
   letter-spacing: -0.02em;
   color: var(--text);
-  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
 }
-
-.stat-value.running {
-  color: var(--ok);
-}
-
-.stat-value.success {
-  color: var(--ok);
-}
-
-.stat-value.error {
-  color: var(--danger);
-}
-
-.stat-details {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-/* ========== 快速操作（挂全局 .card.card-hover） ========== */
-.quick-actions {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.action-card {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  cursor: pointer;
-  font-family: inherit;
-  color: var(--text);
-}
-
-.action-icon {
-  display: flex;
-  align-items: center;
-  color: var(--text-3);
-  flex: none;
-}
-
-.action-label {
-  font-size: var(--fs-base);
-}
-
-/* ========== 最近通信 ========== */
-.recent-section {
-  margin-top: 4px;
-}
-
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.section-header h3 {
-  font-size: var(--fs-md);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.btn-link {
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  font-family: inherit;
-}
-
-.btn-link:hover {
-  text-decoration: underline;
-}
-
-.empty-logs {
-  text-align: center;
-  padding: 24px;
-  color: var(--text-3);
-  font-size: var(--fs-base);
-}
-
-.recent-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.recent-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border);
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.recent-item:hover {
-  background: var(--hover);
-  border-color: var(--text-3);
-}
-
-/* 方向图标（inbound=接收 ok / outbound=发送 accent） */
-.direction-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  flex-shrink: 0;
-  margin-top: 1px;
-  color: var(--ok);
-  background: var(--ok-soft);
-}
-
-.direction-icon.outbound {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.recent-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.recent-subject {
-  font-size: var(--fs-base);
-  color: var(--text);
+.cm-set-big span,
+.cm-set-pair span {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.recent-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: var(--fs-sm);
+  margin-top: 3px;
+  font-size: 10.5px;
   color: var(--text-3);
 }
+.cm-set-pair { display: flex; gap: 16px; padding-bottom: 2px; }
+.cm-set-pair b {
+  display: block;
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.cm-set-pair b.ok { color: var(--ok); }
+.cm-set-pair b.fail { color: var(--danger); }
+.cm-set-rate { margin-top: 12px; }
+.cm-rate-track {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--border-soft);
+  overflow: hidden;
+}
+.cm-rate-track i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--danger);
+  transition: width 0.3s ease;
+}
+.cm-set-rate span {
+  display: block;
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.cm-set-rate b { font-family: var(--mono); color: var(--text-2); font-weight: 500; }
+.cm-set-note {
+  margin-top: 9px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+.cm-board-foot {
+  padding: 7px 14px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.cm-board-foot b { color: var(--text-2); font-weight: 500; }
 
-.recent-sender {
+/* ═══════ 往来 / 台账表 ═══════ */
+.cm-sheet {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.cm-recent-head,
+.cm-recent-row {
+  display: grid;
+  grid-template-columns: 100px 72px minmax(0, 1fr) 200px 88px 18px;
+  align-items: center;
+  gap: 14px;
+}
+.cm-recent-head {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.cm-recent-row {
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.cm-recent-row + .cm-recent-row { border-top: 1px dashed var(--border-soft); }
+.cm-recent-row:hover { background: var(--hover); }
+
+.cm-time {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* 方向：来信 ↘ 收进 / 去信 ↗ 投出 */
+.cm-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.cm-dir i {
+  font-family: var(--mono);
+  font-style: normal;
+  font-size: 12px;
+  width: 12px;
+  text-align: center;
+}
+.cm-dir.inbound { color: var(--ok); }
+.cm-dir.outbound { color: var(--accent); }
+
+.cm-mail-main { min-width: 0; }
+.cm-mail-subject {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.cm-mail-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-3);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cm-mail-sub.rule { color: var(--warn); }
+.cm-mail-sub.err { color: var(--danger); }
+
+/* 往来对象：邮路上的对方地址（真实 sender / recipient） */
+.cm-party {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.recent-time {
-  white-space: nowrap;
+.cm-go { color: var(--text-3); display: flex; justify-content: flex-end; }
+.cm-sheet-empty {
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
 }
+.cm-sheet-foot {
+  padding: 7px 14px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.cm-sheet-foot b { color: var(--text-2); font-weight: 500; }
+.cm-foot-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+  cursor: pointer;
+}
+.cm-foot-link:hover { text-decoration: underline; }
 
-/* ========== 配置表单（挂全局 .card/.form-* 底座） ========== */
-.config-form {
-  display: flex;
-  flex-direction: column;
+/* ═══════ 邮局设置 ═══════ */
+.cm-offers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  margin-bottom: 16px;
 }
-
-.config-section {
-  padding: 18px;
+.cm-offer {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
 }
+.cm-offer-block { margin-bottom: 16px; }
+.cm-offer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.cm-offer-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+}
+.cm-offer-title { min-width: 0; }
+.cm-offer-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 2px;
+}
+.cm-offer-title h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text);
+  white-space: nowrap;
+}
+.cm-offer-head .cm-stamp { margin-left: auto; }
+.cm-offer-body { padding: 14px; }
 
-/* 分节标题（card-label 语言） */
-.section-title {
-  font-size: var(--fs-sm);
-  font-weight: 500;
+.cm-field { margin-bottom: 12px; }
+.cm-field:last-child { margin-bottom: 0; }
+.cm-field label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
   color: var(--text-2);
-  margin-bottom: 14px;
 }
-
-/* 布局修饰（结构样式由全局 .form-row/.form-field 提供） */
-.form-field.flex-1 {
-  flex: 1;
-}
-
-.form-field.port-field {
-  width: 110px;
-  flex-shrink: 0;
-}
-
-/* 密码框 + 可见性切换 */
-.password-field {
-  position: relative;
-}
-
-.password-field .form-input {
-  padding-right: 40px;
-}
-
-.btn-toggle-pw {
+.cm-field-row { display: flex; gap: 10px; }
+.cm-field.flex-1 { flex: 1; min-width: 0; }
+.cm-field.port { width: 104px; flex: none; }
+.cm-field .form-input { height: 34px; }
+.cm-pw { position: relative; }
+.cm-pw .form-input { padding-right: 38px; }
+.cm-eye {
   position: absolute;
-  right: 8px;
+  right: 6px;
   top: 50%;
   transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.cm-eye:hover { background: var(--hover); color: var(--text); }
+
+.cm-offer-test {
   display: flex;
   align-items: center;
-  background: none;
-  border: none;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-soft);
+  min-width: 0;
+}
+.cm-test-res {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ok);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-test-res i { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); flex: none; }
+.cm-test-res.bad { color: var(--danger); }
+.cm-test-res.bad i { background: var(--danger); }
+
+.cm-field-help {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--text-3);
-  cursor: pointer;
-  padding: 4px;
 }
+.cm-field-help b { font-family: var(--mono); color: var(--text-2); font-weight: 500; }
 
-.btn-toggle-pw:hover {
-  color: var(--text);
-}
-
-.field-hint {
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-  margin-top: 4px;
-}
-
-/* 开关（令牌化：track-off/border-soft） */
-.toggle-label {
+/* 巡查开关：隐藏原生 checkbox，用全局 span.switch 表达状态 */
+.cm-toggle-line {
   display: flex;
   align-items: center;
-  gap: 12px;
-  cursor: pointer;
-  font-size: var(--fs-base);
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border-soft);
+  font-size: 12.5px;
   color: var(--text);
-  padding: 8px 0;
+  cursor: pointer;
 }
-
-.toggle-checkbox {
+.cm-toggle-input {
   position: absolute;
   opacity: 0;
   width: 0;
   height: 0;
   pointer-events: none;
 }
-
-.toggle-switch {
-  display: inline-block;
-  width: 44px;
-  height: 24px;
-  border-radius: 99px;
-  background: var(--track-off);
-  position: relative;
-  transition: background 0.25s ease;
-  flex-shrink: 0;
-  vertical-align: middle;
-  cursor: pointer;
-  border: 1px solid var(--border-soft);
-}
-
-.toggle-switch::after {
-  content: '';
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--panel);
-  top: 2px;
-  left: 3px;
-  transition: all 0.25s ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-}
-
-.toggle-checkbox:checked + .toggle-switch {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.toggle-checkbox:checked + .toggle-switch::after {
-  transform: translateX(19px);
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-}
-
-/* 测试区（按钮挂全局 .chip，结果用语义圆点） */
-.test-section {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 4px;
-}
-
-.test-result {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-
-.test-result .result-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
+.cm-toggle-text { flex: 1; min-width: 0; }
+.cm-toggle-text small {
   display: block;
-  flex: none;
-}
-
-.test-result.success {
-  color: var(--ok);
-}
-
-.test-result.success .result-dot {
-  background: var(--ok);
-}
-
-.test-result.fail {
-  color: var(--danger);
-}
-
-.test-result.fail .result-dot {
-  background: var(--danger);
-}
-
-/* 操作按钮区（.btn-save/.chip 全局接管样式） */
-.config-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-  padding-top: 8px;
-}
-
-/* ========== 日志筛选（select 挂全局 .form-select，按钮挂 .icon-btn/.chip） ========== */
-.log-filter-bar {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 16px;
-  align-items: center;
-}
-
-/* 覆盖全局 .form-select 的 width:100%，筛选场景按内容自适应 */
-.log-filter-bar .form-select {
-  width: auto;
-}
-
-.filter-spacer {
-  flex: 1;
-}
-
-.log-count-label {
-  font-size: var(--fs-sm);
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--text-3);
+}
+
+.cm-gate-fixed { margin-top: 10px; }
+
+.cm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 2px;
+}
+.cm-actions-hint {
+  margin-right: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* ═══════ 台账工具条 ═══════ */
+.cm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.cm-toolbar .mode-toggle { flex: none; }
+/* 筛选按钮按内容定宽：全局 .mode-toggle button 是 flex:1 等分，
+   在「全部方向 / 全部状态」这种四字标签上会被挤成两行 */
+.cm-toolbar .mode-toggle button {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
-
-/* 清空日志：danger 色幽灵按钮（挂 .chip 基础形态） */
-.btn-danger-ghost {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
-.btn-danger-ghost:hover:not(:disabled) {
-  background: var(--danger-soft);
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-.btn-danger-ghost:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* ========== 分页 ========== */
-.pagination {
-  display: flex;
+.cm-icon-sq {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-2);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  margin-top: 20px;
-  padding: 8px 0;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
 }
+.cm-icon-sq:hover { background: var(--hover); color: var(--text); }
+.cm-toolbar-spacer { flex: 1; }
+.cm-danger-ghost { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); }
+.cm-danger-ghost:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
 
-.page-btn {
-  min-width: 32px;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
+/* 台账表：列宽与「最近往来」保持一致，方便来回切换 */
+.cm-log-head,
+.cm-log-row {
+  display: grid;
+  grid-template-columns: 112px 70px minmax(0, 1fr) 200px 88px 18px;
+  align-items: center;
+  gap: 12px;
+}
+.cm-log-head {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.cm-log-row {
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.cm-log-row + .cm-log-row { border-top: 1px dashed var(--border-soft); }
+.cm-log-row:hover { background: var(--hover); }
+.cm-log-foot {
+  padding: 7px 14px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.cm-log-foot b { color: var(--text-2); font-weight: 500; }
+
+/* ═══════ 分页 ═══════ */
+.cm-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+.cm-pager-info {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.cm-pager-info b { color: var(--text-2); font-weight: 500; }
+.cm-pager-btns { display: flex; align-items: center; gap: 4px; }
+.cm-page-btn {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
   border: 1px solid var(--border);
-  background: transparent;
+  border-radius: var(--r-sm);
+  background: var(--panel);
   color: var(--text-2);
   font-family: var(--mono);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: border-color 0.12s, color 0.12s;
-  display: flex;
+  font-size: 11px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s;
 }
-
-.page-btn:hover:not(:disabled):not(.active) {
-  border-color: var(--text-3);
-  color: var(--text);
-}
-
-.page-btn.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 500;
-}
-
-.page-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.page-ellipsis {
-  width: 32px;
+.cm-page-btn:hover:not(:disabled):not(.active) { border-color: var(--text-3); color: var(--text); }
+.cm-page-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.cm-page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.cm-page-ellipsis {
+  width: 20px;
   text-align: center;
   color: var(--text-3);
-  font-size: var(--fs-md);
+  font-size: 11px;
   user-select: none;
 }
 
-/* ========== 日志列表 ========== */
-.log-list {
+/* ═══════ 空态 ═══════ */
+.cm-empty-box {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  padding: 42px 24px 46px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  text-align: center;
 }
-
-.log-card {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 12px 14px;
+.cm-plate {
+  position: relative;
+  width: 44px;
+  height: 44px;
   border-radius: var(--r-md);
-  border: 1px solid var(--border);
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.log-card:hover {
-  background: var(--hover);
-  border-color: var(--text-3);
-}
-
-.log-left {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-}
-
-.log-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.log-subject {
-  font-size: var(--fs-base);
-  color: var(--text);
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.log-meta {
+  border: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  color: var(--text-2);
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: var(--fs-sm);
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.cm-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  color: var(--text-2);
+  opacity: 0.18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.cm-plate > * { position: relative; }
+:root[data-theme='dark'] .cm-plate { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.cm-empty-box h3 { margin: 13px 0 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.cm-empty-box p {
+  margin: 6px 0 0;
+  max-width: 450px;
+  font-size: 12px;
+  line-height: 1.7;
   color: var(--text-3);
 }
+.cm-empty-box p b { font-family: var(--mono); color: var(--text-2); font-weight: 500; }
+.cm-empty-box .btn-primary { margin-top: 16px; }
 
-.meta-item {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* ═══════ 信件单（模态正文） ═══════ */
+.cm-record-card .modal-header { align-items: flex-start; }
+.cm-modal-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 4px;
 }
-
-.log-error {
-  font-size: var(--fs-sm);
-  color: var(--danger);
-  margin-top: 4px;
-}
-
-/* ========== 弹窗（挂全局 modal 全套，本地仅覆盖三段式布局） ========== */
-.modal-card.modal-lg {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-}
-
-.modal-card.modal-lg .modal-header {
-  margin-bottom: 0;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.modal-card.modal-lg .modal-actions {
-  margin-top: 0;
-  padding: 12px 20px;
-  border-top: 1px solid var(--border-soft);
-}
-
-.log-detail {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-}
-
-.detail-meta {
+.cm-record {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px dashed var(--border-soft);
 }
-
-.detail-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.detail-label {
-  font-size: var(--fs-sm);
+.cm-dl { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cm-dl > span {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--text-3);
 }
-
-.detail-label.error-label {
-  color: var(--danger);
+.cm-dl > b { font-size: 12.5px; font-weight: 500; color: var(--text); word-break: break-word; }
+.cm-dl > b.mono { font-family: var(--mono); font-size: 11.5px; }
+.cm-block { margin-bottom: 14px; }
+.cm-block:last-child { margin-bottom: 0; }
+.cm-block-label {
+  display: block;
+  margin-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
 }
-
-.detail-value {
-  font-size: var(--fs-base);
-  color: var(--text);
-}
-
-.detail-section {
-  margin-bottom: 14px;
-}
-
-.detail-text {
-  font-size: var(--fs-base);
-  color: var(--text);
-  margin-top: 4px;
-}
-
-.detail-content-box {
-  margin-top: 4px;
+.cm-block-label.danger { color: var(--danger); }
+.cm-letter {
   padding: 12px;
-  border-radius: var(--r-sm);
-  background: var(--panel-2);
   border: 1px solid var(--border);
-  font-size: var(--fs-base);
+  border-radius: 8px;
+  background: var(--chip-bg);
+  font-size: 12.5px;
+  line-height: 1.8;
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 200px;
+  max-height: 190px;
   overflow-y: auto;
 }
-
-.agent-response {
-  border-color: var(--accent);
-  border-style: dashed;
+/* Agent 回信：虚线强调框，与来信区分 */
+.cm-reply {
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
 }
-
-.error-text {
+.cm-error {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 8px;
+  background: var(--danger-soft);
   color: var(--danger);
+  font-size: 12px;
+  line-height: 1.65;
+  word-break: break-word;
 }
 
-/* ========== Toast 通知（语义色圆点） ========== */
+/* ═══════ Toast ═══════ */
 .toast-container {
   position: fixed;
   top: 24px;
@@ -1713,11 +2041,10 @@ onUnmounted(() => {
   border: 1px solid var(--border);
   box-shadow: var(--shadow-2);
   z-index: var(--z-overlay);
-  font-size: var(--fs-sm);
+  font-size: 12px;
   color: var(--text);
   pointer-events: auto;
 }
-
 .toast-dot {
   width: 6px;
   height: 6px;
@@ -1726,50 +2053,73 @@ onUnmounted(() => {
   flex-shrink: 0;
   display: block;
 }
+.toast-container.success { border-color: var(--ok); }
+.toast-container.success .toast-dot { background: var(--ok); }
+.toast-container.error { border-color: var(--danger); }
+.toast-container.error .toast-dot { background: var(--danger); }
+.toast-container.info { border-color: var(--accent); }
+.toast-container.info .toast-dot { background: var(--accent); }
+.toast-message { white-space: nowrap; }
+.toast-enter-active { transition: all 0.3s ease; }
+.toast-leave-active { transition: all 0.25s ease; }
+.toast-enter-from,
+.toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(-16px); }
 
-.toast-container.success {
-  border-color: var(--ok);
+/* ═══════ 响应式 ═══════ */
+@media (max-width: 1100px) {
+  .cm-board-body { grid-template-columns: minmax(0, 1fr) 268px; }
 }
 
-.toast-container.success .toast-dot {
-  background: var(--ok);
+@media (max-width: 1024px) {
+  .cm-offers { grid-template-columns: 1fr; }
 }
 
-.toast-container.error {
-  border-color: var(--danger);
+@media (max-width: 860px) {
+  .cm-board-body { grid-template-columns: 1fr; gap: 14px; }
+  .cm-settle {
+    padding-left: 0;
+    padding-top: 13px;
+    border-left: 0;
+    border-top: 1px dashed var(--border-soft);
+  }
+  .cm-set-main { justify-content: flex-start; gap: 34px; }
 }
 
-.toast-container.error .toast-dot {
-  background: var(--danger);
-}
+@media (max-width: 760px) {
+  .cm-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .page-sub { max-width: none; }
+  .cm-head-actions { width: 100%; }
+  .cm-head-actions .cm-watch { width: 100%; height: 36px; justify-content: center; }
+  .cm-panel-bar { flex-direction: column; align-items: flex-start; gap: 10px; }
 
-.toast-container.info {
-  border-color: var(--accent);
-}
+  /* 两张表：表头隐藏，行折三排（时刻 / 主题 / 对方） */
+  .cm-recent-head,
+  .cm-log-head { display: none; }
+  .cm-recent-row,
+  .cm-log-row {
+    grid-template-columns: 88px minmax(0, 1fr) auto 16px;
+    row-gap: 4px;
+    padding: 11px 12px;
+  }
+  .cm-time { grid-column: 1; grid-row: 1; }
+  .cm-dir { grid-column: 2; grid-row: 1; }
+  .cm-recent-row .cm-stamp,
+  .cm-log-row .cm-stamp { grid-column: 3; grid-row: 1; justify-self: end; }
+  .cm-mail-main { grid-column: 1 / -1; grid-row: 2; }
+  .cm-go { grid-column: 4; grid-row: 1; }
+  .cm-party { grid-column: 1 / -1; grid-row: 3; }
+  .cm-mail-sub { white-space: normal; }
 
-.toast-container.info .toast-dot {
-  background: var(--accent);
-}
+  .cm-toolbar .mode-toggle { max-width: 100%; }
+  .cm-toolbar-spacer { display: none; }
+  .cm-danger-ghost { margin-left: auto; }
 
-.toast-message {
-  white-space: nowrap;
-}
+  .cm-field.port { width: 88px; }
+  .cm-actions { flex-wrap: wrap; }
+  .cm-actions-hint { width: 100%; }
+  .cm-actions .btn-primary { flex: 1; }
 
-.toast-enter-active {
-  transition: all 0.3s ease;
-}
-
-.toast-leave-active {
-  transition: all 0.25s ease;
-}
-
-.toast-enter-from {
-  opacity: 0;
-  transform: translateX(-50%) translateY(-16px);
-}
-
-.toast-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(-16px);
+  .cm-record { grid-template-columns: 1fr; }
+  .cm-pager { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
 </style>

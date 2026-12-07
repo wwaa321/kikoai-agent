@@ -37,72 +37,52 @@
       <div class="hint">导入 JSON 配置或手动添加服务器，为 Agent 扩展更多工具</div>
     </div>
 
-    <!-- ========== 服务器卡片列表 ========== -->
+    <!-- ========== 服务器卡片列表（插槽语言：铭牌 + 端点 + 撕线页脚） ========== -->
     <div v-else class="server-list">
-      <div v-for="s in servers" :key="s.id" class="server-card card card-hover">
-        <!-- 卡片头：名称 + 传输徽标 + 状态徽标 + 服务器开关 -->
-        <div class="server-head">
-          <div class="server-title">
-            <span class="server-name">{{ s.name }}</span>
-            <span class="transport-chip">{{ TRANSPORT_LABELS[s.transport] }}</span>
-            <!-- 连接状态徽标：连接中(琥珀)/已连接(绿)/失败(红)/未连接·已禁用(中性) -->
-            <span class="status-pill" :class="STATUS_PILL_CLASS[s.status]">
-              <i></i>{{ statusLabel(s) }}
-            </span>
-          </div>
-          <span
-            class="switch"
-            :class="{ on: s.enabled }"
-            title="启用后工具将注册给 Agent 使用"
-            @click="toggleServer(s)"
-          ></span>
+      <div
+        v-for="s in servers"
+        :key="s.id"
+        class="server-card"
+        :class="{ enabled: s.enabled, 'is-off': !s.enabled, 'is-error': s.status === 'error' }"
+      >
+        <!-- 铭牌：传输方式 + 连接状态 + 工具数 -->
+        <div class="server-strip">
+          <span class="strip-brand">MCP · {{ TRANSPORT_LABELS[s.transport] }}</span>
+          <span class="strip-state" :class="STATUS_PILL_CLASS[s.status]"><i></i>{{ statusLabel(s) }}</span>
+          <span class="strip-count">{{ s.toolCount > 0 ? s.toolCount + ' 个工具' : '未获取工具' }}</span>
         </div>
 
-        <!-- 配置摘要：http/sse 显示端点，stdio 显示启动命令行 -->
-        <div class="server-summary">{{ summaryText(s) }}</div>
+        <div class="server-body">
+          <!-- 身份区：点阵插槽图标 + 名称 + 端点或启动命令 -->
+          <div class="server-head">
+            <div class="server-id">
+              <div class="icon-plate">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 17v5"/></svg>
+              </div>
+              <div class="server-id-text">
+                <div class="server-name-row">
+                  <h4 :title="s.name">{{ s.name }}</h4>
+                  <span class="server-transport">{{ TRANSPORT_LABELS[s.transport] }}</span>
+                </div>
+                <span class="server-endpoint" :title="summaryText(s)">{{ summaryText(s) }}</span>
+              </div>
+            </div>
+            <span
+              class="switch"
+              :class="{ on: s.enabled }"
+              title="启用后工具将注册给 Agent 使用"
+              @click="toggleServer(s)"
+            ></span>
+          </div>
 
-        <!-- 错误摘要（连接失败时展示，含主进程给出的引导语） -->
-        <div v-if="s.status === 'error' && s.lastError" class="server-error">{{ s.lastError }}</div>
-
-        <!-- 操作行：展开工具清单 + 测试/编辑/删除 -->
-        <div class="server-foot">
-          <button class="tool-toggle-btn" @click="toggleExpand(s)">
-            <svg
-              class="chevron"
-              :class="{ expanded: expandedServerId === s.id }"
-              width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
-            >
-              <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            工具清单
-            <span v-if="s.toolCount > 0" class="badge">{{ s.toolCount }}</span>
-          </button>
-          <div class="foot-actions">
-            <button
-              class="icon-btn"
-              :class="{ busy: testingIds.has(s.id) }"
-              :disabled="testingIds.has(s.id)"
-              title="测试连接"
-              @click="testServer(s)"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M20 12a8 8 0 11-2.11-5.36M20 4v4h-4" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
-            <button class="icon-btn" title="编辑配置" @click="openEditModal(s)">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M17 3a2.85 2.85 0 114 4L7.5 20.5 2 22l1.5-5.5L17 3z" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
-            <button class="icon-btn danger" title="删除服务器" @click="askDelete(s)">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m3 0v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6h14zM10 11v6M14 11v6" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
+          <!-- 连接失败：展示主进程给出的引导语 -->
+          <div v-if="s.status === 'error' && s.lastError" class="server-error">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.8v3.8M8 11.2h.01"/></svg>
+            <span>{{ s.lastError }}</span>
           </div>
         </div>
 
-        <!-- 工具清单（展开态；连接成功后可逐个开关） -->
+        <!-- 工具清单（展开态；位于撕线之上，像从卡片里拉出的插槽） -->
         <div v-if="expandedServerId === s.id" class="tool-panel">
           <!-- 工具数过多警告（§6.3：提示但不阻断） -->
           <div v-if="toolCountOf(s.id) > TOOL_COUNT_WARN_THRESHOLD" class="tool-count-warn">
@@ -131,6 +111,33 @@
               ></span>
             </div>
           </template>
+        </div>
+
+        <!-- 撕线页脚：工具清单开关 + 测试 / 编辑 / 删除 -->
+        <div class="perf-divider server-foot">
+          <button class="tool-toggle-btn" @click="toggleExpand(s)">
+            <svg
+              class="chevron"
+              :class="{ expanded: expandedServerId === s.id }"
+              width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+            >
+              <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            工具清单
+            <span v-if="s.toolCount > 0" class="count-badge">{{ s.toolCount }}</span>
+          </button>
+          <div class="foot-actions">
+            <button
+              class="text-btn"
+              :class="{ busy: testingIds.has(s.id) }"
+              :disabled="testingIds.has(s.id)"
+              @click="testServer(s)"
+            >
+              {{ testingIds.has(s.id) ? '测试中…' : '测试连接' }}
+            </button>
+            <button class="text-btn" @click="openEditModal(s)">编辑</button>
+            <button class="text-btn danger" @click="askDelete(s)">删除</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1088,7 +1095,7 @@ h3 {
   gap: 6px;
 }
 
-/* ========== 服务器卡片列表 ========== */
+/* ========== 服务器卡片（插槽语言：铭牌 / 端点 / 撕线页脚） ========== */
 .server-list {
   display: flex;
   flex-direction: column;
@@ -1096,143 +1103,322 @@ h3 {
 }
 
 .server-card {
-  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  /* 撕线缺口依赖裁剪 */
+  overflow: hidden;
+  transition: border-color 0.15s;
 }
 
-/* 卡片头：名称区 + 服务器开关 */
+.server-card:hover {
+  border-color: var(--text-3);
+}
+
+/* 连接异常：描边转危险色，与铭牌状态点呼应 */
+.server-card.is-error {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+/* 启用态：与工牌「在岗」、通行卡「已启用」同一套强调语言
+   —— 强调描边 + 浅强调底 + 实心强调铭牌 + 撕线转强调色 */
+.server-card.enabled {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  --perf-line: rgba(var(--accent-rgb), 0.45);
+  --perf-ring: rgba(var(--accent-rgb), 0.7);
+}
+
+.server-card.enabled:not(.is-error) .server-strip {
+  background: var(--accent);
+  border-bottom-color: transparent;
+}
+
+.server-card.enabled:not(.is-error) .strip-brand {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.server-card.enabled:not(.is-error) .strip-state,
+.server-card.enabled:not(.is-error) .strip-count {
+  color: #fff;
+}
+
+.server-card.enabled:not(.is-error) .strip-state i {
+  background: #fff;
+}
+
+/* 启用卡的图标牌也跟着转强调色（与工牌证件相框一致） */
+.server-card.enabled .icon-plate {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--accent);
+}
+
+/* 连接失败优先于启用态：整卡转危险色系，避免"橙底红字" */
+.server-card.enabled.is-error {
+  background: color-mix(in srgb, var(--danger) 5%, var(--panel));
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  --perf-line: color-mix(in srgb, var(--danger) 40%, var(--border));
+  --perf-ring: color-mix(in srgb, var(--danger) 60%, var(--border));
+}
+
+.server-card.is-error .server-strip {
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel-2));
+  border-bottom-color: transparent;
+}
+
+.server-card.is-error .strip-state {
+  color: var(--danger);
+}
+
+/* 失败卡的图标牌同步转危险色，避免橙色图标配红色铭牌 */
+.server-card.is-error .icon-plate {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+}
+
+/* 停用：降低铭牌与端点存在感，但不隐藏信息 */
+.server-card.is-off .strip-brand,
+.server-card.is-off .server-endpoint {
+  opacity: 0.6;
+}
+
+/* ---- 铭牌 ---- */
+.server-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 6px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.strip-brand {
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.strip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.strip-state i {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+/* 状态色沿用状态胶囊语义：ok / running / danger / neutral */
+.strip-state.ok { color: var(--ok); }
+.strip-state.running { color: var(--accent); }
+.strip-state.danger { color: var(--danger); }
+.strip-state.neutral { color: var(--text-3); }
+
+.strip-count {
+  color: var(--text-3);
+}
+
+/* ---- 主体 ---- */
+.server-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
 .server-head {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
 }
 
-.server-title {
+.server-id {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.server-id-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.server-name-row {
+  display: flex;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.server-name {
-  font-size: 14.5px;
+.server-name-row h4 {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
   font-weight: 600;
-  color: var(--text);
-  word-break: break-all;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 传输类型小标：mono 中性胶囊 */
-.transport-chip {
-  font-size: 10.5px;
-  font-family: var(--mono);
-  color: var(--text-3);
-  background: var(--chip-bg);
-  border: 1px solid var(--border-soft);
-  border-radius: 5px;
-  padding: 1px 6px;
-  line-height: 1.6;
+.server-transport {
   flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
 }
 
-/* 配置摘要：mono 展示命令行/端点 */
-.server-summary {
-  margin-top: 8px;
-  font-size: 12px;
+/* 端点 / 启动命令：等宽单行截断（长 URL 不再折行成三行） */
+.server-endpoint {
+  display: block;
+  margin-top: 3px;
   font-family: var(--mono);
+  font-size: 11px;
   color: var(--text-3);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.server-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border-soft));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  color: var(--danger);
+  font-size: 11.5px;
   line-height: 1.6;
 }
 
-/* 错误摘要：危险色浅底块（pre-wrap 保留主进程拼接的多行引导语） */
-.server-error {
-  margin-top: 10px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
+.server-error svg {
+  flex: none;
+  margin-top: 2px;
 }
 
-/* 操作行：工具清单入口 + 测试/编辑/删除 */
+/* ---- 撕线页脚 ---- */
 .server-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  padding: 8px 12px;
 }
 
-/* 工具清单展开按钮：链接式 + 计数徽标 + 旋转箭头 */
 .tool-toggle-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 0;
-  background: transparent;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
   color: var(--text-2);
-  font-size: 12.5px;
-  font-family: inherit;
+  font-family: var(--sans);
+  font-size: 11.5px;
   cursor: pointer;
-  padding: 0;
-  transition: color 0.12s;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .tool-toggle-btn:hover {
-  color: var(--accent);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .tool-toggle-btn .chevron {
-  transition: transform 0.18s ease;
-  color: var(--text-3);
-  flex: none;
+  transition: transform 0.15s;
 }
 
 .tool-toggle-btn .chevron.expanded {
   transform: rotate(180deg);
 }
 
+.count-badge {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
 .foot-actions {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: none;
 }
 
-/* 测试中按钮弱化（icon-btn 无原生 disabled 态样式） */
-.foot-actions .icon-btn.busy {
-  opacity: 0.4;
+/* 页脚文字按钮：比图标按钮更易读，且与其他页页脚动作同语言 */
+.text-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.text-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.text-btn.danger:hover {
+  color: var(--danger);
+}
+
+.text-btn:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* ========== 工具清单（展开面板） ========== */
+/* ---- 工具清单（从卡片拉出的插槽） ---- */
 .tool-panel {
-  margin-top: 12px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--border-soft);
+  padding: 6px 16px 10px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
 }
 
-/* 工具数过多警告（琥珀提示条，不阻断操作） */
-.tool-count-warn {
-  margin-bottom: 8px;
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  background: var(--warn-bg);
-  color: var(--warn);
-  font-size: 12px;
-  line-height: 1.7;
+/* 启用卡内的工具面板：带一点强调色，避免在暖底上突兀 */
+.server-card.enabled .tool-panel {
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
 }
 
 .tool-panel-empty {
-  padding: 10px 0;
-  font-size: 12px;
+  padding: 12px 0;
+  font-size: 11.5px;
   color: var(--text-3);
+}
+
+.tool-count-warn {
+  margin: 8px 0 4px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .tool-row {
@@ -1240,7 +1426,7 @@ h3 {
   justify-content: space-between;
   align-items: center;
   gap: 14px;
-  padding: 10px 0;
+  padding: 9px 0;
   border-bottom: 1px solid var(--border-soft);
 }
 
@@ -1261,8 +1447,8 @@ h3 {
 }
 
 .tool-name {
-  font-size: 12.5px;
   font-family: var(--mono);
+  font-size: 12px;
   color: var(--text);
   word-break: break-all;
 }
@@ -1270,23 +1456,23 @@ h3 {
 /* 写操作标记：危险色描边小胶囊（Agent 调用前 HITL 确认提示） */
 .write-tag {
   flex: none;
-  font-size: 10.5px;
-  color: var(--danger);
+  padding: 0 5px;
   border: 1px solid var(--danger);
   border-radius: 4px;
-  padding: 0 5px;
+  color: var(--danger);
+  font-size: 10.5px;
   line-height: 1.7;
   opacity: 0.85;
 }
 
 .tool-desc {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--text-3);
+  margin: 3px 0 0;
+  font-size: 11.5px;
   line-height: 1.6;
+  color: var(--text-3);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ========== 模态表单补充样式（基础件在 components.css） ========== */

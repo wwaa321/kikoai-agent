@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 /**
  * BrowserView.vue — AI 增强浏览器面板
  *
@@ -51,6 +51,16 @@ const downloadToast = ref('');
 // 注意：ref 绑定到左侧 browser-content 容器，而非整个 browser-area
 // 这样 BrowserView 只占左侧空间，右侧 AI 侧边栏不会被原生视图层遮挡
 const browserContentRef = ref<HTMLElement | null>(null);
+
+/** 地址签里的输入框（非聚焦态显示域名/路径文本，聚焦时才挂载输入框） */
+const omniInputRef = ref<HTMLInputElement | null>(null);
+
+/**
+ * 视口真实尺寸（逻辑像素）
+ * 来源就是 calcBounds 的返回值，只用于「视口尺」上的 mono 标注，
+ * 不参与任何布局计算——改了它不会让 BrowserView 跟着变形。
+ */
+const viewportSize = ref({ width: 0, height: 0 });
 
 /** 判断输入是 URL 还是搜索关键词 */
 function isUrl(input: string): boolean {
@@ -178,6 +188,8 @@ function calcBounds(): { x: number; y: number; width: number; height: number } |
 async function updateBrowserViewBounds() {
   const bounds = calcBounds();
   if (!bounds) return;
+  // 同步视口尺寸标注（仅用于界面显示）
+  viewportSize.value = { width: bounds.width, height: bounds.height };
   await window.electron.browser.embeddedUpdateBounds(bounds);
 }
 
@@ -185,6 +197,7 @@ async function updateBrowserViewBounds() {
 async function showEmbeddedView() {
   const bounds = calcBounds();
   if (!bounds) return;
+  viewportSize.value = { width: bounds.width, height: bounds.height };
   await window.electron.browser.embeddedShow(bounds);
 }
 
@@ -711,6 +724,58 @@ const displayTitle = computed(() => {
   return currentUrl.value ? getHostname(currentUrl.value) : '浏览器';
 });
 
+/* ========== 地址签三层信息：协议字标 / 域名 / 路径 ==========
+ * 非聚焦态把当前地址拆成三段直接展示，避免用户只看得到一个没头没尾的字符串；
+ * 聚焦后整体换成一个可编辑输入框（见模板里的 omni 分支）。
+ */
+
+/** 协议字标：https / http 之外（如 file:）统一显示 FILE，颜色用本地类区分 */
+const protocol = computed(() => {
+  const url = currentUrl.value;
+  if (!url || url === 'about:blank') return '';
+  if (url.startsWith('https://')) return 'HTTPS';
+  if (url.startsWith('http://')) return 'HTTP';
+  return 'FILE';
+});
+
+/** 域名（异常 URL 回退到原始字符串，不抛错） */
+const hostText = computed(() => {
+  const url = currentUrl.value;
+  if (!url || url === 'about:blank') return '';
+  return getHostname(url);
+});
+
+/** 路径 + 查询串：只保留 origin 之后的部分，根路径显示为一个斜杠 */
+const pathText = computed(() => {
+  const url = currentUrl.value;
+  if (!url || url === 'about:blank') return '';
+  try {
+    const u = new URL(url);
+    const rest = `${u.pathname}${u.search}${u.hash}`;
+    return rest || '/';
+  } catch {
+    return '';
+  }
+});
+
+/** 点击地址签（非聚焦态）切到输入态并聚焦输入框 */
+async function focusOmni() {
+  if (omniFocused.value) return;
+  omniInput.value = currentUrl.value;
+  omniFocused.value = true;
+  await nextTick();
+  omniInputRef.value?.focus();
+  omniInputRef.value?.select();
+}
+
+/** 视口尺上的载入状态文案 */
+const viewportStatus = computed(() => {
+  if (loadError.value) return '加载失败';
+  if (isLoading.value || showProgressBar.value) return `载入 ${Math.round(loadProgress.value)}%`;
+  if (!currentUrl.value || currentUrl.value === 'about:blank') return '未打开页面';
+  return '已加载';
+});
+
 // ========== V2：AI 对话侧边栏 + 预摘要卡片 + 页面内容问答 ==========
 const showAiSidebar = ref(false); // 侧边栏是否展开
 const aiMessages = ref<{ role: 'user' | 'assistant'; content: string }[]>([]); // 对话消息
@@ -972,275 +1037,302 @@ function clearAiChat() {
 
 <template>
   <div class="browser-view">
-    <!-- OmniBar 区域 -->
-    <div class="omnibar-section">
-      <div class="omnibar-row">
-        <!-- 导航按钮 -->
-        <div class="nav-buttons">
-          <button class="nav-btn" @click="goBack" :disabled="!canGoBack" title="后退">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-          </button>
-          <button class="nav-btn" @click="goForward" :disabled="!canGoForward" title="前进">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-          </button>
-          <!-- 停止/刷新切换：加载中显示停止，否则显示刷新 -->
-          <button v-if="isLoading" class="nav-btn" @click="stopLoading" title="停止">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="6" y1="6" x2="18" y2="18"/><line x1="6" y1="18" x2="18" y2="6"/></svg>
-          </button>
-          <button v-else class="nav-btn" @click="reload" title="刷新">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
-          </button>
-          <button class="nav-btn" @click="goHome" title="返回主页">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-          </button>
-        </div>
+    <!-- ============ 地址带：导航 + 地址签 + 工具 ============ -->
+    <div class="bar">
+      <div class="nav">
+        <button class="icon-btn" @click="goBack" :disabled="!canGoBack" title="后退">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        </button>
+        <button class="icon-btn" @click="goForward" :disabled="!canGoForward" title="前进">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </button>
+        <!-- 停止 / 刷新：同一位置切换，加载中显示停止 -->
+        <button v-if="isLoading" class="icon-btn" @click="stopLoading" title="停止加载">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+        <button v-else class="icon-btn" @click="reload" title="刷新">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+        </button>
+        <button class="icon-btn" @click="goHome" title="返回书架">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        </button>
+      </div>
 
-        <!-- 一体化输入框 -->
-        <div class="omnibar-input-wrap" :class="{ focused: omniFocused, loading: isLoading }">
-          <svg class="omnibar-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+      <!-- 地址签：非聚焦态显示「协议 + 域名 + 路径」，点击后整体换成输入框 -->
+      <div class="omni" :class="{ focused: omniFocused }" @click="focusOmni">
+        <span v-if="protocol" class="proto" :class="{ plain: protocol !== 'HTTPS' }">{{ protocol }}</span>
+
+        <template v-if="omniFocused || !currentUrl || currentUrl === 'about:blank'">
+          <svg v-if="!currentUrl || currentUrl === 'about:blank'" class="search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <input
+            ref="omniInputRef"
             v-model="omniInput"
             type="text"
-            class="omnibar-input"
-            :placeholder="currentUrl ? currentUrl : '搜索或输入网址'"
+            class="omni-input"
+            :placeholder="currentUrl && currentUrl !== 'about:blank' ? currentUrl : '搜索或输入网址'"
             @keydown.enter="handleOmniSubmit"
             @focus="onOmniFocus"
             @blur="onOmniBlur"
           />
-          <div v-if="isLoading" class="loading-indicator"></div>
-        </div>
+        </template>
+        <template v-else>
+          <span class="host">{{ hostText }}</span>
+          <span class="path">{{ pathText }}</span>
+        </template>
 
-        <!-- 工具按钮 -->
-        <div class="tool-buttons">
-          <!-- 保存网页为笔记 -->
-          <button v-if="noteVaultEnabled" class="tool-btn" @click="savePageAsNote" :disabled="!currentUrl || currentUrl === 'about:blank'" title="保存为笔记">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-          </button>
-          <!-- V2：AI 对话侧边栏开关 -->
-          <button class="tool-btn" :class="{ active: showAiSidebar }" @click="toggleAiSidebar" :disabled="!currentUrl || currentUrl === 'about:blank'" title="AI 助手">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a8 8 0 018 8c0 3.4-2.1 6.3-5 7.5V20a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2.5C6.1 16.3 4 13.4 4 10a8 8 0 018-8z"/><line x1="10" y1="22" x2="14" y2="22"/></svg>
-          </button>
-          <button class="tool-btn" @click="openExternal(currentUrl)" :disabled="!currentUrl" title="在外部浏览器打开">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3"/></svg>
-          </button>
-        </div>
+        <span v-if="isLoading" class="spinner"></span>
+      </div>
+
+      <div class="tools">
+        <button
+          v-if="noteVaultEnabled"
+          class="icon-btn"
+          @click="savePageAsNote"
+          :disabled="!currentUrl || currentUrl === 'about:blank'"
+          title="保存为笔记"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        </button>
+        <button
+          class="icon-btn"
+          :class="{ on: showAiSidebar }"
+          @click="toggleAiSidebar"
+          :disabled="!currentUrl || currentUrl === 'about:blank'"
+          title="AI 批注"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a8 8 0 018 8c0 3.4-2.1 6.3-5 7.5V20a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2.5C6.1 16.3 4 13.4 4 10a8 8 0 018-8z"/><line x1="10" y1="22" x2="14" y2="22"/></svg>
+        </button>
+        <button class="icon-btn" @click="openExternal(currentUrl)" :disabled="!currentUrl" title="在外部浏览器打开">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3"/></svg>
+        </button>
       </div>
     </div>
 
-    <!-- 错误提示 -->
+    <!-- 导航错误提示 -->
     <div v-if="errorMessage" class="error-message">
       {{ errorMessage }}
       <button class="error-close" @click="errorMessage = ''">&times;</button>
     </div>
 
-    <!-- HTTPS→HTTP 回退提示 -->
-    <div v-if="fallbackMessage" class="fallback-info">
-      {{ fallbackMessage }}
-    </div>
+    <!-- HTTPS → HTTP 自动回退提示 -->
+    <div v-if="fallbackMessage" class="fallback-info">{{ fallbackMessage }}</div>
 
-    <!-- V1.5：页面加载进度条 -->
-    <div v-if="showProgressBar" class="page-load-bar">
-      <div class="page-load-bar-fill" :style="{ width: loadProgress + '%' }"></div>
-    </div>
-
-    <!-- 操作反馈提示（放在 OmniBar 区域，避免被 BrowserView 原生视图遮挡） -->
-    <Transition name="feedback-toast">
-      <div v-if="actionFeedback" class="feedback-toast">{{ actionFeedback }}</div>
-    </Transition>
-
-    <!-- 网页下载提示 -->
-    <Transition name="feedback-toast">
-      <div v-if="downloadToast" class="feedback-toast">{{ downloadToast }}</div>
-    </Transition>
-
-    <!-- V1.5：划词气泡菜单（选中文字后显示在 OmniBar 下方，避免被 BrowserView 原生视图遮挡） -->
-    <Transition name="selection-bar">
-      <div v-if="showSelectionBar && selectedText" class="selection-bar">
-        <div class="selection-bar-text" :title="selectedText">
+    <!-- 摘抄条：选中网页文字后出现，四个落点 + 关闭 -->
+    <Transition name="clip-slide">
+      <div v-if="showSelectionBar && selectedText" class="clip">
+        <span class="clip-mark">摘抄</span>
+        <span class="clip-text" :title="selectedText">
           &ldquo;{{ selectedText.length > 60 ? selectedText.slice(0, 60) + '...' : selectedText }}&rdquo;
-        </div>
-        <div class="selection-bar-actions">
-          <button v-if="memoEnabled" class="selection-action-btn memo-btn" @click="saveAsMemo" title="保存为备忘录">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-            <span>备忘录</span>
+        </span>
+        <div class="clip-acts">
+          <button v-if="memoEnabled" class="mini-btn" @click="saveAsMemo" title="保存为备忘录">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span class="lbl">备忘录</span>
           </button>
-          <button v-if="noteVaultEnabled" class="selection-action-btn note-btn" @click="saveAsNote" title="保存为新笔记">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
-            <span>笔记</span>
+          <button v-if="noteVaultEnabled" class="mini-btn" @click="saveAsNote" title="保存为新笔记">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
+            <span class="lbl">笔记</span>
           </button>
-          <button v-if="todoEnabled" class="selection-action-btn todo-btn" @click="addAsTodo" title="添加为待办">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
-            <span>待办</span>
+          <button v-if="todoEnabled" class="mini-btn" @click="addAsTodo" title="添加为待办">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+            <span class="lbl">待办</span>
           </button>
-          <button class="selection-action-btn search-btn" @click="searchWithAI" title="搜索选中文字">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-            <span>搜索</span>
+          <button class="mini-btn" @click="searchWithAI" title="搜索选中文字">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span class="lbl">搜索</span>
           </button>
-          <button class="selection-action-btn close-btn" @click="closeSelectionBar" title="关闭">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <button class="mini-btn" @click="closeSelectionBar" title="关闭">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
       </div>
     </Transition>
 
-    <!-- 浏览区域：双容器横向布局，BrowserView 绑定左侧 browser-content -->
-    <!-- 右侧 ai-sidebar 作为正常 Vue 组件显示，因 BrowserView 已缩小宽度不会遮挡 -->
-    <div class="browser-area">
-      <!-- 左侧：BrowserView 绑定容器（ref 用于 calcBounds 计算） -->
-      <div ref="browserContentRef" class="browser-content">
-        <!-- 页面加载失败覆盖层（隐藏原生视图后展示，避免用户只看到空白） -->
-        <div v-if="loadError" class="load-error-page">
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-          <h2 class="load-error-title">{{ describeLoadError(loadError.errorCode, loadError.errorDescription) }}</h2>
-          <p class="load-error-url">{{ loadError.url }}</p>
-          <p class="load-error-code">错误码：{{ loadError.errorCode }}</p>
-          <div class="load-error-actions">
-            <button class="load-error-btn primary" @click="retryLoadFailed">重新加载</button>
-            <button class="load-error-btn" @click="dismissLoadError">返回欢迎页</button>
-          </div>
-        </div>
-        <!-- 当没有加载任何页面时显示欢迎页 -->
-        <div v-if="!currentUrl || currentUrl === 'about:blank'" class="welcome-page">
-          <div class="welcome-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
-          </div>
-          <h2 class="welcome-title">KikoAI 浏览器</h2>
-          <p class="welcome-desc">在上方输入网址或搜索关键词开始浏览</p>
+    <!-- 轻提示：必须留在原生视图之外（BrowserView 会盖住网页区域内的任何 HTML） -->
+    <Transition name="feedback-toast">
+      <div v-if="actionFeedback" class="toast">{{ actionFeedback }}</div>
+    </Transition>
+    <Transition name="feedback-toast">
+      <div v-if="downloadToast" class="toast">{{ downloadToast }}</div>
+    </Transition>
 
-          <!-- V1.5：卡片式书签导航 -->
-          <div class="bookmarks-section">
-            <div class="bookmarks-header">
-              <span class="bookmarks-title">常用书签</span>
-              <button class="bookmark-add-btn" @click="openAddBookmark" title="添加书签">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-              </button>
+    <!-- ============ 舞台：一扇窗（左视口 + 右批注页边） ============ -->
+    <div class="stage">
+      <div class="viewport">
+        <!-- 载入进度：常驻 2px 透明轨道，避免加载时布局跳动 -->
+        <div class="load-line">
+          <i v-show="showProgressBar" :style="{ width: loadProgress + '%' }"></i>
+        </div>
+
+        <!-- 原生 BrowserView 的定位容器：它的 rect 就是视口 -->
+        <div ref="browserContentRef" class="viewport-main">
+          <!-- 加载失败覆盖层（此时原生视图已隐藏） -->
+          <div v-if="loadError" class="fail">
+            <span class="ico">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12.5"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            </span>
+            <h4>{{ describeLoadError(loadError.errorCode, loadError.errorDescription) }}</h4>
+            <span class="url">{{ loadError.url }}</span>
+            <span class="code">ERR {{ loadError.errorCode }}</span>
+            <div class="acts">
+              <button class="btn primary" @click="retryLoadFailed">重新加载</button>
+              <button class="btn" @click="dismissLoadError">返回书架</button>
             </div>
-            <div class="bookmarks-grid">
-              <div
-                v-for="bookmark in bookmarks"
-                :key="bookmark.id"
-                class="bookmark-card"
-                @click="openBookmark(bookmark)"
-                @contextmenu.prevent="openEditBookmark(bookmark)"
-                :title="bookmark.title + '\n' + bookmark.url"
-              >
-                <div class="bookmark-card-icon">{{ bookmark.icon || bookmark.title.charAt(0) }}</div>
-                <div class="bookmark-card-title">{{ bookmark.title }}</div>
+          </div>
+
+          <!-- 书架：没有打开的页面时显示 -->
+          <div v-if="!currentUrl || currentUrl === 'about:blank'" class="welcome">
+            <div class="welcome-inner">
+              <span class="welcome-mark">KikoAI Reading Window</span>
+              <h3>页面在左，批注在右</h3>
+              <p class="welcome-desc">
+                在地址签里输入网址或关键词。读到值得留下的句子，划一下就能收进备忘录、笔记或待办；读不懂的地方，直接在右侧页边问。
+              </p>
+
+              <div class="shelf-wrap">
+                <div class="shelf-head">
+                  <span class="shelf-label">书架</span>
+                  <span class="shelf-count">{{ String(bookmarks.length).padStart(2, '0') }} 张</span>
+                  <span class="spacer"></span>
+                  <button class="mini-btn" @click="openAddBookmark" title="添加书签">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                    新增
+                  </button>
+                </div>
+
+                <div class="shelf">
+                  <!-- 卡号位次：有自定义图标时用图标顶替位次，不额外占一行 -->
+                  <button
+                    v-for="(bookmark, index) in bookmarks"
+                    :key="bookmark.id"
+                    class="bk"
+                    :title="bookmark.title + '\n' + bookmark.url"
+                    @click="openBookmark(bookmark)"
+                    @contextmenu.prevent="openEditBookmark(bookmark)"
+                  >
+                    <span class="bk-no">{{ bookmark.icon || String(index + 1).padStart(2, '0') }}</span>
+                    <span class="bk-title">{{ bookmark.title }}</span>
+                    <span class="bk-host">{{ getHostname(bookmark.url) }}</span>
+                  </button>
+
+                  <!-- 空槽：虚线待填格，与已填卡片同尺寸 -->
+                  <button class="bk slot" @click="openAddBookmark">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                    新增书签
+                  </button>
+                </div>
+
+                <p class="shelf-hint">右键卡片可编辑 · 摘抄会自动带上来源链接</p>
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- 视口尺：只放真实尺寸与加载状态，不做无信息装饰 -->
+        <div class="vrule">
+          <span class="dot" :class="{ ok: !loadError && !!currentUrl && currentUrl !== 'about:blank', bad: !!loadError }"></span>
+          <span>{{ viewportStatus }}</span>
+          <span class="sep">/</span>
+          <span class="vw">{{ viewportSize.width }} × {{ viewportSize.height }}</span>
+          <span class="sep">/</span>
+          <span>{{ protocol || '—' }}</span>
         </div>
       </div>
 
-      <!-- 右侧：AI 助手侧边栏（V2 设计原意：右侧布局，与网页并行对话） -->
-      <!-- 响应式宽度：宽窗口 380px，窄窗口 280px，由 aiSidebarWidth 计算 -->
-      <Transition name="ai-sidebar-slide">
-        <aside
-          v-if="showAiSidebar"
-          class="ai-sidebar"
-          :style="{ width: aiSidebarWidth + 'px' }"
-        >
-          <div class="ai-panel-header">
-            <span class="ai-panel-title">AI 助手</span>
-            <div class="ai-panel-actions">
-              <button class="ai-action-btn" @click="generateSummary" :disabled="summaryLoading || !currentUrl || currentUrl === 'about:blank'" title="生成摘要">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                <span>摘要</span>
-              </button>
-              <button class="ai-action-btn" @click="clearAiChat" title="清空对话">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
-              </button>
-              <button class="ai-action-btn" @click="toggleAiSidebar" title="关闭">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <!-- 预摘要卡片（默认限高展示，可展开查看完整内容） -->
-          <div
-            v-if="summaryLoading || pageSummary"
-            class="ai-summary-card"
-            :class="{ expanded: summaryExpanded }"
-          >
-            <div v-if="summaryLoading" class="ai-summary-loading">
-              <div class="ai-loading-dots"><span></span><span></span><span></span></div>
-              <span>正在生成摘要...</span>
-            </div>
-            <template v-else>
-              <div class="ai-summary-header">
-                <span class="ai-summary-label">页面摘要</span>
-                <button
-                  class="ai-summary-toggle"
-                  @click="toggleSummaryExpanded"
-                  :title="summaryExpanded ? '收起摘要' : '展开摘要'"
-                >
-                  <svg
-                    width="12" height="12" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2"
-                    :class="{ rotated: summaryExpanded }"
-                  >
-                    <polyline points="6 9 12 15 18 9"/>
-                  </svg>
-                  <span>{{ summaryExpanded ? '收起' : '展开' }}</span>
-                </button>
-              </div>
-              <div class="ai-summary-text markdown-body" v-html="md.render(pageSummary)"></div>
-            </template>
-          </div>
-
-          <!-- 对话消息列表 -->
-          <div class="ai-messages" ref="aiMessagesRef">
-            <div v-if="aiMessages.length === 0 && !pageSummary && !summaryLoading" class="ai-empty">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2a8 8 0 018 8c0 3.4-2.1 6.3-5 7.5V20a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2.5C6.1 16.3 4 13.4 4 10a8 8 0 018-8z"/><line x1="10" y1="22" x2="14" y2="22"/></svg>
-              <span class="ai-empty-text">针对当前页面内容提问</span>
-              <!-- 摘要纯手动触发：给出明确入口，避免用户误以为会自动生成 -->
-              <button
-                class="ai-summary-cta"
-                @click="generateSummary"
-                :disabled="!currentUrl || currentUrl === 'about:blank'"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                <span>生成页面摘要</span>
-              </button>
-              <span class="ai-empty-hint">摘要按需生成，页面跳转不会自动消耗 token</span>
-            </div>
-            <div
-              v-for="(msg, idx) in aiMessages"
-              :key="idx + '-' + msg.role"
-              class="ai-message"
-              :class="msg.role"
+      <!-- 批注页边：与视口同属一扇窗，靠一条竖线分栏 -->
+      <aside v-if="showAiSidebar" class="notes" :style="{ width: aiSidebarWidth + 'px' }">
+        <div class="notes-head">
+          <span class="notes-label">Margin Notes</span>
+          <div class="notes-acts">
+            <button
+              class="mini-btn"
+              @click="generateSummary"
+              :disabled="summaryLoading || !currentUrl || currentUrl === 'about:blank'"
+              title="生成页面摘要"
             >
-              <!-- 头像用语义色块字符（user=你 / assistant=K），替代 emoji -->
-              <div class="ai-message-avatar">{{ msg.role === 'user' ? '你' : 'K' }}</div>
-              <div class="ai-message-content markdown-body" v-html="msg.role === 'assistant' ? md.render(msg.content) : msg.content"></div>
-            </div>
-            <div v-if="aiThinking" class="ai-message assistant">
-              <div class="ai-message-avatar">K</div>
-              <div class="ai-message-content ai-thinking-dots">
-                <span></span><span></span><span></span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 输入框 -->
-          <div class="ai-input-area">
-            <input
-              v-model="aiInput"
-              type="text"
-              class="ai-input"
-              placeholder="针对页面内容提问..."
-              @keydown.enter="sendAiMessage"
-              :disabled="aiThinking"
-            />
-            <button class="ai-send-btn" @click="sendAiMessage" :disabled="!aiInput.trim() || aiThinking" title="发送">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/></svg>
+              摘要
+            </button>
+            <button class="mini-btn" @click="clearAiChat" title="清空对话">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+            </button>
+            <button class="mini-btn" @click="toggleAiSidebar" title="收起批注">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </div>
-        </aside>
-      </Transition>
+        </div>
+
+        <!-- 摘要折页：内缩 + 折痕双线，可展开 -->
+        <div v-if="summaryLoading || pageSummary" class="summary" :class="{ open: summaryExpanded }">
+          <div class="summary-head">
+            <span class="summary-label">页面摘要</span>
+            <span class="spacer"></span>
+            <button
+              v-if="!summaryLoading"
+              class="mini-btn"
+              @click="toggleSummaryExpanded"
+              :title="summaryExpanded ? '收起摘要' : '展开摘要'"
+            >
+              {{ summaryExpanded ? '收起' : '展开' }}
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ rotated: summaryExpanded }"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+          </div>
+
+          <div v-if="summaryLoading" class="summary-loading">
+            <span class="dots"><i></i><i></i><i></i></span>
+            正在生成摘要…
+          </div>
+          <div v-else class="summary-body markdown-body" v-html="md.render(pageSummary)"></div>
+        </div>
+
+        <div class="msgs" ref="aiMessagesRef">
+          <div v-if="aiMessages.length === 0 && !pageSummary && !summaryLoading" class="notes-empty">
+            <span class="ico">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a8 8 0 018 8c0 3.4-2.1 6.3-5 7.5V20a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2.5C6.1 16.3 4 13.4 4 10a8 8 0 018-8z"/><line x1="10" y1="22" x2="14" y2="22"/></svg>
+            </span>
+            <span class="t">针对当前页面内容提问</span>
+            <button class="btn primary" @click="generateSummary" :disabled="!currentUrl || currentUrl === 'about:blank'">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              生成页面摘要
+            </button>
+            <span class="hint">摘要按需生成，翻页不会自动消耗 token</span>
+          </div>
+
+          <div
+            v-for="(msg, idx) in aiMessages"
+            :key="idx + '-' + msg.role"
+            class="msg"
+            :class="msg.role"
+          >
+            <!-- 署名块替代头像：谁说的比好看的圆头像更重要 -->
+            <span class="who">{{ msg.role === 'user' ? '你' : 'K' }}</span>
+            <!-- 用户输入一律按纯文本插值；只有 Agent 回复走 markdown -->
+            <div v-if="msg.role === 'user'" class="msg-txt">{{ msg.content }}</div>
+            <div v-else class="msg-txt markdown-body" v-html="md.render(msg.content)"></div>
+          </div>
+
+          <div v-if="aiThinking" class="msg k">
+            <span class="who">K</span>
+            <div class="msg-txt"><span class="dots"><i></i><i></i><i></i></span></div>
+          </div>
+        </div>
+
+        <div class="notes-input">
+          <input
+            v-model="aiInput"
+            type="text"
+            placeholder="针对当前页面提问…"
+            @keydown.enter="sendAiMessage"
+            :disabled="aiThinking"
+          />
+          <button class="send-btn" @click="sendAiMessage" :disabled="!aiInput.trim() || aiThinking" title="发送">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
+      </aside>
     </div>
 
-    <!-- V1.5：书签编辑对话框（挂全局 modal 全套 + Teleport，入场动画由 kikoFadeIn/kikoModalIn 提供） -->
+    <!-- ============ 书签编辑弹层（全局 modal 基元 + Teleport） ============ -->
     <Teleport to="body">
       <div v-if="showBookmarkEditor" class="modal-overlay" @click.self="showBookmarkEditor = false">
         <div class="modal-card modal-sm bookmark-editor">
@@ -1258,12 +1350,11 @@ function clearAiChat() {
               <input v-model="bookmarkForm.url" type="text" class="form-input" placeholder="https://..." />
             </div>
             <div class="form-field">
-              <label>图标（可选）</label>
-              <input v-model="bookmarkForm.icon" type="text" class="form-input" placeholder="留空显示首字符" maxlength="2" />
+              <label>图标（可选，留空显示位次编号）</label>
+              <input v-model="bookmarkForm.icon" type="text" class="form-input" placeholder="留空显示 01" maxlength="2" />
             </div>
           </div>
           <div class="modal-actions">
-            <!-- 编辑模式：删除按钮沉到左侧 -->
             <button v-if="editingBookmark" class="btn-danger bookmark-delete" @click="editingBookmark && deleteBookmark(editingBookmark)">删除</button>
             <button class="btn-cancel" @click="showBookmarkEditor = false">取消</button>
             <button class="btn-save" @click="saveBookmarkForm">保存</button>
@@ -1275,553 +1366,877 @@ function clearAiChat() {
 </template>
 
 <style scoped>
-/* TitleBar 让位：padding-top 38px */
+/* ============================================================
+   浏览器（阅览窗）：地址带 + 一扇窗（视口 + 批注页边）
+   模块页不套外层圆角容器；顶部 38px 给 TitleBar 让位
+   ============================================================ */
 .browser-view {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
-  color: var(--text);
   position: relative;
-  padding-top: 38px;
+  color: var(--text);
+  padding: 38px 0 10px;
 }
 
-/* ========== OmniBar ========== */
-.omnibar-section {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.omnibar-row {
+/* ============ 地址带 ============ */
+.bar {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 0 0 10px;
 }
 
-.nav-buttons {
+.nav,
+.tools {
   display: flex;
   gap: 2px;
-  flex-shrink: 0;
+  flex: none;
 }
 
-.nav-btn {
-  width: 28px;
-  height: 28px;
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid transparent;
   border-radius: var(--r-sm);
-  border: none;
   background: transparent;
   color: var(--text-3);
-  cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s, color 0.15s;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
-.nav-btn:hover:not(:disabled) {
+.icon-btn:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
+  border-color: var(--border);
 }
 
-.nav-btn:disabled {
-  opacity: 0.3;
+.icon-btn:disabled {
+  opacity: 0.32;
   cursor: not-allowed;
 }
 
-.omnibar-input-wrap {
+/* 激活态：AI 批注栏展开时给按钮一个可见的「在岗」标记 */
+.icon-btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+
+/* ---- 地址签 ---- */
+.omni {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--r-sm);
-  background: var(--chip-bg);
+  gap: 9px;
+  height: 34px;
+  padding: 0 10px;
   border: 1px solid var(--border);
-  transition: border-color 0.2s, box-shadow 0.2s;
-  min-width: 0;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  cursor: text;
+  transition: border-color 0.15s;
 }
 
-.omnibar-input-wrap.focused {
+.omni:hover {
+  border-color: color-mix(in srgb, var(--text) 14%, var(--border));
+}
+
+.omni.focused {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.omnibar-input-wrap.loading {
-  border-color: var(--accent);
-}
-
-.omnibar-icon {
-  flex-shrink: 0;
+.search-ico {
+  flex: none;
   color: var(--text-3);
 }
 
-.omnibar-input {
+/* 协议字标：https 用成功色，http/file 用警告色，判断依据是真实 URL */
+.proto {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  color: var(--ok);
+  padding-right: 9px;
+  border-right: 1px solid var(--border-soft);
+}
+
+.proto.plain {
+  color: var(--warn);
+}
+
+.host {
+  flex: none;
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.path {
   flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.omni-input {
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--text);
+  font-family: inherit;
   font-size: var(--fs-base);
   outline: none;
-  min-width: 0;
 }
 
-.omnibar-input::placeholder {
+.omni-input::placeholder {
   color: var(--text-3);
 }
 
-/* OmniBar 内嵌小尺寸加载圈（全局 .loading-spinner 为 24px，此处 14px 特殊规格） */
-.loading-indicator {
-  width: 14px;
-  height: 14px;
+/* 地址签内的小尺寸加载圈（全局 .loading-spinner 为 24px，此处按地址签高度收小） */
+.spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
   border: 2px solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
-  flex-shrink: 0;
 }
 
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
 
-.tool-buttons {
-  display: flex;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.tool-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--r-sm);
-  border: none;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s, color 0.15s;
-}
-
-.tool-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.tool-btn:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-
-/* ========== 错误提示 ========== */
+/* ============ 提示条 ============ */
 .error-message {
-  padding: 6px 12px;
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: var(--fs-sm);
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-shrink: 0;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-sm);
 }
 
 .error-close {
-  background: none;
   border: none;
+  background: none;
   color: var(--danger);
+  font-size: var(--fs-md);
   cursor: pointer;
-  font-size: var(--fs-lg);
   padding: 0 4px;
 }
 
-/* ========== HTTPS 回退提示 ========== */
 .fallback-info {
+  flex: none;
   padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--r-sm);
   background: var(--warn-bg);
   color: var(--warn);
   font-size: var(--fs-sm);
-  flex-shrink: 0;
 }
 
-/* ========== V1.5：页面加载进度条 ========== */
-.page-load-bar {
-  height: 3px;
-  background: var(--bg);
-  flex-shrink: 0;
-  position: relative;
-  overflow: hidden;
-}
-
-.page-load-bar-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.2s ease-out;
-  border-radius: 0 2px 2px 0;
-  position: relative;
-}
-
-/* 进度条光亮动画 */
-.page-load-bar-fill::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.3),
-    transparent
-  );
-  animation: progress-shimmer 1.5s ease-in-out infinite;
-}
-
-@keyframes progress-shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
-}
-
-/* ========== 浏览区域（横向双容器：左 browser-content + 右 ai-sidebar） ========== */
-.browser-area {
-  flex: 1;
-  position: relative;
-  overflow: hidden;
-  background: var(--panel);
-  /* 关键：横向 flex 布局，让 BrowserView 占左侧、AI 侧边栏占右侧 */
+/* ============ 摘抄条 ============ */
+.clip {
+  flex: none;
   display: flex;
-  flex-direction: row;
-}
-
-/* 左侧：BrowserView 绑定容器，占据剩余空间 */
-.browser-content {
-  flex: 1;
-  position: relative;
-  overflow: hidden;
-  min-width: 0; /* flex 子项必需，防止内容撑爆容器 */
-}
-
-/* ========== 欢迎页 ========== */
-.welcome-page {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  background: var(--bg);
-  z-index: 1;
-  gap: 12px;
-  overflow-y: auto;
+  gap: 10px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border-soft);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--panel);
 }
 
-.welcome-icon {
-  color: var(--text-3);
-  opacity: 0.5;
+.clip-mark {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--accent);
 }
 
-.welcome-title {
-  font-size: var(--fs-xl);
-  font-weight: 500;
-  margin: 0;
+.clip-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clip-acts {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+/* 通用小按钮：摘抄条、批注页头共用 */
+.mini-btn {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.mini-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.mini-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.clip-slide-enter-active,
+.clip-slide-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.clip-slide-enter-from,
+.clip-slide-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* ============ 操作 / 下载轻提示 ============ */
+.toast {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--ok);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  font-size: var(--fs-sm);
   color: var(--text);
 }
 
-.welcome-desc {
-  font-size: var(--fs-base);
-  color: var(--text-3);
-  margin: 0;
+.feedback-toast-enter-active,
+.feedback-toast-leave-active {
+  transition: opacity 0.3s ease, transform 0.3s ease;
 }
 
-/* ========== 页面加载失败覆盖层 ========== */
-.load-error-page {
+.feedback-toast-enter-from,
+.feedback-toast-leave-to {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+
+/* ============ 舞台 ============ */
+.stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.viewport {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.load-line {
+  flex: none;
+  height: 2px;
+  background: transparent;
+}
+
+.load-line i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease-out;
+}
+
+/* 原生视图定位容器：rect 即视口，内部只放覆盖层（欢迎页 / 错误页） */
+.viewport-main {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+/* 视口尺 */
+.vrule {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  padding: 0 10px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.vrule .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--text-3);
+}
+
+.vrule .dot.ok { background: var(--ok); }
+.vrule .dot.bad { background: var(--danger); }
+.vrule .sep { color: var(--border); }
+
+/* ============ 书架（欢迎页） ============ */
+.welcome {
   position: absolute;
   inset: 0;
+  overflow-y: auto;
+  padding: 28px 32px;
+  display: flex;
+  background: var(--panel);
+  scrollbar-gutter: stable;
+  z-index: 1;
+}
+
+/* margin:auto 居中：空间足时垂直居中，窗口矮时从头排并滚动，不裁掉顶部 */
+.welcome-inner {
+  margin: auto;
+  width: 100%;
+  max-width: 560px;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.welcome-mark {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 10px;
+}
+
+.welcome h3 {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: 7px;
+  text-align: center;
+}
+
+.welcome-desc {
+  max-width: 430px;
+  margin-bottom: 26px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.shelf-wrap {
+  width: 100%;
+}
+
+.shelf-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.shelf-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+}
+
+.shelf-count {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* 书签卡：卡号位次 + 标题 + 域名，靠描边成卡，不做图标方块 */
+.bk {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 11px 11px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.bk:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bk-no {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.bk-title {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bk-host {
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 空槽：虚线待填格 */
+.bk.slot {
+  align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 24px;
-  background: var(--bg);
-  z-index: 1; /* 与欢迎页同层，位于 BrowserView 之上（视图已被隐藏） */
+  gap: 5px;
+  min-height: 76px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.bk.slot:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.shelf-hint {
+  margin-top: 14px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
   color: var(--text-3);
   text-align: center;
 }
 
-.load-error-title {
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--text);
-  margin: 0;
+/* ============ 加载失败 ============ */
+.fail {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 24px;
+  background: var(--panel);
+  text-align: center;
+  z-index: 1;
 }
 
-.load-error-url {
-  font-size: var(--fs-sm);
+.fail .ico {
   color: var(--text-3);
-  margin: 0;
-  max-width: 80%;
+  margin-bottom: 4px;
+}
+
+.fail h4 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.fail .url {
+  max-width: 82%;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
   word-break: break-all;
 }
 
-.load-error-code {
-  font-size: var(--fs-xs);
+/* 错误码做成虚线待填章，与全局「章」的语言一致 */
+.fail .code {
+  padding: 2px 7px;
+  border: 1px dashed var(--border);
+  border-radius: 99px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
   color: var(--text-3);
-  margin: 0;
-  opacity: 0.7;
 }
 
-.load-error-actions {
+.fail .acts {
   display: flex;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
-.load-error-btn {
-  padding: 6px 14px;
-  border-radius: var(--r-sm);
+.btn {
+  height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--text);
+  font-family: inherit;
   font-size: var(--fs-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.12s, border-color 0.12s;
 }
 
-.load-error-btn:hover {
+.btn:hover {
   background: var(--hover);
 }
 
-.load-error-btn.primary {
+.btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
 }
 
-.load-error-btn.primary:hover {
-  filter: brightness(1.05);
+.btn.primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
-/* ========== V1.5：卡片式书签导航 ========== */
-.bookmarks-section {
-  width: 100%;
-  max-width: 360px;
-  padding: 0 16px;
-  margin-top: 8px;
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
-.bookmarks-header {
+/* ============ 批注页边 ============ */
+.notes {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.notes-head {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
-.bookmarks-title {
+.notes-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.notes-acts {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+/* 摘要折页 */
+.summary {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 8px 10px 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+/* 折痕双线：深线压折 + 亮线受光 */
+.summary-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, var(--border-soft));
+  box-shadow: 0 1px 0 var(--panel);
+}
+
+/* 暗色下 --panel 比 --panel-2 更深，亮线改用比卡面略亮的一档 */
+:root[data-theme='dark'] .summary-head {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 10%, var(--panel-2));
+}
+
+.summary-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.summary-head svg {
+  transition: transform 0.2s ease;
+}
+
+.summary-head svg.rotated {
+  transform: rotate(180deg);
+}
+
+.summary-body {
+  padding: 8px 9px;
+  max-height: 128px;
+  overflow-y: auto;
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--text);
+  scrollbar-gutter: stable;
+}
+
+/* 展开态：限高 44vh，内部滚动，仍给下方对话留位置 */
+.summary.open .summary-body {
+  max-height: 44vh;
+}
+
+.summary-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 9px;
   font-size: var(--fs-sm);
   color: var(--text-3);
-  font-weight: 500;
 }
 
-.bookmark-add-btn {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-sm);
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
+/* 三点省略号（摘要加载 / 思考中） */
+.dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--accent);
+  animation: dot-blink 1.1s infinite ease-in-out;
+}
+
+.dots i:nth-child(2) { animation-delay: 0.15s; }
+.dots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes dot-blink {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
+/* 消息：无气泡，左侧署名块标人 */
+.msgs {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 10px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
-.bookmark-add-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-.bookmarks-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+.msg {
+  display: flex;
   gap: 8px;
 }
 
-.bookmark-card {
+.who {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-3);
+}
+
+.msg.k .who {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.msg-txt {
+  padding-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text);
+  min-width: 0;
+}
+
+.msg.user .msg-txt {
+  color: var(--text-2);
+}
+
+/* 空态 */
+.notes-empty {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 12px 8px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border);
-  background: var(--panel);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, transform 0.15s;
-  user-select: none;
-}
-
-.bookmark-card:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  transform: translateY(-1px);
-}
-
-.bookmark-card:active {
-  transform: translateY(0);
-}
-
-/* 书签图标：自定义图标字符，或回退首字符（accent 圆角方块语言） */
-.bookmark-card-icon {
-  display: flex;
-  align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--r-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  line-height: 1;
-  overflow: hidden;
-}
-
-.bookmark-card-title {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-/* ========== V1.5：划词气泡菜单 ========== */
-.selection-bar {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-  z-index: 10;
+  padding: 16px 20px;
+  text-align: center;
 }
 
-.selection-bar-text {
-  flex: 1;
-  font-size: var(--fs-sm);
+.notes-empty .ico {
+  color: var(--text-3);
+  opacity: 0.7;
+}
+
+.notes-empty .t {
+  font-size: 12.5px;
   color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-style: italic;
 }
 
-.selection-bar-actions {
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
+.notes-empty .hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--text-3);
 }
 
-/* 划词操作（chip 语言 + 语义色 hover） */
-.selection-action-btn {
+/* 输入行 */
+.notes-input {
+  flex: none;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-radius: var(--r-sm);
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.notes-input input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
   border: 1px solid var(--border);
-  background: var(--panel);
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
   color: var(--text);
+  font-family: inherit;
   font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-  white-space: nowrap;
+  outline: none;
+  transition: border-color 0.12s, background 0.12s;
 }
 
-.selection-action-btn:hover {
-  background: var(--hover);
+.notes-input input:focus {
+  border-color: var(--accent);
+  background: var(--panel);
 }
 
-.selection-action-btn.memo-btn:hover {
-  border-color: var(--purple);
-  color: var(--purple);
+.notes-input input::placeholder {
+  color: var(--text-3);
 }
 
-.selection-action-btn.note-btn:hover {
-  border-color: var(--purple);
-  color: var(--purple);
-}
-
-.selection-action-btn.todo-btn:hover {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
-.selection-action-btn.search-btn:hover {
-  border-color: var(--ok);
-  color: var(--ok);
-}
-
-.selection-action-btn.close-btn {
-  padding: 5px 6px;
-}
-
-.selection-action-btn.close-btn:hover {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-/* 气泡菜单过渡动画 */
-.selection-bar-enter-active,
-.selection-bar-leave-active {
-  transition: transform 0.25s ease, opacity 0.25s ease;
-}
-
-.selection-bar-enter-from,
-.selection-bar-leave-to {
-  transform: translateY(-100%);
-  opacity: 0;
-}
-
-/* ========== V1.5：操作反馈 Toast（与全局 toast 风格统一） ========== */
-.feedback-toast {
+.send-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
   display: inline-flex;
   align-items: center;
-  padding: 10px 20px;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--ok);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  text-align: center;
-  margin: 6px auto;
-  flex-shrink: 0;
-  box-shadow: var(--shadow-2);
+  justify-content: center;
+  cursor: pointer;
 }
 
-.feedback-toast-enter-active,
-.feedback-toast-leave-active {
-  transition: opacity 0.35s ease, transform 0.35s ease;
+.send-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
-.feedback-toast-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-
-.feedback-toast-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-/* ========== V1.5：书签编辑对话框（全局 modal 接管结构，本地仅覆盖表单布局） ========== */
-/* modal 全套（overlay/card/header/close/actions/按钮三件套）由 components.css 提供 */
+/* ============ 书签编辑弹层（结构来自全局 modal，本地只调表单间距） ============ */
 .bookmark-editor .modal-body {
   margin-bottom: 0;
 }
@@ -1834,417 +2249,59 @@ function clearAiChat() {
   margin-bottom: 0;
 }
 
-/* 编辑模式：删除按钮沉到左下角 */
 .bookmark-editor .bookmark-delete {
   margin-right: auto;
 }
 
-/* ========== V2：AI 助手侧边栏（右侧布局，与网页并行对话） ========== */
-.ai-sidebar {
-  display: flex;
-  flex-direction: column;
-  /* 左侧分隔线，与网页区域视觉区分 */
-  border-left: 1px solid var(--border);
-  background: var(--panel);
-  flex-shrink: 0; /* 防止被 flex 压缩 */
-  height: 100%; /* 占满 browser-area 高度 */
-  /* 宽度由 inline style 设置（响应式：280-380px） */
+/* ============ 窄屏 ============ */
+@media (max-width: 1120px) {
+  .notes {
+    /* 宽度由 inline style 控制，这里只兜住 padding 收缩后的观感 */
+    min-width: 0;
+  }
+
+  .welcome {
+    padding: 24px 24px;
+  }
 }
 
-.ai-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
+@media (max-width: 900px) {
+  .browser-view {
+    padding: 34px 0 8px;
+  }
 
-.ai-panel-title {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text);
-}
+  /* 窄屏保留摘抄原文，动作文案收成图标 */
+  .clip-acts .lbl {
+    display: none;
+  }
 
-.ai-panel-actions {
-  display: flex;
-  gap: 4px;
-}
+  .clip-acts .mini-btn {
+    padding: 0 6px;
+  }
 
-.ai-action-btn {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
-  border: none;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-  font-size: var(--fs-sm);
-  transition: background 0.15s, color 0.15s;
-}
+  .clip {
+    gap: 8px;
+  }
 
-.ai-action-btn:hover:not(:disabled) {
-  background: var(--hover);
-  color: var(--text);
-}
+  /* 地址签窄屏只留域名：路径被截断后反而更难读 */
+  .path {
+    display: none;
+  }
 
-.ai-action-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
+  .vrule .vw {
+    display: none;
+  }
 
-/* 预摘要卡片（中性信息卡语言） */
-.ai-summary-card {
-  margin: 6px 10px;
-  padding: 8px 10px;
-  background: var(--neutral-soft);
-  border: 1px solid var(--border-soft);
-  border-radius: var(--r-sm);
-  flex-shrink: 0;
-  /* 展开态下允许卡片本身在极端窗口高度下收缩，避免顶出侧边栏 */
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
+  .welcome {
+    padding: 20px 16px;
+  }
 
-/* 摘要卡片标题行：左侧标签 + 右侧展开/收起 */
-.ai-summary-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  flex-shrink: 0;
-}
+  .welcome h3 {
+    font-size: var(--fs-md);
+  }
 
-.ai-summary-label {
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-/* 展开/收起按钮（低调的 chip 语言，不抢摘要内容视觉） */
-.ai-summary-toggle {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 4px;
-  height: 18px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--text-3);
-  font-size: var(--fs-xs);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 0.15s, color 0.15s;
-}
-
-.ai-summary-toggle:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.ai-summary-toggle svg {
-  transition: transform 0.2s ease;
-}
-
-/* 展开态箭头朝上 */
-.ai-summary-toggle svg.rotated {
-  transform: rotate(180deg);
-}
-
-.ai-summary-text {
-  font-size: var(--fs-sm);
-  color: var(--text);
-  line-height: 1.6;
-  /* 内容按 Markdown 渲染，不再使用 pre-wrap（否则段间换行会被放大成双倍行距） */
-  /* 收起态约 7-8 行，比原先 4 行多一倍信息量 */
-  max-height: 140px;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-/* 展开态：占屏高 45%，内部滚动，兼顾下方对话区 */
-.ai-summary-card.expanded .ai-summary-text {
-  max-height: 45vh;
-}
-
-.ai-summary-loading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  color: var(--text-3);
-}
-
-/* 加载动画点（accent 语义色） */
-.ai-loading-dots,
-.ai-thinking-dots {
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-}
-
-.ai-loading-dots span,
-.ai-thinking-dots span {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: ai-dot-bounce 1.2s infinite ease-in-out;
-}
-
-.ai-loading-dots span:nth-child(2),
-.ai-thinking-dots span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.ai-loading-dots span:nth-child(3),
-.ai-thinking-dots span:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-@keyframes ai-dot-bounce {
-  0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
-  40% { transform: scale(1); opacity: 1; }
-}
-
-/* 对话消息列表 */
-.ai-messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 60px;
-}
-
-.ai-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  color: var(--text-3);
-  font-size: var(--fs-sm);
-  padding: 12px 2px;
-}
-
-.ai-empty-text {
-  color: var(--text-2);
-}
-
-.ai-empty-hint {
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  line-height: 1.5;
-}
-
-/* 空状态里的「生成页面摘要」入口（摘要纯手动触发，需要显式 CTA） */
-.ai-summary-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.ai-summary-cta:hover:not(:disabled) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.ai-summary-cta:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.ai-message {
-  display: flex;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-}
-
-.ai-message.user {
-  flex-direction: row-reverse;
-}
-
-/* 头像色块：user=chip-bg / assistant=accent-soft */
-.ai-message-avatar {
-  width: 20px;
-  height: 20px;
-  border-radius: var(--r-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  flex-shrink: 0;
-  background: var(--chip-bg);
-  color: var(--text-2);
-}
-
-.ai-message.assistant .ai-message-avatar {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.ai-message-content {
-  max-width: 85%;
-  padding: 6px 8px;
-  border-radius: var(--r-sm);
-  /* 内容按 Markdown 渲染（或单行纯文本），不使用 pre-wrap，避免与 markdown 段落间距叠加 */
-  word-break: break-word;
-}
-
-.ai-message.user .ai-message-content {
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
-.ai-message.assistant .ai-message-content {
-  background: var(--panel-2);
-  color: var(--text);
-}
-
-/* Markdown 渲染样式（参考 ChatWindow.vue） */
-:deep(.markdown-body) {
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text);
-}
-
-:deep(.markdown-body p) {
-  margin-bottom: 6px;
-}
-
-:deep(.markdown-body p:last-child) {
-  margin-bottom: 0;
-}
-
-/* 代码块黑底（github-dark，与 ChatWindow/NoteVault 全局规范一致） */
-:deep(.markdown-body pre) {
-  background: #0d1117;
-  color: #e6edf3;
-  padding: 10px;
-  border-radius: var(--r-sm);
-  overflow-x: auto;
-  border: 1px solid var(--border);
-}
-
-:deep(.markdown-body code) {
-  background: var(--chip-bg);
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-}
-
-:deep(.markdown-body a) {
-  color: var(--accent);
-  text-decoration: none;
-}
-
-:deep(.markdown-body a:hover) {
-  opacity: 0.8;
-}
-
-:deep(.markdown-body ul),
-:deep(.markdown-body ol) {
-  padding-left: 16px;
-  margin-bottom: 6px;
-}
-
-:deep(.markdown-body blockquote) {
-  border-left: 3px solid var(--border);
-  padding-left: 10px;
-  margin: 6px 0;
-  color: var(--text-3);
-}
-
-/* 输入区域 */
-.ai-input-area {
-  display: flex;
-  gap: 6px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.ai-input {
-  flex: 1;
-  padding: 6px 8px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border);
-  background: var(--chip-bg);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.ai-input:focus {
-  border-color: var(--accent);
-}
-
-.ai-input:disabled {
-  opacity: 0.6;
-}
-
-/* 发送按钮（accent 主行动色，与 btn-primary 同语言） */
-.ai-send-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r-sm);
-  border: none;
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s, opacity 0.15s;
-  flex-shrink: 0;
-}
-
-.ai-send-btn:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-.ai-send-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* AI 侧边栏过渡动画：从右侧滑入/滑出 */
-.ai-sidebar-slide-enter-active,
-.ai-sidebar-slide-leave-active {
-  transition: transform 0.25s ease, opacity 0.25s ease;
-}
-
-.ai-sidebar-slide-enter-from,
-.ai-sidebar-slide-leave-to {
-  /* 从右侧滑出（transformX 正值向右移动，移出可视区域） */
-  transform: translateX(100%);
-  opacity: 0;
-}
-
-/* AI 按钮激活状态（accent 语义） */
-.tool-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  .shelf {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

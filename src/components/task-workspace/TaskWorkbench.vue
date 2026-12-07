@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * TaskWorkbench — 任务工作台
+ * TaskWorkbench — 图纸台（任务工作台）
  *
  * 职责：
- * 1. 加载并展示当前任务的帧序列（Frame 列表 + 翻页）
- * 2. 显示当前任务状态面板（State：已完成/当前阶段/待完成）
- * 3. 提供底部指令输入框，触发 Agent 生成下一帧
+ * 1. 加载并展示当前任务的帧序列（一帧 = 一页阶段性交付内容）
+ * 2. 显示任务状态（State → 工序卡：已完成 / 当前阶段 / 待完成）
+ * 3. 提供底部指令行，触发 Agent 继续交付下一页
  * 4. 监听主进程 `task-workspace:frame-rendered` 事件，刷新帧列表
  *
  * 交互流程：
@@ -13,13 +13,23 @@
  * - 用户输入指令 → 调用 sendCommand → Agent 生成下一帧 → 事件通知 → 刷新
  * - 用户点击「重新生成」→ 调用 rebuildFrame → Agent 重构当前帧 → 事件通知 → 刷新
  *
- * 设计要点：
- * - 帧列表支持翻页（上一帧/下一帧），默认定位到最新帧
- * - State 面板可折叠，节省垂直空间
- * - loading 期间禁用所有交互（按钮/输入/翻页）
+ * 设计隐喻（图纸台）：
+ * - 工单条：`WO-XXXX` 工单号 + 标题 + 状态章 + `P 03 / 07`，右侧「作业日志 / 导出 PDF」
+ * - 工序卡：页头下方一条可折叠的卡，头部印 `PROCESS` + 当前阶段 + 「完成 3 / 6」
+ * - 图纸区：一页交付内容（FrameRenderer）；各页不并排，靠页码条翻
+ * - 页码条：一格一页（01 02 [03]），重构页用虚线格；右侧「第 3 / 7 页」
+ * - 指令行：本屏唯一的实心强调「发送」，右侧 mono 提示下一页是第几页
+ *
+ * 产品认知：一次追加不是「给原需求出新版本」，而是连续任务的下一段阶段性交付，
+ * 所以全篇用「页」而不是「版」——页与页之间是并列的成果，不是同一需求的迭代。
+ * - 作业日志：右侧 320px 滑出栏，挤压主区而非遮罩（窄窗口降级为浮层）
+ *
+ * 边界：
+ * - 帧内部（各 Widget）一律不动，本组件只管外壳
+ * - loading 期间禁用所有交互（按钮 / 输入 / 翻页）
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
-import type { Frame, TaskState, Task } from '../../task-workspace/types';
+import type { Frame, TaskState, Task, TaskStatus } from '../../task-workspace/types';
 import FrameRenderer from './FrameRenderer.vue';
 import { useModalA11y } from '../../composables/useModalA11y';
 
@@ -55,7 +65,7 @@ const exportMsgIsError = ref(false);
 let exportMsgTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * 设置导出结果提示（标题栏内联展示，5s 后自动清除）
+ * 设置导出结果提示（工单条内联展示，5s 后自动清除）
  *
  * 不使用 NotificationService：该项目未注册任何 UI handler，
  * 调用不会产生可见反馈，故在此做组件内提示。
@@ -97,7 +107,7 @@ async function handleExportPdf() {
 
 /** 指令输入文本 */
 const commandText = ref('');
-/** State 面板是否展开 */
+/** 工序卡（State）是否展开 */
 const statePanelExpanded = ref(true);
 /** 错误信息 */
 const errorMsg = ref<string | null>(null);
@@ -106,8 +116,6 @@ const completeConfirmVisible = ref(false);
 /** U-1: 完成确认弹窗 a11y 增强（焦点陷阱/Esc/焦点转移） */
 const completeConfirmModalRef = ref<HTMLElement | null>(null);
 const { modalAttrs: completeConfirmModalAttrs } = useModalA11y(completeConfirmVisible, completeConfirmModalRef, cancelComplete);
-/** 帧导航菜单是否展开（用于快速跳转到任意帧） */
-const frameMenuVisible = ref(false);
 
 /** 任务描述是否展开（默认折叠为 2 行省略号） */
 const descExpanded = ref(false);
@@ -138,7 +146,7 @@ let unsubscribeTaskCompleted: (() => void) | null = null;
 /** onAgentProgress 事件取消订阅函数 */
 let unsubscribeAgentProgress: (() => void) | null = null;
 
-// ── Agent 实时工作流面板状态 ──
+// ── Agent 实时工作流（作业日志）状态 ──
 
 /** 单条进度记录 */
 interface ProgressEntry {
@@ -157,14 +165,14 @@ interface ProgressEntry {
 
 /** 进度记录列表 */
 const progressEntries = ref<ProgressEntry[]>([]);
-/** 工作流面板是否可见（Agent 事件触发） */
+/** 作业日志是否可见（Agent 事件触发 / 用户点「作业日志」） */
 const progressVisible = ref(false);
 /**
- * 用户在 0 帧 loading 期间手动关闭强制展开的面板
+ * 用户在 0 帧 loading 期间手动关闭强制展开的日志栏
  * （关闭后本次 loading 周期内不再强制弹出，避免打扰）
  */
 const progressPanelDismissed = ref(false);
-/** LLM 是否推理中（llm_progress 心跳区间），用于面板头部状态显示 */
+/** LLM 是否推理中（llm_progress 心跳区间），用于日志头状态显示 */
 const llmBusy = ref(false);
 /** LLM 已推理时长（毫秒） */
 const llmElapsed = ref(0);
@@ -172,26 +180,36 @@ const llmElapsed = ref(0);
 const currentRound = ref(0);
 /** 最大轮次 */
 const maxRounds = ref(15);
-/** Agent 是否已完成（用于面板自动收起延迟） */
+/** Agent 是否已完成（用于日志栏自动收起延迟） */
 const agentFinished = ref(false);
-/** 面板自动收起定时器 */
+/** 日志栏自动收起定时器 */
 let panelHideTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * 面板最终可见性（模板使用）
+ * 日志栏最终可见性（模板使用）
  *
  * 两部分来源：
- * 1. progressVisible —— 收到 Agent 进度事件后打开
+ * 1. progressVisible —— 收到 Agent 进度事件后打开 / 用户点「作业日志」打开
  * 2. 0 帧 loading 强制展开 —— 新建任务首帧生成期间 Agent 可能长时间静默
- *    （LLM 推理 30s+），强制展开让用户立刻看到工作流面板而非干等转圈
+ *    （LLM 推理 30s+），强制展开让用户立刻看到工作流而非干等转圈
  */
 const progressPanelShown = computed(() => {
   return progressVisible.value
     || (loading.value && frames.value.length === 0 && !progressPanelDismissed.value);
 });
 
+/** 切换作业日志栏（工单条上的 chip） */
+function toggleLog() {
+  if (progressPanelShown.value) {
+    closeProgressPanel();
+    return;
+  }
+  progressPanelDismissed.value = false;
+  progressVisible.value = true;
+}
+
 /**
- * 任务已进行时长（面板头部展示，回答"是不是卡住了"）
+ * 任务已进行时长（日志头展示，回答"是不是卡住了"）
  *
  * 取首条与最新事件的时间差；推理/工具心跳每 3s 刷新一次，
  * 无需额外定时器即可保持"活"的观感。
@@ -200,6 +218,11 @@ const taskElapsedMs = computed(() => {
   const entries = progressEntries.value;
   if (entries.length === 0) return 0;
   return (entries[entries.length - 1].timestamp - entries[0].timestamp);
+});
+
+/** 已调用的工具数（生成中提示用） */
+const toolCallCount = computed(() => {
+  return progressEntries.value.filter(e => e.type === 'tool_call').length;
 });
 
 /** 历史事件去重集合（key: timestamp|type|toolName|round，防止挂载拉取与订阅窗口期重复） */
@@ -223,6 +246,73 @@ const canPrev = computed(() => currentIndex.value > 0 && !loading.value);
 
 /** 是否可下一帧 */
 const canNext = computed(() => currentIndex.value < frames.value.length - 1 && !loading.value);
+
+/** 状态章文案（工单条与工单夹保持一致） */
+const statusStamps: Record<TaskStatus, string> = {
+  active: '在办',
+  completed: '已结',
+  archived: '归档',
+};
+
+/** 工单条状态章样式（在办用成功色，其余中性） */
+const statusBadgeClass = computed(() => {
+  return props.task.status === 'active' ? 'ok' : '';
+});
+
+/**
+ * 工序卡进度：已完成 + 待完成 = 总步数
+ *
+ * 当前阶段通常已经在 pendingItems 里（Agent 的写法如此），不再重复计数，
+ * 保证「完成 3 / 6」这种读法成立；只有当待完成为空却仍有当前阶段时，
+ * 才把阶段本身算作一步，避免显示成 3 / 3 已完成。
+ */
+const doneCount = computed(() => state.value?.completedItems.length ?? 0);
+const totalSteps = computed(() => {
+  if (!state.value) return 0;
+  const pending = state.value.pendingItems.length;
+  const phaseStep = pending === 0 && state.value.currentPhase ? 1 : 0;
+  return state.value.completedItems.length + pending + phaseStep;
+});
+
+/** 指令行右侧 mono 提示：下一页是第几页 / 当前状态 */
+const cmdHint = computed(() => {
+  if (props.task.status === 'completed') return '工单已结';
+  if (loading.value) return '交付中';
+  return `下一页 = ${pad2(frameCount.value + 1)}`;
+});
+
+/** 指令行占位文案 */
+const cmdPlaceholder = computed(() => {
+  if (props.task.status === 'completed') return '任务已完成，不能再追加要求';
+  if (loading.value) return 'Agent 正在交付内容，稍后可继续追加要求';
+  return '输入追加要求，Agent 会据此继续交付下一页（Enter 发送 · Shift+Enter 换行）';
+});
+
+/** 两位补零（页码 / 工单号统一宽度） */
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** 工单号：`WO-` + id 前 4 位（库里没有人类可读编号，只做展示派生） */
+function workOrderNo(id: string): string {
+  return `WO-${id.replace(/-/g, '').slice(0, 4).toUpperCase()}`;
+}
+
+/** 日志条目的时刻（HH:MM） */
+function formatClock(ts: number): string {
+  const d = new Date(ts);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * 按页名反查页码（日志里「第 03 页已交付」用）
+ * 找不到就返回空串，模板退化为只显示页名。
+ */
+function frameRevByTitle(title?: string): string {
+  if (!title) return '';
+  const idx = frames.value.findIndex(f => f.title === title);
+  return idx >= 0 ? pad2(idx + 1) : '';
+}
 
 /** 加载任务数据（帧列表 + State） */
 async function loadTaskData() {
@@ -358,7 +448,7 @@ async function onFrameRendered(data: { taskId: string; frame: any }) {
     errorMsg.value = `刷新失败：${err instanceof Error ? err.message : String(err)}`;
   } finally {
     loading.value = false;
-    // loading 结束：退出强制展开周期（帧已就绪，面板不再需要兜底展示）
+    // loading 结束：退出强制展开周期（帧已就绪，日志栏不再需要兜底展示）
     progressPanelDismissed.value = false;
   }
 }
@@ -383,16 +473,16 @@ function onTaskCompleted(data: { taskId: string }) {
 }
 
 /**
- * Agent 工作进度事件回调：更新工作流面板
+ * Agent 工作进度事件回调：更新作业日志
  *
  * 事件类型：
- * - round_start: 新一轮开始 → 显示面板、更新轮次
+ * - round_start: 新一轮开始 → 显示日志栏、更新轮次
  * - tool_call: 工具调用中 → 添加进度条目
  * - tool_progress: 工具执行心跳 → 不追加条目，就地刷新对应 tool_call 的耗时
- * - llm_progress: 推理心跳 → 不追加条目，更新面板头部"推理中"状态与 loading 提示
+ * - llm_progress: 推理心跳 → 不追加条目，更新日志头"推理中"状态与 loading 提示
  * - tool_result: 工具执行完成 → 添加结果条目
  * - frame_generated: 帧已生成 → 添加成功条目
- * - finished: Agent 结束 → 标记完成，3 秒后自动收起面板
+ * - finished: Agent 结束 → 标记完成，3 秒后自动收起日志栏
  */
 function onAgentProgress(data: {
   taskId: string;
@@ -422,7 +512,7 @@ function onAgentProgress(data: {
     llmBusy.value = false;
   }
 
-  // silent 模式（回放已结束任务的历史）：只填充数据，不打开面板
+  // silent 模式（回放已结束任务的历史）：只填充数据，不打开日志栏
   if (!opts?.silent && !progressVisible.value) {
     progressVisible.value = true;
   }
@@ -447,7 +537,7 @@ function onAgentProgress(data: {
         break;
       }
     }
-    // 同步 loading 提示：让标题栏的"正在生成"跟随工具进度
+    // 同步 loading 提示：让工单条的状态跟手
     loadingHint.value = `正在${formatToolName(data.toolName || '')} · ${formatDuration(data.elapsed ?? 0)}`;
     return;
   }
@@ -471,7 +561,7 @@ function onAgentProgress(data: {
     loadingHint.value = `帧「${data.frameTitle ?? ''}」已生成`;
   }
 
-  // finished 事件：3 秒后自动收起面板
+  // finished 事件：3 秒后自动收起日志栏
   if (data.type === 'finished') {
     agentFinished.value = true;
     llmBusy.value = false;
@@ -481,7 +571,7 @@ function onAgentProgress(data: {
       loading.value = false;
       progressPanelDismissed.value = false;
     }
-    // silent 模式面板本就未打开，无需安排自动收起
+    // silent 模式日志栏本就未打开，无需安排自动收起
     if (!opts?.silent) {
       panelHideTimer = setTimeout(() => {
         progressVisible.value = false;
@@ -494,9 +584,9 @@ function onAgentProgress(data: {
  * 拉取任务的 Agent 进度历史（挂载时调用，补齐订阅前丢失的早期事件）
  *
  * 分两种模式：
- * - Agent 仍在工作（缓冲无 finished）：正常回放，面板打开实时跟进
- * - Agent 已结束（缓冲含 finished）：静默回放，只填充条目不打开面板——
- *   切换任务再切回、或挂载晚于 Agent 完成时，弹出已完成面板毫无意义
+ * - Agent 仍在工作（缓冲无 finished）：正常回放，日志栏打开实时跟进
+ * - Agent 已结束（缓冲含 finished）：静默回放，只填充条目不打开日志栏——
+ *   切换任务再切回、或挂载晚于 Agent 完成时，弹出已完成日志毫无意义
  */
 async function loadAgentProgressHistory() {
   try {
@@ -514,7 +604,7 @@ async function loadAgentProgressHistory() {
 }
 
 /**
- * 手动关闭工作流面板
+ * 手动收起作业日志栏
  *
  * 两种场景：
  * 1. 正常事件驱动打开（progressVisible=true）→ 直接关闭
@@ -588,40 +678,21 @@ function goNext() {
 /** 跳转到最新帧 */
 function goLatest() {
   currentIndex.value = Math.max(0, frames.value.length - 1);
-  // 跳转后关闭帧导航菜单
-  frameMenuVisible.value = false;
 }
 
-/**
- * 帧导航菜单相关交互
- * - toggleFrameMenu: 切换菜单显隐（触发器使用 @click.stop 阻止冒泡，避免被根 div 关闭逻辑误关）
- * - goToFrame: 跳转到指定帧索引（菜单项点击）
- * - closeFrameMenu: 点击菜单外部区域时关闭菜单（由根 div @click 触发）
- */
-function toggleFrameMenu() {
-  if (loading.value) return;
-  frameMenuVisible.value = !frameMenuVisible.value;
-}
-
-/** 跳转到指定帧索引（帧导航菜单项点击） */
+/** 跳转到指定页（页码条刻度点击） */
 function goToFrame(index: number) {
   if (loading.value) return;
   if (index < 0 || index >= frames.value.length) return;
   currentIndex.value = index;
-  frameMenuVisible.value = false;
-}
-
-/** 关闭帧导航菜单（点击菜单外部时由根 div @click 触发） */
-function closeFrameMenu() {
-  if (frameMenuVisible.value) frameMenuVisible.value = false;
 }
 
 /**
  * 检测任务描述是否溢出（实际行数 > 2）
  *
  * 实现思路：
- * 1. 临时移除 `.wb-desc-collapsed` 类，测量文本完整高度（scrollHeight）
- * 2. 重新加上 `.wb-desc-collapsed` 类，测量截断后高度
+ * 1. 临时移除 `.collapsed` 类，测量文本完整高度（scrollHeight）
+ * 2. 重新加上 `.collapsed` 类，测量截断后高度
  * 3. 完整高度 > 截断高度（含 1px 容差，规避亚像素误差）即认为溢出
  *
  * 触发时机：挂载后、任务切换后、描述内容变化后
@@ -633,10 +704,10 @@ function checkDescOverflow() {
     return;
   }
   // 临时移除截断以测量完整高度
-  el.classList.remove('wb-desc-collapsed');
+  el.classList.remove('collapsed');
   const fullHeight = el.scrollHeight;
   // 恢复截断以测量折叠高度
-  el.classList.add('wb-desc-collapsed');
+  el.classList.add('collapsed');
   const clampedHeight = el.scrollHeight;
   // +1px 容差避免亚像素导致误判
   descOverflow.value = fullHeight > clampedHeight + 1;
@@ -647,7 +718,7 @@ function toggleDesc() {
   descExpanded.value = !descExpanded.value;
 }
 
-/** 指令输入框快捷键 */
+/** 指令输入框快捷键：Enter 发送，Shift+Enter 换行 */
 function handleCommandKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
@@ -660,8 +731,6 @@ watch(
   () => props.task.id,
   () => {
     resetProgress();
-    // 切换任务时关闭帧导航菜单，避免菜单残留
-    frameMenuVisible.value = false;
     // 切换任务时重置描述展开状态（新任务默认折叠为 2 行）
     descExpanded.value = false;
     loadTaskData();
@@ -690,7 +759,7 @@ onMounted(() => {
   unsubscribeFrameError = window.electron.taskWorkspace.onFrameError(onFrameError);
   // 订阅任务完成事件（用户点击"任务完成"按钮触发）
   unsubscribeTaskCompleted = window.electron.taskWorkspace.onTaskCompleted(onTaskCompleted);
-  // 订阅 Agent 工作进度事件（实时工作流面板）
+  // 订阅 Agent 工作进度事件（作业日志）
   // ★ 反馈链修复：先同步订阅再异步拉取主进程缓冲的历史事件——
   // 创建任务 IPC 返回后 Agent 立即开始工作，round_start 等早期事件
   // 在本组件挂载前就已发出，仅靠订阅必然丢失。拉取历史经
@@ -717,7 +786,7 @@ onBeforeUnmount(() => {
     unsubscribeAgentProgress();
     unsubscribeAgentProgress = null;
   }
-  // 清理面板定时器
+  // 清理日志栏定时器
   if (panelHideTimer) {
     clearTimeout(panelHideTimer);
     panelHideTimer = null;
@@ -731,283 +800,263 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="tw-workbench"
-    :class="{ 'panel-visible': progressPanelShown }"
-    @click="closeFrameMenu"
-  >
-    <!-- 任务标题栏 -->
-    <header class="wb-header">
-      <div class="wb-title-area">
-        <h2 class="wb-title">{{ task.title }}</h2>
-        <span class="wb-status">{{ task.status }}</span>
-        <!-- 加载提示：内嵌在标题栏，不遮挡内容 -->
-        <span v-if="loading" class="wb-loading-inline">
-          <span class="wb-loading-dot"></span>
-          <span class="wb-loading-text">{{ loadingHint }}</span>
-        </span>
-        <!-- 导出区：结果提示 + 导出按钮（无帧或生成中禁用） -->
-        <div class="wb-export-group">
-          <span
-            v-if="exportMsg"
-            class="wb-export-msg"
-            :class="{ 'is-error': exportMsgIsError }"
-            :title="exportMsg"
-          >{{ exportMsg }}</span>
+  <div class="bench">
+    <!-- 左：图纸台主区 -->
+    <div class="bench-main">
+      <!-- 工单条 -->
+      <header class="bench-head">
+        <div class="bench-head-row">
+          <span class="bench-no">{{ workOrderNo(task.id) }}</span>
+          <h2 class="bench-title">{{ task.title }}</h2>
+          <span class="bench-badges">
+            <span class="badge" :class="statusBadgeClass">{{ statusStamps[task.status] }}</span>
+            <span v-if="frames.length > 0" class="badge">P {{ pad2(currentIndex + 1) }} / {{ pad2(frames.length) }}</span>
+            <!-- 生成中：直接用 Agent 当前动作做状态章，比单纯转圈更有信息量 -->
+            <span v-if="loading" class="badge live bench-live" :title="loadingHint">{{ loadingHint }}</span>
+          </span>
+          <div class="bench-head-actions">
+            <button
+              class="chip"
+              :class="{ accent: progressPanelShown }"
+              :title="progressPanelShown ? '收起作业日志' : '展开作业日志'"
+              @click="toggleLog"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h10" /></svg>
+              作业日志
+            </button>
+            <button
+              class="chip"
+              :disabled="loading || exporting || frames.length === 0"
+              :title="frames.length === 0 ? '暂无可导出的内容页' : '导出为 PDF 文件，便于分享'"
+              @click.stop="handleExportPdf"
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12" /><path d="M7.5 10.5 12 15l4.5-4.5" /><path d="M4 19h16" /></svg>
+              {{ exporting ? '导出中…' : '导出 PDF' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 工单说明：默认两行截断 -->
+        <div v-if="task.description" class="bench-desc-wrap">
+          <p
+            ref="descRef"
+            class="bench-desc"
+            :class="{ collapsed: !descExpanded }"
+          >{{ task.description }}</p>
           <button
-            class="wb-export-btn"
+            v-if="descOverflow"
+            class="bench-desc-toggle"
             type="button"
-            :disabled="loading || exporting || frames.length === 0"
-            :title="frames.length === 0 ? '暂无帧内容可导出' : '导出为 PDF 文件，便于分享'"
-            @click.stop="handleExportPdf"
-          >
-            {{ exporting ? '导出中…' : '导出 PDF' }}
+            :aria-expanded="descExpanded"
+            @click="toggleDesc"
+          >{{ descExpanded ? '收起' : '展开' }}</button>
+        </div>
+
+        <!-- 导出结果提示（行内，5s 自动消失） -->
+        <p
+          v-if="exportMsg"
+          class="bench-export-msg"
+          :class="{ 'is-error': exportMsgIsError }"
+          :title="exportMsg"
+        >{{ exportMsg }}</p>
+      </header>
+
+      <!-- 工序卡（TaskState） -->
+      <section v-if="state" class="proc">
+        <button class="proc-head" :aria-expanded="statePanelExpanded" @click="statePanelExpanded = !statePanelExpanded">
+          <svg
+            class="proc-caret"
+            :class="{ open: statePanelExpanded }"
+            width="9"
+            height="9"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ><polyline points="6 9 12 15 18 9" /></svg>
+          <span class="proc-label">Process</span>
+          <span class="proc-phase">
+            当前阶段 <b>{{ state.currentPhase || '—' }}</b>
+          </span>
+          <span class="proc-ratio">完成 {{ doneCount }} / {{ totalSteps }}</span>
+        </button>
+
+        <div v-if="statePanelExpanded" class="proc-body">
+          <div v-if="state.completedItems.length > 0" class="pgroup">
+            <span class="pkey">已完成</span>
+            <span v-for="item in state.completedItems" :key="item" class="pchip done">{{ item }}</span>
+          </div>
+          <div v-if="state.pendingItems.length > 0" class="pgroup">
+            <span class="pkey">待完成</span>
+            <span v-for="item in state.pendingItems" :key="item" class="pchip todo">{{ item }}</span>
+          </div>
+          <div v-if="state.contextSummary" class="proc-summary">
+            <b>摘要</b>{{ state.contextSummary }}
+          </div>
+        </div>
+      </section>
+
+      <!-- 图纸区（可滚） -->
+      <div class="bench-body">
+        <!-- 错误提示 -->
+        <div v-if="errorMsg" class="bench-error">
+          <span>{{ errorMsg }}</span>
+          <button class="icon-btn" title="关闭" @click="errorMsg = null">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
           </button>
         </div>
-      </div>
-      <!-- 任务描述：默认 2 行截断，溢出时显示「展开/收起」按钮，避免抢占帧渲染区空间 -->
-      <div v-if="task.description" class="wb-desc-wrap">
-        <p
-          ref="descRef"
-          class="wb-desc"
-          :class="{ 'wb-desc-collapsed': !descExpanded }"
-        >{{ task.description }}</p>
-        <button
-          v-if="descOverflow"
-          class="wb-desc-toggle"
-          type="button"
-          :aria-expanded="descExpanded"
-          @click="toggleDesc"
-        >
-          <span>{{ descExpanded ? '收起' : '展开' }}</span>
-          <span class="wb-desc-toggle-icon">{{ descExpanded ? '▴' : '▾' }}</span>
-        </button>
-      </div>
-    </header>
 
-    <!-- State 面板（可折叠） -->
-    <section v-if="state" class="wb-state-panel" :class="{ collapsed: !statePanelExpanded }">
-      <button class="wb-panel-toggle" @click="statePanelExpanded = !statePanelExpanded">
-        <span class="wb-toggle-icon">{{ statePanelExpanded ? '▾' : '▸' }}</span>
-        <span>任务状态</span>
-        <span v-if="state.currentPhase" class="wb-current-phase">当前：{{ state.currentPhase }}</span>
-      </button>
-      <div v-if="statePanelExpanded" class="wb-state-body">
-        <!-- 已完成项 -->
-        <div v-if="state.completedItems.length > 0" class="wb-state-group">
-          <span class="wb-state-label completed">✓ 已完成</span>
-          <div class="wb-state-items">
-            <span v-for="item in state.completedItems" :key="item" class="wb-state-tag completed">
-              {{ item }}
-            </span>
+        <!-- 空态：无帧且非加载中（Agent 未运行或已失败） -->
+        <div v-if="!loading && frames.length === 0" class="generating">
+          <span class="gen-face">[ &nbsp;]</span>
+          <span class="gen-title">还没有出图</span>
+          <span class="gen-hint">在下方指令行写清要求，Agent 会开始交付第一页内容。</span>
+        </div>
+
+        <!-- 生成中：0 帧且 loading（新建任务后 Agent 正在生成第一帧） -->
+        <div v-if="loading && frames.length === 0" class="generating">
+          <span class="gen-face">[ <span class="gen-spin">⟳</span> ]</span>
+          <span class="gen-title">正在准备第一页交付内容</span>
+          <span class="gen-hint">Agent 正在读取任务描述并规划要查什么；右侧「作业日志」可实时看它每一步。</span>
+          <div class="gen-steps">
+            第 <b>{{ currentRound || 1 }}</b> / <b>{{ maxRounds }}</b> 轮 · 已调用 <b>{{ toolCallCount }}</b> 个工具 · <b>{{ formatDuration(taskElapsedMs) }}</b>
           </div>
         </div>
-        <!-- 当前阶段 -->
-        <div v-if="state.currentPhase" class="wb-state-group">
-          <span class="wb-state-label current">▶ 当前阶段</span>
-          <span class="wb-state-tag current">{{ state.currentPhase }}</span>
-        </div>
-        <!-- 待完成项 -->
-        <div v-if="state.pendingItems.length > 0" class="wb-state-group">
-          <span class="wb-state-label pending">○ 待完成</span>
-          <div class="wb-state-items">
-            <span v-for="item in state.pendingItems" :key="item" class="wb-state-tag pending">
-              {{ item }}
-            </span>
-          </div>
-        </div>
-        <!-- 上下文摘要 -->
-        <div v-if="state.contextSummary" class="wb-state-summary">
-          <span class="wb-summary-label">摘要：</span>
-          <span class="wb-summary-text">{{ state.contextSummary }}</span>
-        </div>
-      </div>
-    </section>
 
-    <!-- 帧渲染区 -->
-    <div class="wb-frame-area">
-      <!-- 错误提示 -->
-      <div v-if="errorMsg" class="wb-error">
-        <span>⚠ {{ errorMsg }}</span>
-        <button @click="errorMsg = null">×</button>
-      </div>
-
-      <!-- 空态：无帧且非加载中（Agent 未运行或已失败） -->
-      <div v-if="!loading && frames.length === 0" class="wb-empty">
-        <p>尚未生成任何帧</p>
-        <p class="wb-empty-hint">在下方输入指令开始任务</p>
-      </div>
-
-      <!-- 生成中：0 帧且 loading（新建任务后 Agent 正在生成第一帧） -->
-      <div v-if="loading && frames.length === 0" class="wb-generating">
-        <div class="wb-gen-spinner"></div>
-        <p class="wb-gen-text">{{ loadingHint }}</p>
-        <p class="wb-gen-subtext">右侧工作流面板实时展示 Agent 行动，可随时查看进展</p>
-      </div>
-
-      <!-- 帧渲染 -->
-      <div v-if="currentFrame" class="wb-frame-wrapper">
+        <!-- 一张图纸 -->
         <FrameRenderer
+          v-if="currentFrame"
           :frame="currentFrame"
           :is-current="isLatestFrame"
           :loading="loading"
-          :task-completed="props.task.status === 'completed'"
+          :task-completed="task.status === 'completed'"
           @action-click="handleActionClick"
           @rebuild="handleRebuild"
           @complete="handleComplete"
         />
       </div>
-    </div>
 
-    <!-- 帧翻页栏（含帧导航菜单：点击中间区域展开帧列表浮层，可快速跳转到任意帧） -->
-    <footer v-if="frames.length > 0" class="wb-pager">
-      <button class="wb-pager-btn" :disabled="!canPrev" @click="goPrev">← 上一帧</button>
-      <div class="wb-pager-info">
-        <!-- 帧导航菜单触发器：@click.stop 阻止冒泡到根 div，避免触发 closeFrameMenu 立即关闭 -->
-        <button
-          class="wb-frame-trigger"
-          :disabled="loading"
-          @click.stop="toggleFrameMenu"
-        >
-          <span>第 {{ currentIndex + 1 }} / {{ frameCount }} 帧</span>
-          <span class="wb-frame-trigger-arrow" :class="{ open: frameMenuVisible }">▾</span>
-        </button>
-        <button v-if="!isLatestFrame" class="wb-pager-latest" @click="goLatest">跳到最新</button>
-        <!-- 帧导航浮层菜单：向上展开，展示所有帧供快速跳转（@click.stop 避免点击菜单内部时关闭） -->
-        <Transition name="wb-frame-menu-fade">
-          <div v-if="frameMenuVisible" class="wb-frame-menu" @click.stop>
-            <div class="wb-frame-menu-header">帧导航（共 {{ frameCount }} 帧）</div>
-            <div class="wb-frame-menu-list">
-              <button
-                v-for="(frame, idx) in frames"
-                :key="frame.id"
-                class="wb-frame-menu-item"
-                :class="{ active: idx === currentIndex }"
-                :disabled="loading"
-                @click="goToFrame(idx)"
-              >
-                <span class="wb-frame-menu-index">{{ idx + 1 }}</span>
-                <span v-if="frame.icon" class="wb-frame-menu-icon">{{ frame.icon }}</span>
-                <span class="wb-frame-menu-title">{{ frame.title || '未命名帧' }}</span>
-                <span v-if="frame.isRebuilt" class="wb-frame-menu-rebuilt" title="重构帧">🔄</span>
-                <span v-if="idx === currentIndex" class="wb-frame-menu-current">当前</span>
-              </button>
-            </div>
-          </div>
-        </Transition>
-      </div>
-      <button class="wb-pager-btn" :disabled="!canNext" @click="goNext">下一帧 →</button>
-    </footer>
-
-    <!-- 指令输入框 -->
-    <div class="wb-command-bar" :class="{ 'wb-command-disabled': props.task.status === 'completed' }">
-      <textarea
-        v-model="commandText"
-        class="wb-command-input"
-        :placeholder="props.task.status === 'completed' ? '任务已完成' : '输入指令，Agent 将生成下一帧（Enter 发送，Shift+Enter 换行）'"
-        rows="1"
-        :disabled="loading || props.task.status === 'completed'"
-        @keydown="handleCommandKeydown"
-      />
-      <button
-        class="wb-send-btn"
-        :disabled="!commandText.trim() || loading || props.task.status === 'completed'"
-        @click="handleSendCommand"
-      >
-        发送
-      </button>
-    </div>
-
-    <!-- Agent 实时工作流面板（从右侧滑出） -->
-    <Teleport to="body">
-      <Transition name="wb-progress-slide">
-        <div v-if="progressPanelShown" class="wb-progress-panel">
-          <!-- 面板头部 -->
-          <header class="wb-progress-header">
-            <div class="wb-progress-title">
-              <span class="wb-progress-icon" :class="{ working: !agentFinished }">⚙</span>
-              <span>Agent 工作流</span>
-            </div>
-            <div class="wb-progress-meta">
-              <!-- 推理中状态：LLM 推理期此前是反馈真空期，单独标示让用户明确"在思考" -->
-              <span v-if="llmBusy && !agentFinished" class="wb-progress-llm">
-                推理中 · {{ formatDuration(llmElapsed) }}
-              </span>
-              <span v-if="!agentFinished" class="wb-progress-round">
-                第 {{ currentRound }}/{{ maxRounds }} 轮
-              </span>
-              <span v-else class="wb-progress-done">已完成</span>
-              <!-- 任务总耗时：比轮次更直观地回答"是不是卡住了" -->
-              <span v-if="taskElapsedMs > 0" class="wb-progress-elapsed">
-                ⏱ {{ formatDuration(taskElapsedMs) }}
-              </span>
-              <button class="wb-progress-close" @click="closeProgressPanel">×</button>
-            </div>
-          </header>
-
-          <!-- 进度时间线 -->
-          <div class="wb-progress-body">
-            <div
-              v-for="(entry, idx) in progressEntries"
-              :key="idx + '-' + entry.type"
-              class="wb-progress-entry"
-              :class="`entry-${entry.type}`"
-            >
-              <!-- 轮次开始 -->
-              <template v-if="entry.type === 'round_start'">
-                <div class="wb-entry-round">
-                  <span class="wb-entry-bullet">⟳</span>
-                  <span>第 {{ entry.round }} 轮开始</span>
-                </div>
-              </template>
-
-              <!-- 工具调用（tool_progress 心跳就地刷新 elapsed，条目数不膨胀） -->
-              <template v-else-if="entry.type === 'tool_call'">
-                <div class="wb-entry-tool">
-                  <span class="wb-entry-bullet calling">▸</span>
-                  <span class="wb-entry-tool-name">{{ formatToolName(entry.toolName || '') }}</span>
-                  <span v-if="entry.toolArgs" class="wb-entry-tool-args">{{ entry.toolArgs }}</span>
-                  <span v-if="entry.elapsed != null" class="wb-entry-tool-elapsed">{{ formatDuration(entry.elapsed) }}</span>
-                </div>
-              </template>
-
-              <!-- 工具结果 -->
-              <template v-else-if="entry.type === 'tool_result'">
-                <div class="wb-entry-result" :class="{ success: entry.success, error: !entry.success }">
-                  <span class="wb-entry-bullet">{{ entry.success ? '✓' : '✗' }}</span>
-                  <span class="wb-entry-result-text">{{ entry.result }}</span>
-                </div>
-              </template>
-
-              <!-- 帧生成 -->
-              <template v-else-if="entry.type === 'frame_generated'">
-                <div class="wb-entry-frame">
-                  <span class="wb-entry-bullet frame">🎬</span>
-                  <span>帧「{{ entry.frameTitle }}」已生成</span>
-                </div>
-              </template>
-
-              <!-- 完成 -->
-              <template v-else-if="entry.type === 'finished'">
-                <div class="wb-entry-finished" :class="{ success: entry.success, error: !entry.success }">
-                  <span class="wb-entry-bullet">{{ entry.success ? '✅' : '❌' }}</span>
-                  <span>{{ entry.message }}</span>
-                </div>
-              </template>
-            </div>
-          </div>
+      <!-- 页码条 -->
+      <footer v-if="frames.length > 0" class="reel">
+        <button class="reel-btn" :disabled="!canPrev" @click="goPrev">← 上一页</button>
+        <div class="reel-track">
+          <button
+            v-for="(frame, idx) in frames"
+            :key="frame.id"
+            class="reel-tick"
+            :class="{ 'is-current': idx === currentIndex, 'is-rebuilt': frame.isRebuilt }"
+            :disabled="loading"
+            :title="frame.title || '未命名图纸'"
+            @click="goToFrame(idx)"
+          >{{ pad2(idx + 1) }}</button>
         </div>
-      </Transition>
-    </Teleport>
+        <span class="reel-label">第 <b>{{ currentIndex + 1 }}</b> / <b>{{ frames.length }}</b> 页</span>
+        <button v-if="!isLatestFrame" class="reel-btn" @click="goLatest">跳到最新</button>
+        <button class="reel-btn" :disabled="!canNext" @click="goNext">下一页 →</button>
+      </footer>
+
+      <!-- 指令行 -->
+      <div class="cmdbar">
+        <textarea
+          v-model="commandText"
+          class="cmd-input"
+          rows="1"
+          :placeholder="cmdPlaceholder"
+          :disabled="loading || task.status === 'completed'"
+          @keydown="handleCommandKeydown"
+        />
+        <span class="cmd-hint">{{ cmdHint }}</span>
+        <button
+          class="cmd-send"
+          :disabled="!commandText.trim() || loading || task.status === 'completed'"
+          @click="handleSendCommand"
+        >发送</button>
+      </div>
+    </div>
+
+    <!-- 右：作业日志（挤压主区，不是遮罩） -->
+    <Transition name="log-slide">
+      <aside v-if="progressPanelShown" class="log-panel">
+        <header class="log-head">
+          <span class="log-title">Agent Log</span>
+          <span class="log-round">{{ currentRound }} / {{ maxRounds }} 轮</span>
+          <span class="log-state">
+            <span class="log-dot" :class="{ idle: agentFinished }"></span>
+            <template v-if="agentFinished">已结束</template>
+            <template v-else-if="llmBusy">推理中 {{ formatDuration(llmElapsed) }}</template>
+            <template v-else>执行中 {{ formatDuration(taskElapsedMs) }}</template>
+          </span>
+          <button class="icon-btn" title="收起" @click="closeProgressPanel">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
+          </button>
+        </header>
+
+        <div class="log-body">
+          <template v-for="(entry, idx) in progressEntries" :key="idx + '-' + entry.type">
+            <!-- 轮次分隔 -->
+            <div v-if="entry.type === 'round_start'" class="entry-round">
+              <span>⟳</span>
+              <span>第 {{ entry.round }} 轮开始</span>
+              <span class="entry-elapsed">{{ formatClock(entry.timestamp) }}</span>
+            </div>
+
+            <!-- 工具调用 -->
+            <div v-else-if="entry.type === 'tool_call'" class="entry">
+              <span class="entry-time">{{ formatClock(entry.timestamp) }}</span>
+              <div class="entry-body">
+                <div class="entry-tool">
+                  <b>{{ formatToolName(entry.toolName || '') }}</b>
+                  <span v-if="entry.toolArgs" class="entry-args">{{ entry.toolArgs }}</span>
+                </div>
+                <span v-if="entry.elapsed != null" class="entry-elapsed">{{ formatDuration(entry.elapsed) }}</span>
+              </div>
+            </div>
+
+            <!-- 工具结果 -->
+            <div v-else-if="entry.type === 'tool_result'" class="entry">
+              <span class="entry-time">{{ formatClock(entry.timestamp) }}</span>
+              <div class="entry-body">
+                <div class="entry-result" :class="entry.success ? 'ok' : 'err'">{{ entry.result }}</div>
+              </div>
+            </div>
+
+            <!-- 出图 -->
+            <div v-else-if="entry.type === 'frame_generated'" class="entry">
+              <span class="entry-time">{{ formatClock(entry.timestamp) }}</span>
+              <div class="entry-body">
+                <div class="entry-frame">
+                  <template v-if="frameRevByTitle(entry.frameTitle)">
+                    ▤ 第 <b>{{ frameRevByTitle(entry.frameTitle) }}</b> 页已交付 · {{ entry.frameTitle }}
+                  </template>
+                  <template v-else>
+                    ▤ 内容页已交付 · {{ entry.frameTitle }}
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <!-- Agent 结束 -->
+            <div v-else-if="entry.type === 'finished'" class="entry">
+              <span class="entry-time">{{ formatClock(entry.timestamp) }}</span>
+              <div class="entry-body">
+                <div class="entry-result" :class="entry.success ? 'ok' : 'err'">{{ entry.message }}</div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </aside>
+    </Transition>
 
     <!-- 任务完成确认弹窗（Teleport 到 body，遵循项目硬约束：使用自定义模态窗） -->
     <Teleport to="body">
-      <div v-if="completeConfirmVisible" class="wb-confirm-overlay" @click.self="cancelComplete">
-        <div class="wb-confirm-dialog" ref="completeConfirmModalRef" v-bind="completeConfirmModalAttrs">
-          <p class="wb-confirm-message">确定将此任务标记为已完成吗？完成后将无法继续生成新帧。</p>
-          <div class="wb-confirm-actions">
-            <button class="wb-confirm-btn cancel" @click="cancelComplete">取消</button>
-            <button class="wb-confirm-btn confirm" @click="confirmComplete">确认完成</button>
+      <div v-if="completeConfirmVisible" class="bench-confirm-overlay" @click.self="cancelComplete">
+        <div class="bench-confirm-dialog" ref="completeConfirmModalRef" v-bind="completeConfirmModalAttrs">
+          <p class="bench-confirm-message">确定将此工单标记为已完成吗？完成后将无法继续追加内容页。</p>
+          <div class="bench-confirm-actions">
+            <button class="bench-confirm-btn cancel" @click="cancelComplete">取消</button>
+            <button class="bench-confirm-btn confirm" @click="confirmComplete">确认完成</button>
           </div>
         </div>
       </div>
@@ -1016,919 +1065,870 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tw-workbench {
+/* 图纸台：主区 + 可挤压的作业日志栏
+   背景透明，图纸（--panel）才是这一屏唯一的「纸」，与其它模块的卡片语言一致 */
+.bench {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  overflow: hidden;
+}
+
+.bench-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  height: 100%;
   overflow: hidden;
-  /* 面板可见时，内容区右移避让，避免重叠 */
-  transition: padding-right 0.3s ease;
 }
 
-.tw-workbench.panel-visible {
-  padding-right: 380px;
-}
-
-/* 任务标题栏 */
-.wb-header {
-  padding: 16px 20px;
+/* ===== 工单条 ===== */
+.bench-head {
+  flex: none;
+  padding: 14px 20px 12px;
   border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
 }
 
-.wb-title-area {
+.bench-head-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-/* 导出区：靠右对齐，不与标题区左侧内容争抢空间 */
-.wb-export-group {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
   min-width: 0;
-  flex-shrink: 0;
 }
 
-/* 导出结果提示：单行截断，完整路径通过 title 悬浮查看 */
-.wb-export-msg {
-  max-width: 320px;
+.bench-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+  flex: none;
+}
+
+.bench-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  margin: 0;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-sm);
-  color: var(--ok);
+  min-width: 0;
+  max-width: 46%;
 }
 
-.wb-export-msg.is-error {
-  color: var(--error);
+.bench-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-width: 0;
 }
 
-/* 导出 PDF 按钮 */
-.wb-export-btn {
-  padding: 5px 14px;
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: border-color 0.2s, color 0.2s;
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
-.wb-export-btn:hover:not(:disabled) {
-  border-color: var(--accent);
+.badge.ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  background: var(--ok-soft);
+}
+
+.badge.live {
   color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.35);
+  background: var(--accent-soft);
 }
 
-.wb-export-btn:disabled {
-  opacity: 0.55;
+/* 状态章里塞的是 Agent 当前动作，长文案要截断 */
+.bench-live {
+  display: inline-block;
+  max-width: 210px;
+  line-height: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bench-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.chip:hover:not(:disabled) {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.chip.accent {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chip:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
-.wb-title {
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  color: var(--text);
+/* 工单说明：两行截断 */
+.bench-desc-wrap {
+  margin-top: 7px;
+}
+
+.bench-desc {
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-3);
   margin: 0;
-  line-height: 1.3;
-}
-
-.wb-status {
-  font-size: var(--fs-sm);
-  padding: 2px 8px;
-  border-radius: var(--radius-lg);
-  background: rgba(34, 197, 94, 0.15);
-  color: var(--ok);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-/* 任务描述容器：包裹描述文本与「展开/收起」按钮 */
-.wb-desc-wrap {
-  margin: 6px 0 0;
-}
-
-.wb-desc {
-  font-size: var(--fs-base);
-  color: var(--text-2);
-  margin: 0;
-  line-height: 1.5;
-  /* 保留用户在 TaskCreator 中输入的换行符 */
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-/* 折叠态：使用 -webkit-line-clamp 限制为 2 行，超出部分以省略号收尾 */
-.wb-desc-collapsed {
+.bench-desc.collapsed {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
 
-/* 「展开/收起」按钮：低调蓝色文字按钮，避免抢眼 */
-.wb-desc-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
-  padding: 2px 8px;
-  border: none;
+/* 「展开/收起」按钮：mono 小字，低调 */
+.bench-desc-toggle {
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: var(--fs-sm);
-  line-height: 1.4;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: opacity 0.15s;
+  transition: opacity 0.12s;
 }
 
-.wb-desc-toggle:hover {
-  opacity: 0.75;
-}
-
-.wb-desc-toggle-icon {
-  font-size: var(--fs-xs);
-  line-height: 1;
-}
-
-/* State 面板 */
-.wb-state-panel {
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
-  flex-shrink: 0;
-}
-
-.wb-panel-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 20px;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-base);
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.wb-panel-toggle:hover {
-  background: rgba(0, 0, 0, 0.03);
-}
-
-.wb-toggle-icon {
-  font-size: var(--fs-xs);
-  color: var(--text-2);
-}
-
-.wb-current-phase {
-  margin-left: auto;
-  font-size: var(--fs-sm);
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.wb-state-body {
-  padding: 0 20px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.wb-state-group {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  font-size: var(--fs-sm);
-}
-
-.wb-state-label {
-  font-weight: 600;
-  white-space: nowrap;
-  padding-top: 2px;
-}
-
-.wb-state-label.completed {
-  color: var(--ok);
-}
-
-.wb-state-label.current {
-  color: var(--accent);
-}
-
-.wb-state-label.pending {
-  color: var(--text-2);
-}
-
-.wb-state-items {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.wb-state-tag {
-  padding: 2px 8px;
-  border-radius: var(--radius-lg);
-  font-size: var(--fs-sm);
-}
-
-.wb-state-tag.completed {
-  background: rgba(34, 197, 94, 0.1);
-  color: var(--ok);
-}
-
-.wb-state-tag.current {
-  background: rgba(59, 130, 246, 0.12);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.wb-state-tag.pending {
-  background: rgba(107, 114, 128, 0.1);
-  color: var(--text-2);
-}
-
-.wb-state-summary {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  padding: 6px 10px;
-  background: rgba(0, 0, 0, 0.03);
-  border-radius: var(--radius-md);
-  line-height: 1.5;
-}
-
-.wb-summary-label {
-  font-weight: 600;
-}
-
-/* 帧渲染区 */
-.wb-frame-area {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* 标题栏内嵌加载提示 */
-.wb-loading-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  padding: 4px 10px;
-  border-radius: var(--radius-lg);
-  background: rgba(59, 130, 246, 0.1);
-  color: var(--accent);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-
-.wb-loading-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: wb-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes wb-pulse {
-  0%, 100% { opacity: 0.3; transform: scale(0.8); }
-  50% { opacity: 1; transform: scale(1.2); }
-}
-
-.wb-loading-inline .wb-loading-text {
-  white-space: nowrap;
-}
-
-/* 错误提示 */
-.wb-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  border-radius: var(--radius-md);
-  color: var(--danger);
-  font-size: var(--fs-base);
-}
-
-.wb-error button {
-  border: none;
-  background: transparent;
-  color: var(--danger);
-  font-size: var(--fs-lg);
-  cursor: pointer;
-  padding: 0 4px;
-}
-
-/* 空态 */
-.wb-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-2);
-  font-size: var(--fs-md);
-  gap: 4px;
-}
-
-.wb-empty-hint {
-  font-size: var(--fs-sm);
+.bench-desc-toggle:hover {
   opacity: 0.7;
 }
 
-/* 生成中（新建任务后 Agent 正在生成第一帧） */
-.wb-generating {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
+.bench-export-msg {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: var(--ok);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.wb-gen-spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid rgba(59, 130, 246, 0.2);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: wb-gen-spin 0.8s linear infinite;
+.bench-export-msg.is-error {
+  color: var(--danger);
 }
 
-@keyframes wb-gen-spin {
-  to { transform: rotate(360deg); }
-}
-
-.wb-gen-text {
-  font-size: var(--fs-md);
-  font-weight: 600;
-  color: var(--text);
-  margin: 0;
-}
-
-.wb-gen-subtext {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  margin: 0;
-}
-
-/* 帧容器 */
-.wb-frame-wrapper {
-  max-width: 960px;
-  margin: 0 auto;
-  width: 100%;
-}
-
-/* 翻页栏 */
-.wb-pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 20px;
-  border-top: 1px solid var(--border);
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  flex-shrink: 0;
-}
-
-.wb-pager-btn {
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.wb-pager-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.wb-pager-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.wb-pager-info {
-  /* 作为帧导航浮层的定位上下文 */
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.wb-pager-latest {
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--accent);
-  background: transparent;
-  color: var(--accent);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-/* ===== 帧导航菜单（点击翻页栏中间区域，快速跳转到任意帧） ===== */
-
-/* 触发器按钮：包裹"第 X / Y 帧"文本与展开箭头 */
-.wb-frame-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
-.wb-frame-trigger:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.wb-frame-trigger:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* 展开箭头：菜单打开时旋转 180° */
-.wb-frame-trigger-arrow {
-  font-size: var(--fs-xs);
-  transition: transform 0.2s ease;
-}
-
-.wb-frame-trigger-arrow.open {
-  transform: rotate(180deg);
-}
-
-/* 帧导航浮层：相对 .wb-pager-info 定位，向上展开（避免被翻页栏裁切） */
-.wb-frame-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
-  min-width: 280px;
-  max-width: 420px;
-  max-height: 360px;
-  display: flex;
-  flex-direction: column;
-  /* 使用 --modal-bg 保证两主题下均不透明，避免底层帧文字透出 */
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
-  z-index: var(--z-popover);
+/* ===== 工序卡 ===== */
+.proc {
+  flex: none;
+  margin: 10px 20px 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
   overflow: hidden;
 }
 
-.wb-frame-menu-header {
-  padding: 8px 12px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-2);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
-  flex-shrink: 0;
-}
-
-.wb-frame-menu-list {
-  overflow-y: auto;
-  padding: 4px 0;
-}
-
-/* 帧菜单项：序号 + 图标 + 标题 + 重构标记 + 当前标记 */
-.wb-frame-menu-item {
+.proc-head {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 8px 12px;
-  border: none;
+  padding: 7px 10px;
+  border: 0;
   background: transparent;
-  color: var(--text);
-  font-size: var(--fs-sm);
-  text-align: left;
+  font-family: inherit;
   cursor: pointer;
+  text-align: left;
   transition: background 0.12s;
 }
 
-.wb-frame-menu-item:hover:not(:disabled):not(.active) {
-  background: rgba(0, 0, 0, 0.04);
+.proc-head:hover {
+  background: var(--hover);
 }
 
-.wb-frame-menu-item.active {
-  background: rgba(59, 130, 246, 0.1);
-  color: var(--accent);
-  font-weight: 600;
+.proc-caret {
+  color: var(--text-3);
+  flex: none;
+  transition: transform 0.12s;
 }
 
-.wb-frame-menu-item:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.proc-caret.open {
+  transform: rotate(0deg);
 }
 
-/* 帧序号圆形徽标 */
-.wb-frame-menu-index {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.06);
+.proc-caret:not(.open) {
+  transform: rotate(-90deg);
+}
+
+.proc-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  flex: none;
+}
+
+.proc-phase {
+  font-size: 11px;
   color: var(--text-2);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.wb-frame-menu-item.active .wb-frame-menu-index {
-  background: var(--accent);
-  color: #fff;
-}
-
-.wb-frame-menu-icon {
-  flex-shrink: 0;
-  font-size: var(--fs-md);
-}
-
-.wb-frame-menu-title {
-  flex: 1;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.proc-phase b {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.proc-ratio {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  flex: none;
+}
+
+.proc-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 0 10px 9px;
+}
+
+.pgroup {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pkey {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  flex: none;
+}
+
+.pchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  font-size: 10.5px;
+  color: var(--text-2);
   white-space: nowrap;
 }
 
-.wb-frame-menu-rebuilt {
-  flex-shrink: 0;
-  font-size: var(--fs-sm);
+/* 已完成：划掉（印刷式笔迹，不做实心） */
+.pchip.done {
+  color: var(--text-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
 }
 
-.wb-frame-menu-current {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: var(--radius-md);
-  background: var(--accent);
-  color: #fff;
-  font-size: var(--fs-xs);
-  font-weight: 600;
+.pchip.todo {
+  border-style: dashed;
+  background: transparent;
 }
 
-/* 浮层淡入淡出动画（保留 translateX(-50%) 居中定位，叠加 translateY 位移） */
-.wb-frame-menu-fade-enter-active,
-.wb-frame-menu-fade-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+.proc-summary {
+  flex-basis: 100%;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+  padding-top: 2px;
 }
 
-.wb-frame-menu-fade-enter-from,
-.wb-frame-menu-fade-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(6px);
+.proc-summary b {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  font-weight: 500;
+  color: var(--text-3);
+  margin-right: 4px;
 }
 
-/* 指令输入栏 */
-.wb-command-bar {
-  display: flex;
-  gap: 8px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--border);
-  background: var(--panel);
-  flex-shrink: 0;
-}
-
-.wb-command-input {
+/* ===== 图纸区 ===== */
+.bench-body {
   flex: 1;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 12px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/**
+ * 图纸禁止被压扁
+ *
+ * FrameRenderer 根节点自带 overflow: hidden，按 flex 规范，这类 flex item 的
+ * 自动最小尺寸为 0 —— 不写 flex: none 时它会被压到容器高度，图纸内部内容
+ * 直接被裁掉，且因为没撑出高度，.bench-body 也不会出现滚动条。
+ */
+.bench-body :deep(.sheet) {
+  flex: none;
+}
+
+/* 错误条同理：不允许被压缩 */
+.bench-error {
+  flex: none;
+}
+
+.bench-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+/* ===== 生成中 / 空态 ===== */
+.generating {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 30px;
+  text-align: center;
+}
+
+.gen-face {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+}
+
+.gen-spin {
+  display: inline-block;
+  animation: gen-spin 1.6s linear infinite;
+}
+
+@keyframes gen-spin {
+  to { transform: rotate(360deg); }
+}
+
+.gen-title {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.gen-hint {
+  font-size: 11.5px;
+  color: var(--text-3);
+  max-width: 380px;
+  line-height: 1.7;
+}
+
+.gen-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.gen-steps b {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+/* ===== 页码条 ===== */
+.reel {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.reel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
-  color: var(--text);
-  font-size: var(--fs-base);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text-2);
   font-family: inherit;
-  resize: none;
-  transition: border-color 0.15s;
-  max-height: 120px;
-}
-
-.wb-command-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
-}
-
-.wb-send-btn {
-  padding: 10px 20px;
-  border-radius: var(--radius-md);
-  border: none;
-  background: var(--accent);
-  color: #fff;
-  font-size: var(--fs-base);
+  font-size: 11px;
   cursor: pointer;
-  transition: filter 0.15s;
+  white-space: nowrap;
+  flex: none;
+  transition: border-color 0.12s, color 0.12s;
 }
 
-.wb-send-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
+.reel-btn:hover:not(:disabled) {
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
-.wb-send-btn:disabled {
+.reel-btn:disabled {
+  color: var(--text-3);
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* 页码刻度：一格一页，当前页浅底强调，重构页虚线 */
+.reel-track {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.reel-tick {
+  height: 18px;
+  min-width: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  flex: none;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.reel-tick:hover:not(:disabled) {
+  border-color: var(--text-3);
+  color: var(--text-2);
+}
+
+.reel-tick.is-current {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.reel-tick.is-rebuilt {
+  border-style: dashed;
+}
+
+.reel-tick:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* 任务完成后的指令栏样式 */
-.wb-command-disabled {
-  opacity: 0.6;
+.reel-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  flex: none;
 }
 
-/* ── Agent 实时工作流面板（从右侧滑出） ── */
+.reel-label b {
+  color: var(--text-2);
+  font-weight: 500;
+}
 
-.wb-progress-panel {
-  position: fixed;
-  top: 60px;
-  right: 20px;
-  width: 360px;
-  max-height: 70vh;
-  /* 确保完全不透明，避免与帧内容重叠时透出底层内容 */
-  background: var(--panel);
-  /* 双重保障：即使 --card-bg 未定义或半透明，也用 solid 覆盖 */
-  background-color: #ffffff;
+/* ===== 指令行 ===== */
+.cmdbar {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 20px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.cmd-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  max-height: 96px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
-  z-index: var(--z-popover);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+  transition: border-color 0.12s;
+}
+
+.cmd-input::placeholder {
+  color: var(--text-3);
+}
+
+.cmd-input:focus {
+  border-color: var(--text-3);
+}
+
+.cmd-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cmd-hint {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  padding-bottom: 9px;
+  white-space: nowrap;
+}
+
+/* 本屏唯一的实心强调 */
+.cmd-send {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+.cmd-send:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.cmd-send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ===== 作业日志（挤压主区） ===== */
+.log-panel {
+  flex: none;
+  width: 320px;
+  border-left: 1px solid var(--border);
+  background: var(--panel-2);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-/* 面板头部 */
-.wb-progress-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary, rgba(0, 0, 0, 0.02));
-  flex-shrink: 0;
-}
-
-.wb-progress-title {
+.log-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  color: var(--text);
+  padding: 11px 12px 9px;
+  border-bottom: 1px solid var(--border);
 }
 
-.wb-progress-icon {
-  font-size: var(--fs-lg);
-  display: inline-block;
+.log-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  flex: none;
 }
 
-.wb-progress-icon.working {
-  animation: wb-spin 1.5s linear infinite;
-}
-
-@keyframes wb-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.wb-progress-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--fs-sm);
-}
-
-.wb-progress-round {
-  color: var(--accent);
-  font-weight: 500;
-  padding: 2px 8px;
-  background: rgba(59, 130, 246, 0.1);
-  border-radius: var(--radius-lg);
-}
-
-/* LLM 推理中徽标：紫色系与轮次/耗时区分，闪烁动画传达"正在思考" */
-.wb-progress-llm {
-  color: #a855f7;
-  font-weight: 500;
-  font-size: var(--fs-sm);
-  padding: 2px 8px;
-  background: rgba(168, 85, 247, 0.12);
-  border-radius: var(--radius-lg);
-  animation: wb-llm-pulse 2s ease-in-out infinite;
-}
-
-@keyframes wb-llm-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
-}
-
-/* 任务总耗时：弱化色，只做参考信息 */
-.wb-progress-elapsed {
-  color: var(--text-2);
-  font-size: var(--fs-sm);
+.log-round {
+  font-family: var(--mono);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
-}
-
-.wb-progress-done {
-  color: var(--ok);
-  font-weight: 500;
-}
-
-.wb-progress-close {
-  border: none;
-  background: transparent;
   color: var(--text-2);
-  font-size: var(--fs-xl);
-  cursor: pointer;
-  padding: 0 4px;
-  line-height: 1;
+  flex: none;
 }
 
-.wb-progress-close:hover {
-  color: var(--text);
-}
-
-/* 进度时间线 */
-.wb-progress-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 0;
-}
-
-.wb-progress-entry {
-  padding: 4px 16px;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text);
-  animation: wb-fade-in 0.2s ease;
-}
-
-@keyframes wb-fade-in {
-  from { opacity: 0; transform: translateX(8px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-.wb-entry-bullet {
-  display: inline-block;
-  width: 16px;
-  text-align: center;
-  margin-right: 4px;
-  font-size: var(--fs-sm);
-}
-
-/* 轮次开始 */
-.wb-entry-round {
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  padding: 6px 0 2px;
-  border-top: 1px dashed var(--border);
-  margin-top: 4px;
-}
-
-.wb-entry-round:first-child {
-  border-top: none;
-  margin-top: 0;
-}
-
-/* 工具调用 */
-.wb-entry-tool {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 3px 0;
-}
-
-.wb-entry-bullet.calling {
-  color: var(--accent);
-  animation: wb-pulse 1s ease-in-out infinite;
-}
-
-.wb-entry-tool-name {
-  font-weight: 600;
-  color: var(--accent);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.wb-entry-tool-args {
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 200px;
-}
-
-/* 工具调用已执行时长（tool_progress 心跳就地刷新） */
-.wb-entry-tool-elapsed {
-  color: var(--text-2);
-  font-size: var(--fs-xs);
-  font-variant-numeric: tabular-nums;
+.log-state {
   margin-left: auto;
-  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* 工具结果 */
-.wb-entry-result {
+/* 状态灯：工作中呼吸，结束后转灰常亮 */
+.log-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--accent);
+  flex: none;
+  animation: log-pulse 1.4s ease-in-out infinite;
+}
+
+.log-dot.idle {
+  background: var(--text-3);
+  animation: none;
+}
+
+@keyframes log-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.log-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 12px 16px;
   display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 2px 0 2px 20px;
-  font-size: var(--fs-sm);
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* 一条日志 */
+.entry {
+  display: flex;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--text-2);
 }
 
-.wb-entry-result.success .wb-entry-bullet {
-  color: var(--ok);
+.entry-time {
+  flex: none;
+  width: 34px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  padding-top: 2px;
 }
 
-.wb-entry-result.error .wb-entry-bullet {
-  color: var(--danger);
+.entry-body {
+  min-width: 0;
+  flex: 1;
 }
 
-.wb-entry-result-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  max-height: 36px;
-}
-
-/* 帧生成 */
-.wb-entry-frame {
+/* 轮次分隔 */
+.entry-round {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 0;
-  font-weight: 600;
-  color: var(--ok);
+  padding: 3px 0;
+  border-top: 1px dashed var(--border);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
 }
 
-.wb-entry-bullet.frame {
-  font-size: var(--fs-md);
+.entry-round:first-child {
+  border-top: 0;
+  padding-top: 0;
 }
 
-/* 完成 */
-.wb-entry-finished {
+.entry-tool {
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 8px 0;
-  font-weight: 600;
-  border-top: 1px solid var(--border);
-  margin-top: 4px;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 
-.wb-entry-finished.success {
+.entry-tool b {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.entry-args {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-3);
+  word-break: break-all;
+}
+
+.entry-result {
+  font-size: 10.5px;
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+/* 结果前加符号，成功绿、失败红 */
+.entry-result.ok::before {
+  content: '✓ ';
   color: var(--ok);
 }
 
-.wb-entry-finished.error {
+.entry-result.err::before {
+  content: '✗ ';
   color: var(--danger);
 }
 
-/* 滑出动画 */
-.wb-progress-slide-enter-active,
-.wb-progress-slide-leave-active {
-  transition: transform 0.3s ease, opacity 0.3s ease;
+.entry-frame {
+  font-size: 10.5px;
+  color: var(--text-2);
+  padding: 4px 6px;
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  word-break: break-word;
 }
 
-.wb-progress-slide-enter-from,
-.wb-progress-slide-leave-to {
-  transform: translateX(400px);
+.entry-frame b {
+  font-family: var(--mono);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.entry-elapsed {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  margin-left: auto;
+  flex: none;
+}
+
+/* 滑入滑出（宽度已被 flex 占位，这里只做位移淡入） */
+.log-slide-enter-active,
+.log-slide-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.log-slide-enter-from,
+.log-slide-leave-to {
   opacity: 0;
+  transform: translateX(16px);
 }
 
-/* ===== 任务完成确认弹窗（Teleport 到 body） ===== */
-.wb-confirm-overlay {
+/* 窄窗口：日志栏变窄；再窄则浮在主区上方（保留功能，但不再挤压图纸） */
+@media (max-width: 1120px) {
+  .log-panel {
+    width: 280px;
+  }
+}
+
+@media (max-width: 980px) {
+  /* 空间紧张时让位给输入框，页码条已经能说明「第几页」 */
+  .cmd-hint {
+    display: none;
+  }
+
+  .bench-head {
+    padding: 12px 14px 10px;
+  }
+
+  .proc {
+    margin: 10px 14px 0;
+  }
+
+  .bench-body {
+    padding: 10px 14px 16px;
+  }
+
+  .reel {
+    padding: 7px 14px;
+  }
+
+  .cmdbar {
+    padding: 8px 14px 10px;
+  }
+
+  /* 空间不够时改为浮层，避免把图纸挤成一条 */
+  .log-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 300px;
+    z-index: var(--z-dropdown);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+  }
+
+  .bench-title {
+    max-width: 100%;
+  }
+}
+
+/* ===== 完成确认弹窗（Teleport 到 body） ===== */
+.bench-confirm-overlay {
   position: fixed;
   inset: 0;
-  /* 提高不透明度至 0.55，避免底层帧文字透出 */
   background: rgba(0, 0, 0, 0.55);
-  /* 模糊底层内容，进一步遮蔽文字（Electron Chromium 支持） */
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
   display: flex;
@@ -1937,56 +1937,58 @@ onBeforeUnmount(() => {
   z-index: var(--z-modal);
 }
 
-.wb-confirm-dialog {
-  /* 使用 --modal-bg（两主题下均不透明：暗色 #17191c / 亮色 #ffffff），
-     避免 --card-bg（半透明 rgba 0.02/0.03）导致底层帧文字透出 */
+.bench-confirm-dialog {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 24px;
+  border-radius: var(--r-md);
+  padding: 20px;
   min-width: 320px;
   max-width: 420px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+  box-shadow: var(--shadow-modal);
 }
 
-.wb-confirm-message {
-  font-size: var(--fs-md);
-  line-height: 1.6;
+.bench-confirm-message {
+  font-size: 12.5px;
+  line-height: 1.7;
   color: var(--text);
-  margin: 0 0 20px;
+  margin: 0 0 18px;
 }
 
-.wb-confirm-actions {
+.bench-confirm-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
 }
 
-.wb-confirm-btn {
-  padding: 8px 18px;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-base);
+.bench-confirm-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
 
-.wb-confirm-btn.cancel {
+.bench-confirm-btn.cancel {
   border: 1px solid var(--border);
-  background: transparent;
+  background: var(--panel);
+  color: var(--text-2);
+}
+
+.bench-confirm-btn.cancel:hover {
+  border-color: var(--text-3);
   color: var(--text);
 }
 
-.wb-confirm-btn.cancel:hover {
-  background: rgba(0, 0, 0, 0.04);
-}
-
-.wb-confirm-btn.confirm {
-  border: none;
-  background: var(--ok);
+.bench-confirm-btn.confirm {
+  border: 1px solid var(--accent);
+  background: var(--accent);
   color: #fff;
 }
 
-.wb-confirm-btn.confirm:hover {
-  filter: brightness(1.1);
+.bench-confirm-btn.confirm:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 </style>

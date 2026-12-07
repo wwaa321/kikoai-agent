@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { useHeartbeatStore } from './HeartbeatStore';
 import type { HeartbeatRule, HeartbeatLog, MentalModel, HeartbeatTemplate } from './types';
 import { useModalA11y } from '../../composables/useModalA11y';
@@ -316,26 +316,17 @@ const heartbeatRateText = computed(() => {
   return v >= 1 ? v.toFixed(1) : v.toFixed(2);
 });
 
-/** 当前活跃规则名称 */
-const activeRuleName = computed(() => {
-  if (store.state.activeRuleId) {
-    const rule = store.rules.find(r => r.id === store.state.activeRuleId);
-    return rule?.name || '-';
-  }
-  // 显示第一个启用的规则
-  return store.enabledRules.length > 0 ? store.enabledRules[0].name : '-';
-});
-
-/** 当前活跃规则模型 */
+/** 当前活跃规则模型（监护条 MODEL 打印块；无启用规则时明确显示未配置） */
 const activeRuleModel = computed(() => {
   const rule = store.enabledRules.length > 0 ? store.enabledRules[0] : null;
-  return rule?.modelConfig?.model || 'default';
+  if (!rule) return '—';
+  return rule.modelConfig?.model || 'default';
 });
 
-/** 当前活跃规则模式（纯文字，图标由模板 svg 呈现） */
-const activeRuleMode = computed(() => {
-  const rule = store.enabledRules.length > 0 ? store.enabledRules[0] : null;
-  return rule?.execMode === 'stationed' ? '驻守' : '外出';
+/** 模型来源说明（系统默认 / 独立模型 / 未配置） */
+const activeRuleModelHint = computed(() => {
+  if (activeRuleModel.value === '—') return '未配置';
+  return activeRuleModel.value === 'default' ? '系统默认' : '独立模型';
 });
 
 /** 根据筛选条件过滤日志（本地二次过滤，主要依赖服务端筛选） */
@@ -397,10 +388,389 @@ function formatDuration(ms: number): string {
 
 function formatInterval(ms: number): string {
   const min = Math.floor(ms / 60000);
-  if (min < 60) return `${min}分钟`;
+  if (min < 60) return `${min} 分钟`;
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}小时`;
-  return `${Math.floor(hr / 24)}天`;
+  if (hr < 24) return `${hr} 小时`;
+  return `${Math.floor(hr / 24)} 天`;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   监护仪视图派生数据（不改数据契约，只把真实字段换算成图形）
+   - 24h 节拍轨：interval / quietHours / maxDailyTriggers → 节拍点与安静带
+   - 方格纸波形：store.wavePoints（0~1 活跃度）→ SVG 折线
+   - 记录纸卷：logs 按天分段
+   - NEXT 倒计时：nextHeartbeatAt 与当前时刻的差值（1s 心跳刷新）
+   ══════════════════════════════════════════════════════════════ */
+
+/** 当前执行模式下会被调度的启用规则（与「心率」聚合口径一致） */
+const activeRhythms = computed(() =>
+  store.enabledRules.filter(r => r.execMode === store.state.globalExecMode)
+);
+
+/** 一条规则都没有：监护条与页头数据归零（原型空态） */
+const noRules = computed(() => store.rules.length === 0);
+
+/** 相位刻度（四态是真实枚举） */
+const PHASES = [
+  { key: 'sleeping', label: '休眠', title: '休眠：等待下一次触发' },
+  { key: 'thinking', label: '思考', title: '思考：模型推理中' },
+  { key: 'acting', label: '执行', title: '执行：调用工具中' },
+  { key: 'resting', label: '休息', title: '休息：本次执行收尾' },
+] as const;
+
+/** 分钟 → 24h 轨道百分比（1440 分钟为满宽） */
+function minToPct(minutes: number): number {
+  return (minutes / 1440) * 100;
+}
+
+/** 'HH:MM' → 当日分钟数 */
+function timeToMin(text: string): number {
+  const [h, m] = String(text).split(':');
+  return (Number(h) || 0) * 60 + (Number(m) || 0);
+}
+
+/** 分钟数 → 'HH:MM'（节拍点悬停提示用） */
+function minToClock(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** 24h 节拍轨几何（纯计算结果，模板只负责摆放） */
+interface RailGeometry {
+  /** 安静带：跨夜时拆成两段（00:00–结束 / 开始–24:00） */
+  quietBands: { left: number; width: number }[];
+  /** 安静时段文案（挂在活跃窗口中央，避免压在两段安静带上） */
+  quietLabel: { left: number; text: string } | null;
+  /** 节拍点：落在每格中点，读起来像一次「跳动」 */
+  ticks: { left: number; title: string }[];
+  /** 活跃窗口内可容纳的节拍数（已受日上限约束） */
+  beatCount: number;
+}
+
+const EMPTY_RAIL: RailGeometry = { quietBands: [], quietLabel: null, ticks: [], beatCount: 0 };
+
+/**
+ * 把一条规则的触发条件换算成节拍轨几何。
+ * 节拍数 = 活跃窗口可容纳的间隔数，再受 maxDailyTriggers 约束（与调度器口径一致）。
+ */
+function buildRail(rule: HeartbeatRule): RailGeometry {
+  // 间隔按分钟计，异常值（0/负数）兜底成 10 分钟，避免除零
+  const intervalMin = Math.max(rule.trigger.interval / 60000, 1);
+  const maxDaily = rule.trigger.maxDailyTriggers || 0;
+  let activeStart = 0;
+  let activeEnd = 1440;
+  const quietBands: { left: number; width: number }[] = [];
+  let quietLabel: { left: number; text: string } | null = null;
+
+  const quiet = rule.trigger.quietHours;
+  if (quiet && quiet.start && quiet.end && quiet.start !== quiet.end) {
+    const qStart = timeToMin(quiet.start);
+    const qEnd = timeToMin(quiet.end);
+    if (qEnd > qStart) {
+      // 同日安静带：活跃窗口从安静结束到 24:00 之前
+      quietBands.push({ left: minToPct(qStart), width: minToPct(qEnd - qStart) });
+      activeStart = qEnd;
+    } else {
+      // 跨夜安静带：拆成 00:00–qEnd 与 qStart–24:00 两段
+      quietBands.push({ left: minToPct(0), width: minToPct(qEnd) });
+      quietBands.push({ left: minToPct(qStart), width: minToPct(1440 - qStart) });
+      activeStart = qEnd;
+      activeEnd = qStart;
+    }
+    quietLabel = {
+      left: minToPct((activeStart + activeEnd) / 2),
+      text: `安静 ${quiet.start}–${quiet.end}`,
+    };
+  }
+
+  let beatCount = Math.floor((activeEnd - activeStart) / intervalMin);
+  if (maxDaily > 0) beatCount = Math.min(beatCount, maxDaily);
+  beatCount = Math.max(0, Math.min(beatCount, 40));
+
+  const step = (activeEnd - activeStart) / Math.max(beatCount, 1);
+  const ticks: { left: number; title: string }[] = [];
+  for (let i = 0; i < beatCount; i++) {
+    const minute = activeStart + step * i + step / 2;
+    ticks.push({ left: minToPct(minute), title: `预计 ${minToClock(minute)} 触发` });
+  }
+
+  return { quietBands, quietLabel, ticks, beatCount };
+}
+
+/** 规则 id → 节拍轨几何（概览与规则页共用同一份计算） */
+const railMap = computed<Record<string, RailGeometry>>(() => {
+  const map: Record<string, RailGeometry> = {};
+  for (const rule of store.rules) map[rule.id] = buildRail(rule);
+  return map;
+});
+
+/** 取某条规则的节拍轨（规则未加载完时给空几何，模板无需判空） */
+function railOf(rule: HeartbeatRule): RailGeometry {
+  return railMap.value[rule.id] || EMPTY_RAIL;
+}
+
+/** 监护条波形点（value 0~1 映射到基线 76 上方 46px 以内） */
+const mappedWave = computed<{ x: number; y: number }[]>(() => {
+  const pts = store.wavePoints;
+  if (pts.length < 2) return [];
+  const lastIndex = pts.length - 1;
+  return pts.map((p, i) => ({
+    x: (i / lastIndex) * 1000,
+    y: 76 - Math.max(0, Math.min(1, p.value)) * 46,
+  }));
+});
+
+/** 全段波形折线（方格纸上的历史走纸痕迹） */
+const wavePolyline = computed(() =>
+  mappedWave.value.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+);
+
+/** 尾部高亮折线（最近 12 个点，对应「当前笔尖」） */
+const waveLivePolyline = computed(() =>
+  mappedWave.value.slice(-12).map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
+);
+
+/** 笔尖横坐标（无波形时停在纸尾） */
+const penX = computed(() =>
+  mappedWave.value.length ? mappedWave.value[mappedWave.value.length - 1].x : 1000
+);
+
+/** 笔尖纵坐标（无波形时停在基线） */
+const penY = computed(() =>
+  mappedWave.value.length ? mappedWave.value[mappedWave.value.length - 1].y : 76
+);
+
+/** 当前时刻（1s 刷新，只服务 NEXT 倒计时文案） */
+const nowMs = ref(Date.now());
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 距下次触发的倒计时：'3分41秒后' / '即将触发' / '无排程' */
+const nextInText = computed(() => {
+  const next = store.state.nextHeartbeatAt;
+  if (!next) return '无排程';
+  const diff = new Date(next).getTime() - nowMs.value;
+  if (Number.isNaN(diff)) return '—';
+  if (diff <= 0) return '即将触发';
+  const total = Math.floor(diff / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h} 小时 ${m} 分后` : `${m} 分 ${s} 秒后`;
+});
+
+/** 距下次触发的剩余时长（mono 格式 '03:41'，超过 1 小时给 'hh:mm:ss'） */
+const nextRemain = computed(() => {
+  const next = store.state.nextHeartbeatAt;
+  if (!next) return '—';
+  const diff = new Date(next).getTime() - nowMs.value;
+  if (Number.isNaN(diff) || diff <= 0) return '—';
+  const total = Math.floor(diff / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+});
+
+/** 记录纸时刻栏：HH:MM:SS（日志行/思考流共用） */
+function formatClock(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '—';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** 卡片元信息：MM/DD HH:MM（上次触发 / 上次迭代） */
+function formatShort(dateStr: string | null | undefined): string {
+  if (!dateStr) return '未触发';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '未触发';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 概览/最近心跳专用：HH:MM（监护条的 NEXT 打印块也用） */
+function formatHM(dateStr: string | null): string {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '—';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 安静时段文案（未配置时明说，不用空白占位） */
+function quietRange(rule: HeartbeatRule): string {
+  const quiet = rule.trigger.quietHours;
+  return quiet ? `${quiet.start}–${quiet.end}` : '未设置';
+}
+
+/** 日志行的 token / 跳过说明（纸卷第二列右侧台账） */
+function logMetaText(log: HeartbeatLog): string {
+  if (log.tokenUsage) return `${log.tokenUsage.input} → ${log.tokenUsage.output} tok`;
+  if (log.status === 'skipped') return '跳过原因';
+  if (log.status === 'idle') return '未执行';
+  return '—';
+}
+
+/** 页签定义（顺序即导航顺序） */
+const TABS = [
+  { key: 'overview', label: '概览' },
+  { key: 'rules', label: '规则' },
+  { key: 'logs', label: '日志' },
+  { key: 'mental', label: '心智' },
+] as const;
+
+/** 自我画像四维（key 与 MentalModel 字段一一对应） */
+const PORTRAIT_DIMS = [
+  { key: 'strengths', label: '擅长' },
+  { key: 'weaknesses', label: '不擅长' },
+  { key: 'userPreferences', label: '用户偏好' },
+  { key: 'behaviorPatterns', label: '行为模式' },
+] as const;
+
+/** 行为准则三维 */
+const GUIDELINE_DIMS = [
+  { key: 'shouldDo', label: '应该做' },
+  { key: 'shouldNotDo', label: '不应该做' },
+  { key: 'caveats', label: '注意' },
+] as const;
+
+/** 心智模型某维度的条目（模型未加载时给空数组，模板无需判空） */
+function portraitItems(ruleId: string, key: keyof MentalModel['selfPortrait']): string[] {
+  return store.mentalModels[ruleId]?.selfPortrait[key] || [];
+}
+
+/** 行为准则某维度的条目 */
+function guidelineItems(ruleId: string, key: keyof MentalModel['behavioralGuidelines']): string[] {
+  return store.mentalModels[ruleId]?.behavioralGuidelines[key] || [];
+}
+
+/** 成长轨迹（版本脊按倒序展示由模板决定） */
+function growthOf(ruleId: string): MentalModel['growthLog'] {
+  return store.mentalModels[ruleId]?.growthLog || [];
+}
+
+/** 记录纸分段头：MM/DD 周X */
+function formatDayLabel(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '未知日期';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${week}`;
+}
+
+/** 判断日志是否属于今天（分段头 TODAY 标记） */
+function isTodayDate(dateStr: string): boolean {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear()
+    && d.getMonth() === now.getMonth()
+    && d.getDate() === now.getDate();
+}
+
+/** 状态符号（记录纸/最近心跳共用） */
+const LOG_MARK: Record<string, string> = { success: '✓', failed: '✕', skipped: '→', idle: '—' };
+/** 状态符号色（ok / fail / skip / idle） */
+const LOG_MARK_CLASS: Record<string, string> = {
+  success: 'ok', failed: 'fail', skipped: 'skip', idle: 'idle',
+};
+/** 状态中文名 */
+const LOG_STATUS_LABEL: Record<string, string> = {
+  success: '成功', failed: '失败', skipped: '跳过', idle: '空闲',
+};
+
+/** 一行摘要：优先思考内容；失败/跳过/空闲回落到原因，避免出现「无输出」这类空话 */
+function logSummary(log: HeartbeatLog): string {
+  if (log.status === 'skipped' || log.status === 'idle') {
+    return log.skipReason || (log.status === 'skipped' ? '本次跳过' : '空闲未执行');
+  }
+  const text = (log.thinking || '').replace(/\s+/g, ' ').trim();
+  if (text) return text;
+  return log.skipReason || (log.status === 'failed' ? '本次执行失败' : '无输出');
+}
+
+/** 记录纸按天分段（保持日志原有倒序，不重新排序） */
+interface LogDayGroup {
+  key: string;
+  label: string;
+  today: boolean;
+  logs: HeartbeatLog[];
+}
+
+const logDayGroups = computed<LogDayGroup[]>(() => {
+  const groups: LogDayGroup[] = [];
+  const index: Record<string, LogDayGroup> = {};
+  for (const log of filteredLogs.value) {
+    const d = new Date(log.createdAt);
+    const key = Number.isNaN(d.getTime())
+      ? 'unknown'
+      : `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    if (!index[key]) {
+      index[key] = {
+        key,
+        label: Number.isNaN(d.getTime()) ? '未知日期' : formatDayLabel(log.createdAt),
+        today: isTodayDate(log.createdAt),
+        logs: [],
+      };
+      groups.push(index[key]);
+    }
+    index[key].logs.push(log);
+  }
+  return groups;
+});
+
+/** 当前筛选结果的状态构成（记录纸工具条右侧台账） */
+const logStatusCounts = computed(() => {
+  const counts = { success: 0, skipped: 0, failed: 0, idle: 0 };
+  for (const log of filteredLogs.value) {
+    if (log.status in counts) counts[log.status]++;
+  }
+  return counts;
+});
+
+/** 最近心跳（概览右栏取最近 6 条） */
+const recentBeats = computed(() => store.logs.slice(0, 6));
+
+/** 思考流展示序：最新在上（store 里是最旧在前） */
+const streamRows = computed(() => store.thoughtStream.slice(-20).reverse());
+
+/** 思考流 role 文案（type → 中文标签） */
+const STREAM_ROLE: Record<string, { label: string; cls: string }> = {
+  thinking: { label: '思考', cls: 'think' },
+  tool_call: { label: '工具', cls: 'tool' },
+  tool_result: { label: '结果', cls: 'result' },
+  content: { label: '输出', cls: 'content' },
+  reflect: { label: '反思', cls: 'reflect' },
+  error: { label: '错误', cls: 'error' },
+};
+
+/** 思考流时间戳（ms 数值 → HH:MM:SS） */
+function formatStreamTime(ts: number): string {
+  return formatClock(new Date(ts).toISOString());
+}
+
+/** 心智详情弹窗对应的规则（用于画像容量等配置项） */
+const mentalDetailRule = computed(() =>
+  store.rules.find(r => r.id === mentalDetailRuleId.value) || null
+);
+
+/** 已启用心智单元的规则（心智页列表） */
+const mentalRules = computed(() => store.rules.filter(r => r.mentalUnit.enabled));
+
+/** 规则卡脚注：上次触发 · 心智状态 · 反馈是否已填 */
+function ruleFootNote(rule: HeartbeatRule): string {
+  const parts: string[] = [`上次 ${formatShort(rule.lastTriggeredAt)}`];
+  if (rule.mentalUnit.enabled) {
+    parts.push(`心智 v${store.mentalModels[rule.id]?.version ?? 0}`);
+    parts.push(`每 ${rule.mentalUnit.iterationInterval} 次迭代`);
+  } else {
+    parts.push('心智未启用');
+  }
+  if (rule.feedbackText) parts.push('反馈已填');
+  return parts.join(' · ');
 }
 
 // ── 模板预填充 ──
@@ -633,6 +1003,13 @@ async function triggerMentalIteration(ruleId: string) {
 }
 
 // ── 生命周期 ──
+/** 标签内容滚动容器（切页签时回到顶部，避免沿用上一页的滚动位置） */
+const bodyRef = ref<HTMLElement | null>(null);
+
+watch(activeTab, () => {
+  bodyRef.value?.scrollTo({ top: 0 });
+});
+
 onMounted(async () => {
   await Promise.all([
     store.loadState(),
@@ -645,550 +1022,656 @@ onMounted(async () => {
       .filter(r => r.mentalUnit.enabled)
       .map(r => store.loadMentalModel(r.id))
   );
+  // NEXT 倒计时每秒刷新（只驱动文案，不触发请求）
+  nowTimer = setInterval(() => {
+    nowMs.value = Date.now();
+  }, 1000);
   // IPC 监听器已在 App.vue 层级注册，无需在此处重复注册
   // 切换页面时组件销毁，但监听器持续运行，切回时 loadState 同步最新状态
+});
+
+onUnmounted(() => {
+  // 组件销毁必须清掉秒级定时器，否则切走后仍在空转
+  if (nowTimer) {
+    clearInterval(nowTimer);
+    nowTimer = null;
+  }
 });
 </script>
 
 <template>
-  <div class="heartbeat-view">
-    <!-- 页头（页头范式：brand-label + h2 竖排，右侧阶段胶囊/计数/模式 chip）：
-         标题 + 阶段胶囊 + 计数说明 + chip 操作 -->
-    <div class="heartbeat-header">
-      <div class="heartbeat-brand">
-        <span class="brand-label">AGENT HEARTBEAT</span>
-        <div class="title-row">
+  <div class="hb-view">
+    <!-- ═══════ 页头：阶段 + 今日次数 + 执行模式 + 全局启停 ═══════ -->
+    <header class="hb-header">
+      <div class="hb-head-main">
+        <span class="brand-label">Agent Heartbeat</span>
+        <div class="hb-title-row">
           <h2>心跳</h2>
-          <span class="state-pill" :style="{ color: phaseColor }"><i :style="{ background: phaseColor }"></i>{{ phaseLabel }}</span>
-          <span class="header-note">今日 {{ store.state.todayTriggerCount }} 次</span>
+          <span class="hb-state-pill"><i :style="{ background: phaseColor }"></i>{{ phaseLabel }}</span>
+          <span class="hb-head-meta">今日 <b>{{ store.state.todayTriggerCount }}</b> 次</span>
         </div>
+        <p class="page-sub">让 Agent 按预设节律自主行动：不用等对话，到点自己检查、执行，把任务做完。</p>
       </div>
-      <div class="header-right">
+      <div class="hb-head-actions">
+        <!-- 执行模式：驻守 / 外出（点击切换，图标随模式变化） -->
         <button
           class="chip"
           :class="store.state.globalExecMode === 'stationed' ? 'on-state' : 'mode-away'"
-          @click="store.setExecMode(store.state.globalExecMode === 'stationed' ? 'away' : 'stationed')"
           :title="store.state.globalExecMode === 'stationed' ? '切换到外出模式' : '切换到驻守模式'"
+          @click="store.setExecMode(store.state.globalExecMode === 'stationed' ? 'away' : 'stationed')"
         >
-          <!-- 驻守=房子图标 / 外出=月亮图标 -->
           <svg v-if="store.state.globalExecMode === 'stationed'" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5L12 3l9 7.5M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" stroke-linejoin="round"/><path d="M10 21v-6h4v6" stroke-linejoin="round"/></svg>
           <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z" stroke-linejoin="round"/></svg>
           {{ store.state.globalExecMode === 'stationed' ? '驻守' : '外出' }}
         </button>
+        <!-- 全局启停：复用全局 span.switch（规范 5.1 载体必须是 span） -->
         <button
-          class="chip"
-          :class="store.state.globallyEnabled ? 'on-state' : 'paused-state'"
+          type="button"
+          class="hb-run"
+          :aria-pressed="store.state.globallyEnabled"
           @click="store.toggleGlobal()"
         >
-          <!-- 运行=播放三角 / 暂停=双竖线 -->
-          <svg v-if="store.state.globallyEnabled" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
-          <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></svg>
-          {{ store.state.globallyEnabled ? '运行中' : '已暂停' }}
+          <span class="switch" :class="{ on: store.state.globallyEnabled }"></span>
+          <span class="hb-run-label">{{ store.state.globallyEnabled ? '运行中' : '已暂停' }}</span>
         </button>
       </div>
-    </div>
+    </header>
 
-    <!-- 标签页 -->
-    <div class="tab-bar">
+    <!-- ═══════ 页签 ═══════ -->
+    <nav class="hb-tabs" aria-label="心跳视图">
       <button
-        v-for="tab in (['overview', 'rules', 'logs', 'mental'] as const)"
-        :key="tab"
-        class="tab-btn"
-        :class="{ active: activeTab === tab }"
-        @click="activeTab = tab"
+        v-for="tab in TABS"
+        :key="tab.key"
+        class="hb-tab"
+        :class="{ active: activeTab === tab.key }"
+        @click="activeTab = tab.key"
       >
-        {{ { overview: '概览', rules: '规则', logs: '日志', mental: '心智' }[tab] }}
+        {{ tab.label }}
       </button>
-    </div>
+    </nav>
 
-    <!-- ═══════ 概览面板 ═══════ -->
-    <div v-if="activeTab === 'overview'" class="tab-content">
-      <!-- ECG 心跳曲线卡（demo 设计语言：live-dot + 网格基线 + 分段波形）：
-           归属概览面板——曲线是运行状态的一部分，不应在规则/日志/心智 tab 下常驻 -->
-      <div class="ecg-card" v-if="store.wavePoints.length > 0">
-        <div class="ecg-head">
-          <span class="live-dot" :class="{ paused: !store.state.globallyEnabled }"></span>
-          <span>心跳曲线</span>
-          <span class="last">上次心跳 · {{ store.logs.length > 0 ? formatTime(store.logs[0].createdAt) : '—' }}</span>
-        </div>
-        <div class="ecg-body">
-          <svg class="wave-svg" viewBox="0 0 240 40" preserveAspectRatio="none">
-            <!-- 网格基线（border-soft 三条横线） -->
-            <line class="ecg-grid-line" x1="0" y1="10" x2="240" y2="10" />
-            <line class="ecg-grid-line" x1="0" y1="20" x2="240" y2="20" />
-            <line class="ecg-grid-line" x1="0" y1="30" x2="240" y2="30" />
-            <!-- 休眠区段（ghost 灰） -->
-            <polyline
-              :points="store.wavePoints
-                .filter(p => p.phase === 'sleeping')
-                .map((p, i, arr) => `${(i / Math.max(arr.length - 1, 1)) * 240},${40 - p.value * 40}`)
-                .join(' ')"
-              fill="none" class="wave-ghost" stroke-width="1"
-            />
-            <!-- 思考区段（info 蓝） -->
-            <polyline
-              :points="store.wavePoints
-                .filter(p => p.phase === 'thinking')
-                .map((p, i, arr) => `${(i / Math.max(arr.length - 1, 1)) * 240},${40 - p.value * 40}`)
-                .join(' ')"
-              fill="none" class="wave-thinking" stroke-width="1.5"
-            />
-            <!-- 全段波形（accent） -->
-            <polyline
-              :points="store.wavePoints.map((p, i) => `${(i / Math.max(store.wavePoints.length - 1, 1)) * 240},${40 - p.value * 40}`).join(' ')"
-              fill="none" class="wave-all" stroke-width="1.5"
-            />
-          </svg>
-          <span class="ecg-label">{{ phaseLabel }} · {{ store.state.globalExecMode === 'stationed' ? '驻守模式' : '外出模式' }}</span>
-        </div>
-      </div>
-      <!-- 状态卡片 + 最近摘要 -->
-      <div class="overview-top">
-        <!-- 生命体征状态卡片（挂全局 .card 底座） -->
-        <div class="vital-card card">
-          <div class="vital-rate">
-            <span class="rate-value" :class="{ pulsing: store.state.phase === 'thinking' }">{{ heartbeatRateText }}</span>
-            <span class="rate-unit">次/时</span>
-          </div>
-          <div class="vital-rows">
-            <div class="vital-row">
-              <span class="vital-label">阶段</span>
-              <span class="vital-val" :style="{ color: phaseColor }">{{ phaseLabel }}</span>
-            </div>
-            <div class="vital-row">
-              <span class="vital-label">今日</span>
-              <span class="vital-val">{{ store.state.todayTriggerCount }} 次</span>
-            </div>
-            <div class="vital-row">
-              <span class="vital-label">规则</span>
-              <span class="vital-val">{{ activeRuleName }}</span>
-            </div>
-            <div class="vital-row">
-              <span class="vital-label">模式</span>
-              <span class="vital-val">{{ activeRuleMode }}</span>
-            </div>
-            <div class="vital-row">
-              <span class="vital-label">模型</span>
-              <span class="vital-val">{{ activeRuleModel }}</span>
+    <!-- ═══════ 内容区（独立滚动，切页签回到顶部） ═══════ -->
+    <div ref="bodyRef" class="hb-body">
+      <!-- ══════════ 概览 ══════════ -->
+      <section v-if="activeTab === 'overview'" class="hb-panel">
+        <!-- 监护条：方格纸 + 真实波形 + 机器打印参数块 -->
+        <article class="hb-strip" :class="{ paused: !store.state.globallyEnabled || noRules }">
+          <div class="hb-strip-head">
+            <span class="hb-rec-dot"></span>
+            <span class="hb-strip-title">心跳曲线</span>
+            <span class="hb-strip-id">Monitor · 24H</span>
+            <span class="hb-strip-state">{{ noRules ? '等待第一条节律' : (store.state.globallyEnabled ? '走纸中' : '已暂停') }}</span>
+            <div class="hb-phases" aria-label="心跳相位刻度">
+              <span
+                v-for="ph in PHASES"
+                :key="ph.key"
+                class="hb-ph"
+                :class="[ph.key, { on: store.state.phase === ph.key }]"
+                :title="ph.title"
+              ><i></i>{{ ph.label }}</span>
             </div>
           </div>
-        </div>
-
-        <!-- 最近心跳（beat-row 语言：mono 时间 + 规则胶囊 + 状态符号 + 摘要） -->
-        <div class="recent-summary card">
-          <div class="section-title">最近心跳</div>
-          <div class="recent-list">
-            <div v-for="log in store.logs.slice(0, 5)" :key="log.id" class="recent-item" @click="openLogDetail(log)">
-              <span class="recent-time">{{ formatTime(log.createdAt) }}</span>
-              <span class="recent-rule">{{ log.ruleName }}</span>
-              <span class="recent-status" :class="log.status">
-                {{ { success: '&#10003;', failed: '&#10007;', skipped: '&#10145;', idle: '&#8212;' }[log.status] || '-' }}
-              </span>
-              <span class="recent-hint" v-if="log.thinking">{{ log.thinking.substring(0, 40) }}...</span>
-            </div>
-            <div v-if="store.logs.length === 0" class="empty-hint">暂无心跳记录</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 实时思考流（stream-card 语言：head 带 LIVE 呼吸点 + mono 正文 + role 语义色标签） -->
-      <div class="thought-stream card" v-if="store.thoughtStream.length > 0">
-        <div class="stream-head">
-          <span class="t">实时思考流</span>
-          <span class="live"><i></i>LIVE</span>
-        </div>
-        <div class="thought-list">
-          <div
-            v-for="(entry, i) in store.thoughtStream.slice(-20)"
-            :key="i + '-' + entry.type"
-            class="thought-item"
-            :class="entry.type"
-          >
-            <span class="thought-tag" :class="entry.type">
-              {{ entry.type === 'thinking' ? '思考' : entry.type === 'tool_call' ? '工具' : entry.type === 'tool_result' ? '结果' : entry.type === 'reflect' ? '反思' : entry.type }}
-            </span>
-            <span class="thought-content">
-              {{ entry.content || entry.tool || entry.result || '' }}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 规则概览卡片（rule-card 语言：accent-soft 图标块 + mono meta） -->
-      <div class="rules-overview">
-        <div class="section-title">活跃规则</div>
-        <div class="rule-cards">
-          <div
-            v-for="rule in store.enabledRules"
-            :key="rule.id"
-            class="rule-card card card-hover"
-            :class="{ active: store.state.activeRuleId === rule.id }"
-            @click="triggerManual(rule.id)"
-          >
-            <span class="rule-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12a8 8 0 0 1 16 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3M4 12v5a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H4" stroke-linejoin="round"/></svg>
-            </span>
-            <div class="rule-card-info">
-              <div class="rule-card-name">{{ rule.name }}</div>
-              <div class="rule-card-meta">
-                {{ formatInterval(rule.trigger.interval) }} / {{ rule.execMode === 'stationed' ? '驻守' : '外出' }}
+          <div class="hb-strip-body">
+            <svg class="hb-trace" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
+              <!-- 基线：心电图纸上的零线 -->
+              <line class="hb-trace-base" x1="0" y1="76" x2="1000" y2="76" />
+              <!-- 历史波形（真实 wavePoints 折算） -->
+              <polyline v-if="wavePolyline" class="hb-trace-line" :points="wavePolyline" />
+              <!-- 尾部高亮 = 当前笔尖所在区段 -->
+              <polyline v-if="waveLivePolyline" class="hb-trace-live" :points="waveLivePolyline" />
+              <line class="hb-pen-line" :x1="penX" y1="10" :x2="penX" y2="112" />
+              <circle class="hb-pen-dot" :cx="penX" :cy="penY" r="2.4" />
+            </svg>
+            <!-- 打印块：监护仪在纸角打出的当前生命体征（全部来自真实字段） -->
+            <div class="hb-print">
+              <div class="hb-pc"><span>心率 HR</span><b>{{ heartbeatRateText }}</b><em>次/时</em></div>
+              <div class="hb-pc">
+                <span>下一次 NEXT</span>
+                <b :class="{ sm: !store.state.nextHeartbeatAt }">{{ formatHM(store.state.nextHeartbeatAt) }}</b>
+                <em>{{ noRules ? '无规则' : nextInText }}</em>
               </div>
-            </div>
-            <div class="rule-card-badges">
-              <span class="badge" v-if="rule.mentalUnit.enabled" @click.stop="openMentalDetail(rule.id)">
-                心智 v{{ store.mentalModels[rule.id]?.version ?? 0 }}
-              </span>
-              <span class="badge" v-if="rule.modelConfig?.model">{{ rule.modelConfig.model }}</span>
-            </div>
-          </div>
-          <div v-if="store.enabledRules.length === 0" class="empty-hint">
-            暂无活跃规则，请先创建规则
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ═══════ 规则管理面板 ═══════ -->
-    <div v-if="activeTab === 'rules'" class="tab-content">
-      <div class="rules-toolbar">
-        <button class="btn-primary" @click="openCreateRule()">+ 新建规则</button>
-      </div>
-
-      <!-- 规则列表 -->
-      <div class="rule-list">
-        <div v-for="rule in store.rules" :key="rule.id" class="rule-item card card-hover">
-          <div class="rule-item-left">
-            <button
-              class="rule-toggle"
-              :class="{ on: rule.enabled }"
-              @click="store.toggleRule(rule.id)"
-            >
-              {{ rule.enabled ? 'ON' : 'OFF' }}
-            </button>
-            <div class="rule-item-info">
-              <div class="rule-item-name">{{ rule.name }}</div>
-              <div class="rule-item-meta">
-                {{ formatInterval(rule.trigger.interval) }}
-                / {{ rule.execMode === 'stationed' ? '驻守' : '外出' }}
-                <span v-if="rule.mentalUnit.enabled"> / 心智</span>
-                <span v-if="rule.modelConfig?.model"> / {{ rule.modelConfig.model }}</span>
+              <div class="hb-pc"><span>今日 TODAY</span><b>{{ store.state.todayTriggerCount }}</b><em>次</em></div>
+              <div class="hb-pc">
+                <span>模型 MODEL</span>
+                <b :class="{ sm: activeRuleModel === 'default' || activeRuleModel === '—' }">{{ activeRuleModel }}</b>
+                <em>{{ activeRuleModelHint }}</em>
               </div>
             </div>
           </div>
-          <div class="rule-item-actions">
-            <button class="icon-btn" @click="triggerManual(rule.id)" title="手动触发">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
-            </button>
-            <button class="icon-btn" @click="openFeedbackModal(rule)" title="效果反馈" :class="{ 'has-feedback': rule.feedbackText }">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11.5l2 2 4-4.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 4h14a1 1 0 0 1 1 1v13l-3.5-2.5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" stroke-linejoin="round"/></svg>
-            </button>
-            <button class="icon-btn" @click="openEditRule(rule)" title="编辑">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg>
-            </button>
-            <button class="icon-btn danger" @click="deleteRule(rule.id)" title="删除">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
+          <div class="perf-divider hb-strip-foot">
+            <span>上次心跳 <b>{{ formatClock(store.state.lastHeartbeatAt) }}</b> · 格子 = 5 分钟</span>
+            <span class="hb-foot-side">下次 <b>{{ formatClock(store.state.nextHeartbeatAt) }}</b> · 还有 <b>{{ nextRemain }}</b></span>
           </div>
-        </div>
-        <div v-if="store.rules.length === 0" class="empty-hint">
-          还没有心跳规则，点击上方按钮创建
-        </div>
-      </div>
+        </article>
 
-      <!-- 快速创建模板 -->
-      <div class="template-section">
-        <div class="section-title">快速创建</div>
-        <div class="template-chips">
-          <button
-            v-for="tmpl in templates"
-            :key="tmpl.id"
-            class="chip"
-            @click="openCreateRule(tmpl.id)"
-          >
-            {{ tmpl.name }}
+        <!-- 空态：一条规则都没有 -->
+        <div v-if="noRules" class="hb-empty-box">
+          <span class="hb-plate">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2.5-7 1.5 2h5"/></svg>
+          </span>
+          <h3>还没有节律程序</h3>
+          <p>心跳靠规则驱动。先选一个范式，把间隔、安静时段和行动填好，监护仪才会开始走纸。</p>
+          <div class="hb-empty-tmpl">
+            <button v-for="tmpl in templates" :key="tmpl.id" class="chip" @click="openCreateRule(tmpl.id)">{{ tmpl.name }}</button>
+          </div>
+          <button class="btn-primary" @click="openCreateRule()">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            新建第一条规则
           </button>
         </div>
-      </div>
-    </div>
 
-    <!-- ═══════ 日志面板 ═══════ -->
-    <div v-if="activeTab === 'logs'" class="tab-content">
-      <div class="logs-toolbar">
-        <select v-model="logStatusFilter" class="filter-select" @change="applyLogFilters">
-          <option value="">全部状态</option>
-          <option value="success">成功</option>
-          <option value="failed">失败</option>
-          <option value="skipped">跳过</option>
-          <option value="idle">空闲</option>
-        </select>
-        <select v-model="logRuleFilter" class="filter-select" @change="applyLogFilters">
-          <option value="">全部规则</option>
-          <option v-for="rule in store.rules" :key="rule.id" :value="rule.id">{{ rule.name }}</option>
-        </select>
-        <input type="date" v-model="logStartDate" class="filter-date" title="起始日期" @change="applyLogFilters" />
-        <input type="date" v-model="logEndDate" class="filter-date" title="结束日期" @change="applyLogFilters" />
-        <button class="chip chip-sm" @click="logStartDate = ''; logEndDate = ''; applyLogFilters()">重置日期</button>
-      </div>
-      <div class="logs-actions">
-        <button class="chip chip-sm" :disabled="archiving" @click="handleArchiveLogs">
-          {{ archiving ? '归档中...' : '归档旧日志' }}
-        </button>
-        <button class="chip chip-sm btn-danger" :disabled="cleaning" @click="handleCleanupArchived">
-          {{ cleaning ? '清理中...' : '清理归档' }}
-        </button>
-      </div>
-      <div class="log-list">
-        <div v-for="log in filteredLogs" :key="log.id" class="log-item card card-hover" :class="log.status">
-          <div class="log-item-main" @click="openLogDetail(log)">
-            <div class="log-item-header">
-              <span class="log-rule-name">{{ log.ruleName }}</span>
-              <span class="status-pill" :class="log.status === 'success' ? 'ok' : log.status === 'failed' ? 'danger' : 'neutral'">
-                <i></i>{{ { success: '成功', failed: '失败', skipped: '跳过', idle: '空闲' }[log.status] || log.status }}
-              </span>
-            </div>
-            <div class="log-thinking" v-if="log.thinking">
-              {{ log.thinking.substring(0, 150) }}
-            </div>
-            <div class="log-meta">
-              <span>{{ formatTime(log.createdAt) }}</span>
-              <span>{{ formatDuration(log.durationMs) }}</span>
-            </div>
-          </div>
-          <div class="log-item-actions">
-            <button
-              class="icon-btn"
-              title="归档此日志"
-              :disabled="operatingLogId === log.id"
-              @click.stop="handleArchiveLog(log)"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8l9-4.5L21 8l-9 4.5z" stroke-linejoin="round"/><path d="M3 8v8l9 4.5 9-4.5V8M12 12.5V20.5" stroke-linejoin="round"/></svg>
-            </button>
-            <button
-              class="icon-btn danger"
-              title="删除此日志"
-              :disabled="operatingLogId === log.id"
-              @click.stop="handleDeleteLog(log)"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-          </div>
-        </div>
-        <div v-if="filteredLogs.length === 0" class="empty-hint">暂无心跳日志</div>
-        <button
-          v-if="store.logsHasMore"
-          class="chip load-more"
-          @click="store.loadMoreLogs()"
-        >
-          加载更多
-        </button>
-      </div>
-    </div>
+        <template v-else>
+          <div class="hb-ov-grid">
+            <!-- 当前节律：当前模式下会执行的规则，各自一条 24h 节拍轨 -->
+            <section class="hb-box">
+              <div class="hb-box-head">
+                <span class="hb-box-title">当前节律</span>
+                <span class="hb-box-mono">Rhythms {{ String(activeRhythms.length).padStart(2, '0') }}</span>
+              </div>
+              <div v-for="rule in activeRhythms" :key="rule.id" class="hb-rhythm">
+                <div class="hb-rhythm-top">
+                  <span class="hb-rhythm-name">{{ rule.name }}</span>
+                  <span class="hb-stamp mute"><i></i>{{ rule.execMode === 'stationed' ? '驻守' : '外出' }}</span>
+                  <span v-if="rule.mentalUnit.enabled" class="hb-stamp info">心智 v{{ store.mentalModels[rule.id]?.version ?? 0 }}</span>
+                  <span class="hb-rhythm-int mono">{{ formatInterval(rule.trigger.interval) }}</span>
+                  <button class="icon-btn" title="立即执行一次" @click="triggerManual(rule.id)">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+                  </button>
+                </div>
+                <div class="hb-rail">
+                  <div class="hb-rail-track">
+                    <div
+                      v-for="(band, bi) in railOf(rule).quietBands"
+                      :key="'q' + bi"
+                      class="hb-quiet"
+                      :style="{ left: band.left + '%', width: band.width + '%' }"
+                    ></div>
+                    <span
+                      v-if="railOf(rule).quietLabel"
+                      class="hb-quiet-label"
+                      :style="{ left: (railOf(rule).quietLabel?.left ?? 0) + '%' }"
+                    >{{ railOf(rule).quietLabel?.text }}</span>
+                    <span
+                      v-for="(tick, ti) in railOf(rule).ticks"
+                      :key="'t' + ti"
+                      class="hb-tick"
+                      :style="{ left: tick.left + '%' }"
+                      :title="tick.title"
+                    ></span>
+                  </div>
+                  <div class="hb-rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+                </div>
+                <div class="hb-rhythm-meta">
+                  <span>安静 <b>{{ quietRange(rule) }}</b></span>
+                  <span>预计 <b>{{ railOf(rule).beatCount }}</b> 次/日</span>
+                  <span>模型 <b>{{ rule.modelConfig?.model || 'default' }}</b></span>
+                </div>
+              </div>
+              <div v-if="activeRhythms.length === 0" class="hb-empty-hint">
+                当前模式下没有会执行的规则，到「规则」新建或调整执行模式
+              </div>
+              <div class="hb-box-foot">
+                <span>只列当前模式下会执行的规则</span>
+                <button class="hb-link-btn" @click="activeTab = 'rules'">全部规则</button>
+              </div>
+            </section>
 
-    <!-- ═══════ 心智面板 ═══════ -->
-    <div v-if="activeTab === 'mental'" class="tab-content">
-      <div class="section-title">心智模型</div>
-      <div v-for="rule in store.rules.filter(r => r.mentalUnit.enabled)" :key="rule.id" class="mental-card card">
-        <div class="mental-card-header" @click="openMentalDetail(rule.id)">
+            <!-- 最近心跳：记录纸尾端的 6 条打印 -->
+            <section class="hb-box">
+              <div class="hb-box-head">
+                <span class="hb-box-title">最近心跳</span>
+                <span class="hb-box-mono">Last {{ String(recentBeats.length).padStart(2, '0') }}</span>
+              </div>
+              <div class="hb-beat-list">
+                <div v-for="log in recentBeats" :key="log.id" class="hb-beat" @click="openLogDetail(log)">
+                  <span class="hb-beat-t">{{ formatHM(log.createdAt) }}</span>
+                  <span class="hb-beat-g" :class="LOG_MARK_CLASS[log.status]">{{ LOG_MARK[log.status] || '—' }}</span>
+                  <span class="hb-beat-rule">{{ log.ruleName }}</span>
+                  <span class="hb-beat-txt" :class="{ mute: log.status === 'skipped' || log.status === 'idle' }">{{ logSummary(log) }}</span>
+                </div>
+                <div v-if="recentBeats.length === 0" class="hb-empty-hint">暂无心跳记录</div>
+              </div>
+              <div class="hb-box-foot">
+                <span>成功 {{ logStatusCounts.success }} · 跳过 {{ logStatusCounts.skipped }} · 失败 {{ logStatusCounts.failed }}</span>
+                <button class="hb-link-btn" @click="activeTab = 'logs'">查看全部记录</button>
+              </div>
+            </section>
+          </div>
+
+          <!-- 实时思考流：本次执行的打印输出（最新在上） -->
+          <section v-if="store.thoughtStream.length > 0" class="hb-stream">
+            <div class="hb-stream-head">
+              <span class="hb-stream-title">实时思考流</span>
+              <span class="hb-live"><i></i>LIVE</span>
+              <span class="hb-stream-hint">保留最近 100 条 · 仅执行中推送</span>
+            </div>
+            <div class="hb-stream-body">
+              <div v-for="(entry, i) in streamRows" :key="i + '-' + entry.type" class="hb-th">
+                <span class="hb-th-ts">{{ formatStreamTime(entry.timestamp) }}</span>
+                <span class="hb-role" :class="(STREAM_ROLE[entry.type] || { cls: 'content' }).cls">{{ (STREAM_ROLE[entry.type] || { label: entry.type }).label }}</span>
+                <span class="hb-th-txt">{{ entry.content || entry.tool || entry.result || '' }}</span>
+              </div>
+            </div>
+          </section>
+        </template>
+      </section>
+
+      <!-- ══════════ 规则 ══════════ -->
+      <section v-else-if="activeTab === 'rules'" class="hb-panel">
+        <div class="hb-panel-bar">
           <div>
-            <span class="mental-rule-name">{{ rule.name }}</span>
-            <span class="mental-version">v{{ store.mentalModels[rule.id]?.version ?? 0 }}</span>
+            <span class="hb-panel-label">Rhythm Programs</span>
+            <h3 class="hb-panel-title">节律程序 <span class="hb-count">{{ String(store.rules.length).padStart(2, '0') }}</span></h3>
+            <p class="hb-panel-hint">一条程序就是一段节律：多久跳一次、哪个时段不该跳、一天跳到几次为止。</p>
           </div>
-          <div class="mental-meta">
-            执行 {{ store.mentalModels[rule.id]?.totalExecutions ?? 0 }} 次
-            / 每 {{ rule.mentalUnit.iterationInterval }} 次迭代
-          </div>
-        </div>
-        <!-- 自我画像摘要 -->
-        <div class="mental-preview" v-if="store.mentalModels[rule.id]">
-          <div class="mental-dimension">
-            <span class="dim-label">擅长</span>
-            <span class="dim-value">{{ (store.mentalModels[rule.id].selfPortrait.strengths || []).join('；') || '-' }}</span>
-          </div>
-          <div class="mental-dimension">
-            <span class="dim-label">准则</span>
-            <span class="dim-value">{{ (store.mentalModels[rule.id].behavioralGuidelines.shouldDo || []).join('；') || '-' }}</span>
-          </div>
-        </div>
-        <div class="mental-actions">
-          <button class="chip chip-sm" @click="openMentalDetail(rule.id)">查看详情</button>
-          <button class="chip chip-sm approve" :disabled="mentalIterating" @click="triggerMentalIteration(rule.id)">
-            {{ mentalIterating ? '迭代中...' : '触发迭代' }}
+          <button class="btn-primary" @click="openCreateRule()">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            新建规则
           </button>
-          <button class="chip chip-sm reject" @click="resetMental(rule.id)">重置</button>
         </div>
-      </div>
-      <div v-if="!store.rules.some(r => r.mentalUnit.enabled)" class="empty-hint">
-        没有启用心智模型的规则，编辑规则时可开启
-      </div>
+
+        <div class="hb-rule-list">
+          <article v-for="(rule, idx) in store.rules" :key="rule.id" class="hb-rule-card" :class="{ off: !rule.enabled }">
+            <div class="hb-rule-top">
+              <span class="hb-rule-no">RULE {{ String(idx + 1).padStart(2, '0') }}</span>
+              <div class="hb-rule-head">
+                <h3>
+                  {{ rule.name }}
+                  <span class="hb-stamp mute"><i></i>{{ rule.execMode === 'stationed' ? '驻守' : '外出' }}</span>
+                  <span v-if="rule.mentalUnit.enabled" class="hb-stamp info">心智 v{{ store.mentalModels[rule.id]?.version ?? 0 }}</span>
+                  <span v-if="!rule.enabled" class="hb-stamp mute">已停用</span>
+                </h3>
+                <p>{{ rule.description || '未填写描述' }}</p>
+              </div>
+              <button
+                type="button"
+                class="hb-switch-wrap"
+                :aria-pressed="rule.enabled"
+                :title="rule.enabled ? '停用该规则' : '启用该规则'"
+                @click="store.toggleRule(rule.id)"
+              >
+                <span class="switch" :class="{ on: rule.enabled }"></span>
+              </button>
+            </div>
+            <div class="hb-rule-grid">
+              <div class="hb-rule-rhythm">
+                <div class="hb-rail">
+                  <div class="hb-rail-track">
+                    <div
+                      v-for="(band, bi) in railOf(rule).quietBands"
+                      :key="'q' + bi"
+                      class="hb-quiet"
+                      :style="{ left: band.left + '%', width: band.width + '%' }"
+                    ></div>
+                    <span
+                      v-if="railOf(rule).quietLabel"
+                      class="hb-quiet-label"
+                      :style="{ left: (railOf(rule).quietLabel?.left ?? 0) + '%' }"
+                    >{{ railOf(rule).quietLabel?.text }}</span>
+                    <span
+                      v-for="(tick, ti) in railOf(rule).ticks"
+                      :key="'t' + ti"
+                      class="hb-tick"
+                      :style="{ left: tick.left + '%' }"
+                      :title="tick.title"
+                    ></span>
+                  </div>
+                  <div class="hb-rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+                </div>
+                <div class="hb-rhythm-meta">
+                  <span>间隔 <b>{{ formatInterval(rule.trigger.interval) }}</b></span>
+                  <span>安静 <b>{{ quietRange(rule) }}</b></span>
+                  <span>日上限 <b>{{ rule.trigger.maxDailyTriggers || '不限' }}</b></span>
+                  <span>预计 <b>{{ railOf(rule).beatCount }}</b> 次/日</span>
+                  <span>模型 <b>{{ rule.modelConfig?.model || 'default' }}</b></span>
+                </div>
+              </div>
+              <div class="hb-rule-actions">
+                <div class="hb-mini-label">行动序列</div>
+                <div v-for="(action, ai) in rule.actions" :key="ai" class="hb-act">
+                  <span class="hb-act-type" :class="action.type">{{ actionTypeLabels[action.type] }}</span>
+                  <span class="hb-act-txt">{{ action.instruction }}</span>
+                </div>
+                <div v-if="rule.actions.length === 0" class="hb-empty-hint">未配置行动</div>
+              </div>
+            </div>
+            <div class="perf-divider hb-rule-foot">
+              <span class="hb-foot-note">{{ ruleFootNote(rule) }}</span>
+              <span class="hb-foot-actions">
+                <button class="hb-btn sm" @click="openFeedbackModal(rule)">效果反馈</button>
+                <button class="hb-btn sm" @click="triggerManual(rule.id)">立即执行</button>
+                <button class="icon-btn" title="编辑规则" @click="openEditRule(rule)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z" stroke-linejoin="round"/></svg>
+                </button>
+                <button class="icon-btn danger" title="删除规则" @click="deleteRule(rule.id)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </span>
+            </div>
+          </article>
+        </div>
+
+        <!-- 空态：没有规则 -->
+        <div v-if="store.rules.length === 0" class="hb-empty-box hb-mt-lg">
+          <span class="hb-plate">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2.5-7 1.5 2h5"/></svg>
+          </span>
+          <h3>还没有节律程序</h3>
+          <p>心跳靠规则驱动。先选一个范式，把间隔、安静时段和行动填好，监护仪才会开始走纸。</p>
+          <div class="hb-empty-tmpl">
+            <button v-for="tmpl in templates" :key="tmpl.id" class="chip" @click="openCreateRule(tmpl.id)">{{ tmpl.name }}</button>
+          </div>
+          <button class="btn-primary" @click="openCreateRule()">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            新建第一条规则
+          </button>
+        </div>
+
+        <!-- 范式模板：新建时的起点，不做成「功能推荐」 -->
+        <div class="hb-template-block">
+          <div class="hb-mini-label">从范式开始</div>
+          <div class="hb-template-grid">
+            <button v-for="tmpl in templates" :key="tmpl.id" class="hb-tmpl" @click="openCreateRule(tmpl.id)">
+              <b>{{ tmpl.name }}</b>
+              <span>{{ tmpl.description }}</span>
+              <em>默认 {{ formatInterval(tmpl.defaultTrigger.interval || 600000) }} · {{ tmpl.defaultExecMode === 'stationed' ? '驻守' : '外出' }}</em>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══════════ 日志 ══════════ -->
+      <section v-else-if="activeTab === 'logs'" class="hb-panel">
+        <div class="hb-panel-bar">
+          <div>
+            <span class="hb-panel-label">Strip Records</span>
+            <h3 class="hb-panel-title">记录纸 <span class="hb-count">{{ String(filteredLogs.length).padStart(2, '0') }}</span></h3>
+            <p class="hb-panel-hint">每次心跳都在纸卷上留一格：时刻、状态、耗时与 token，段尾可裁下归档。</p>
+          </div>
+          <div class="hb-log-actions">
+            <button class="chip" :disabled="archiving" @click="handleArchiveLogs">{{ archiving ? '归档中…' : '归档旧日志' }}</button>
+            <button class="chip btn-danger" :disabled="cleaning" @click="handleCleanupArchived">{{ cleaning ? '清理中…' : '清理归档' }}</button>
+          </div>
+        </div>
+
+        <div class="hb-log-toolbar">
+          <select v-model="logStatusFilter" class="hb-select" aria-label="按状态筛选" @change="applyLogFilters">
+            <option value="">全部状态</option>
+            <option value="success">成功</option>
+            <option value="failed">失败</option>
+            <option value="skipped">跳过</option>
+            <option value="idle">空闲</option>
+          </select>
+          <select v-model="logRuleFilter" class="hb-select" aria-label="按规则筛选" @change="applyLogFilters">
+            <option value="">全部规则</option>
+            <option v-for="rule in store.rules" :key="rule.id" :value="rule.id">{{ rule.name }}</option>
+          </select>
+          <input type="date" v-model="logStartDate" class="hb-date" aria-label="起始日期" @change="applyLogFilters" />
+          <span class="hb-toolbar-sep">→</span>
+          <input type="date" v-model="logEndDate" class="hb-date" aria-label="结束日期" @change="applyLogFilters" />
+          <button class="chip" @click="logStartDate = ''; logEndDate = ''; applyLogFilters()">重置</button>
+          <span class="hb-toolbar-note">
+            成功 <b>{{ logStatusCounts.success }}</b> · 跳过 <b>{{ logStatusCounts.skipped }}</b> · 失败 <b>{{ logStatusCounts.failed }}</b>
+          </span>
+        </div>
+
+        <div class="hb-roll">
+          <template v-for="(group, gi) in logDayGroups" :key="group.key">
+            <div class="hb-roll-seg">
+              <span class="hb-seg-day">{{ group.label }}</span>
+              <span v-if="group.today" class="hb-seg-today">TODAY</span>
+              <span class="hb-seg-rule"></span>
+              <span class="hb-seg-meta">{{ group.logs.length }} 条</span>
+            </div>
+            <div v-for="log in group.logs" :key="log.id" class="hb-log-row" :class="log.status" @click="openLogDetail(log)">
+              <span class="hb-log-time">{{ formatClock(log.createdAt) }}</span>
+              <span class="hb-log-mark" :class="LOG_MARK_CLASS[log.status]">{{ LOG_MARK[log.status] || '—' }}</span>
+              <div class="hb-log-main">
+                <div class="hb-log-line">
+                  <span class="hb-log-rule">{{ log.ruleName }}</span>
+                  <span class="hb-log-dur">{{ formatDuration(log.durationMs) }}</span>
+                  <span class="hb-log-tok">{{ logMetaText(log) }}</span>
+                </div>
+                <p class="hb-log-txt">{{ logSummary(log) }}</p>
+              </div>
+              <div class="hb-log-ops">
+                <button class="icon-btn" title="归档此条" :disabled="operatingLogId === log.id" @click.stop="handleArchiveLog(log)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8l9-4.5L21 8l-9 4.5z" stroke-linejoin="round"/><path d="M3 8v8l9 4.5 9-4.5V8M12 12.5V20.5" stroke-linejoin="round"/></svg>
+                </button>
+                <button class="icon-btn danger" title="删除此条" :disabled="operatingLogId === log.id" @click.stop="handleDeleteLog(log)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+            <div v-if="gi < logDayGroups.length - 1" class="hb-roll-cut">裁下本段</div>
+          </template>
+          <div v-if="logDayGroups.length === 0" class="hb-empty-hint">暂无心跳日志</div>
+          <div class="perf-divider hb-roll-foot">
+            <span>End of Strip · 已载入 {{ filteredLogs.length }} 条</span>
+            <button v-if="store.logsHasMore" class="hb-btn sm" @click="store.loadMoreLogs()">加载更多</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══════════ 心智 ══════════ -->
+      <section v-else class="hb-panel">
+        <div class="hb-panel-bar">
+          <div>
+            <span class="hb-panel-label">Mental Iterations</span>
+            <h3 class="hb-panel-title">心智迭代 <span class="hb-count">{{ String(mentalRules.length).padStart(2, '0') }}</span></h3>
+            <p class="hb-panel-hint">每跑够 N 次心跳迭代一次：把执行结果回灌成自我画像与行为准则。</p>
+          </div>
+        </div>
+
+        <div class="hb-mental-list">
+          <article v-for="rule in mentalRules" :key="rule.id" class="hb-mc">
+            <div class="hb-mc-head">
+              <span class="hb-mc-label">MENTAL</span>
+              <div class="hb-mc-id">
+                <h3>{{ rule.name }}</h3>
+                <p class="hb-mc-sub">每 {{ rule.mentalUnit.iterationInterval }} 次心跳迭代一次 · 画像容量 {{ rule.mentalUnit.portraitCapacity }} 条/维度</p>
+              </div>
+              <span class="hb-stamp info">v{{ store.mentalModels[rule.id]?.version ?? 0 }}</span>
+              <span class="hb-mc-exec">执行 {{ store.mentalModels[rule.id]?.totalExecutions ?? 0 }} 次 · 上次迭代 {{ formatShort(store.mentalModels[rule.id]?.lastIterationAt) }}</span>
+            </div>
+            <div class="hb-mc-body">
+              <div class="hb-mc-col">
+                <div class="hb-mini-label">自我画像</div>
+                <div v-for="dim in PORTRAIT_DIMS" :key="dim.key" class="hb-dim-row">
+                  <span>{{ dim.label }}</span>
+                  <b>{{ portraitItems(rule.id, dim.key).length }}</b>
+                  <span class="hb-dim-first">{{ portraitItems(rule.id, dim.key).join(' · ') || '暂无' }}</span>
+                </div>
+              </div>
+              <div class="hb-mc-col">
+                <div class="hb-mini-label">行为准则</div>
+                <div v-for="dim in GUIDELINE_DIMS" :key="dim.key" class="hb-dim-row">
+                  <span>{{ dim.label }}</span>
+                  <b>{{ guidelineItems(rule.id, dim.key).length }}</b>
+                  <span class="hb-dim-first">{{ guidelineItems(rule.id, dim.key).join(' · ') || '暂无' }}</span>
+                </div>
+              </div>
+              <div class="hb-mc-col">
+                <div class="hb-mini-label">最近迭代</div>
+                <div v-for="log in growthOf(rule.id).slice(-2).reverse()" :key="log.version" class="hb-gm">
+                  <span>v{{ log.version }} · {{ formatShort(log.timestamp) }}</span>
+                  <p>{{ log.summary }}</p>
+                </div>
+                <div v-if="growthOf(rule.id).length === 0" class="hb-empty-hint">尚未产生迭代</div>
+              </div>
+            </div>
+            <div class="perf-divider hb-mc-foot">
+              <span>成长轨迹 {{ growthOf(rule.id).length }} 条 · 上次迭代 {{ formatShort(store.mentalModels[rule.id]?.lastIterationAt) }}</span>
+              <span class="hb-foot-actions">
+                <button class="hb-btn sm" @click="openMentalDetail(rule.id)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.6"/></svg>
+                  查看详情
+                </button>
+                <button class="hb-btn sm" :disabled="mentalIterating" @click="triggerMentalIteration(rule.id)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+                  {{ mentalIterating ? '迭代中…' : '触发迭代' }}
+                </button>
+                <button class="hb-btn sm danger" @click="resetMental(rule.id)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4v6h6"/><path d="M4.6 13A8 8 0 1 0 6 6.3L4 8.2"/></svg>
+                  重置
+                </button>
+              </span>
+            </div>
+          </article>
+        </div>
+
+        <div v-if="mentalRules.length === 0" class="hb-empty-box">
+          <span class="hb-plate">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 3a5 5 0 0 1 3.5 8.6c-.6.6-1 1.4-1 2.4H9.5c0-1-.4-1.8-1-2.4A5 5 0 0 1 12 3z"/><path d="M10 17.5h4M10.5 20h3"/></svg>
+          </span>
+          <h3>没有心智迭代</h3>
+          <p>编辑任意规则并开启「心智单元」，Agent 每跑够 N 次心跳就会在这里留下自我画像与成长轨迹。</p>
+        </div>
+      </section>
     </div>
 
-    <!-- ═══════ 规则编辑弹窗（宽表单卡：全局 modal-xl + 本地 flex 滚动覆盖） ═══════ -->
+    <!-- ═══════ 规则编辑弹窗 ═══════ -->
     <Teleport to="body">
       <div v-if="showRuleEditor" class="modal-overlay" @click.self="showRuleEditor = false">
-        <div class="modal-card modal-xl rule-editor" ref="showRuleEditorModalRef" v-bind="showRuleEditorModalAttrs">
-          <div class="modal-header">
-            <h3>{{ editingRule ? '编辑规则' : '新建规则' }}</h3>
-            <button class="modal-close" @click="showRuleEditor = false">&#10005;</button>
+        <div class="modal-card hb-modal" ref="showRuleEditorModalRef" v-bind="showRuleEditorModalAttrs">
+          <div class="hb-modal-head">
+            <div>
+              <span class="hb-panel-label">Rhythm · {{ editingRule ? 'Edit' : 'New' }}</span>
+              <h3>{{ editingRule ? `编辑规则 · ${editingRule.name}` : '新建规则' }}</h3>
+            </div>
+            <button class="hb-modal-close" aria-label="关闭" @click="showRuleEditor = false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
-          <div class="modal-body">
-            <!-- 基本信息 -->
-            <div class="form-group">
+          <div class="hb-modal-body">
+            <div class="hb-form-row">
               <label>规则名称 *</label>
-              <input v-model="formName" placeholder="如：日常巡检" />
+              <input v-model="formName" class="hb-input" placeholder="如：日常巡检" />
             </div>
-            <div class="form-group">
+            <div class="hb-form-row">
               <label>描述</label>
-              <input v-model="formDescription" placeholder="规则用途描述（可选）" />
+              <input v-model="formDescription" class="hb-input" placeholder="规则用途描述（可选）" />
             </div>
 
-            <!-- 模板选择（仅新建时） -->
-            <div v-if="!editingRule" class="form-section">选择模板</div>
-            <div v-if="!editingRule" class="template-select-chips">
-              <button
-                class="chip"
-                :class="{ active: formTemplateId === '' }"
-                @click="formTemplateId = ''"
-              >
-                空白
-              </button>
-              <button
-                v-for="tmpl in templates"
-                :key="tmpl.id"
-                class="chip"
-                :class="{ active: formTemplateId === tmpl.id }"
-                @click="formTemplateId = tmpl.id; applyTemplate(tmpl.id)"
-              >
-                {{ tmpl.name }}
-              </button>
-            </div>
-
-            <!-- 触发条件 -->
-            <div class="form-section">触发条件</div>
-            <div class="form-group">
-              <label>心跳间隔</label>
-              <select v-model.number="formInterval">
-                <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </option>
-              </select>
-            </div>
-            <div class="form-group-inline">
-              <div class="form-group half">
-                <label>安静时段 开始</label>
-                <input type="time" v-model="formQuietStart" />
+            <!-- 模板选择（仅新建时；编辑不覆盖已有配置） -->
+            <template v-if="!editingRule">
+              <div class="hb-form-sec">从范式开始</div>
+              <div class="hb-chips">
+                <button class="chip" :class="{ active: formTemplateId === '' }" @click="formTemplateId = ''">空白</button>
+                <button
+                  v-for="tmpl in templates"
+                  :key="tmpl.id"
+                  class="chip"
+                  :class="{ active: formTemplateId === tmpl.id }"
+                  @click="formTemplateId = tmpl.id; applyTemplate(tmpl.id)"
+                >{{ tmpl.name }}</button>
               </div>
-              <div class="form-group half">
-                <label>安静时段 结束</label>
-                <input type="time" v-model="formQuietEnd" />
+            </template>
+
+            <div class="hb-form-sec">触发条件</div>
+            <div class="hb-form-grid-2">
+              <div class="hb-form-row">
+                <label>心跳间隔</label>
+                <select v-model.number="formInterval" class="hb-input">
+                  <option v-for="opt in intervalOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                </select>
+              </div>
+              <div class="hb-form-row">
+                <label>每日触发上限（0 = 不限）</label>
+                <input v-model.number="formMaxDailyTriggers" class="hb-input" type="number" min="0" max="100" />
               </div>
             </div>
-            <div class="form-group">
-              <label>每日触发上限 <span class="form-hint">（0 = 不限）</span></label>
-              <input type="number" v-model.number="formMaxDailyTriggers" min="0" max="100" />
-            </div>
-
-            <!-- 执行模式 -->
-            <div class="form-section">执行模式</div>
-            <div class="form-group">
-              <div class="radio-group">
-                <label class="radio-label">
-                  <input type="radio" v-model="formExecMode" value="stationed" />
-                  <span>驻守模式</span>
-                  <span class="radio-hint">用户在线时运行，通过通知反馈</span>
-                </label>
-                <label class="radio-label">
-                  <input type="radio" v-model="formExecMode" value="away" />
-                  <span>外出模式</span>
-                  <span class="radio-hint">用户不在时自主执行，仅通知反馈</span>
-                </label>
+            <div class="hb-form-row">
+              <label>安静时段</label>
+              <div class="hb-range-row">
+                <input v-model="formQuietStart" class="hb-input" type="time" />
+                <span>至</span>
+                <input v-model="formQuietEnd" class="hb-input" type="time" />
+                <span class="hb-hint">此区间内不触发心跳</span>
               </div>
             </div>
 
-            <!-- 模型配置 -->
-            <div class="form-section">模型配置</div>
-            <div class="form-group">
-              <label class="checkbox-label">
-                <input type="checkbox" v-model="formUseCustomModel" />
-                <span>使用自定义模型</span>
+            <div class="hb-form-sec">执行模式</div>
+            <div class="hb-mode-cards">
+              <label class="hb-mode-card">
+                <input v-model="formExecMode" type="radio" value="stationed" />
+                <div><b>驻守</b><span>用户在线时运行，通过系统通知反馈</span></div>
+              </label>
+              <label class="hb-mode-card">
+                <input v-model="formExecMode" type="radio" value="away" />
+                <div><b>外出</b><span>用户不在时自主执行，仅通知反馈</span></div>
               </label>
             </div>
-            <div v-if="formUseCustomModel" class="model-config">
-              <div class="form-group">
+
+            <div class="hb-form-sec">模型</div>
+            <label class="hb-check">
+              <input v-model="formUseCustomModel" type="checkbox" />
+              使用独立模型（不勾选则跟随系统默认）
+            </label>
+            <template v-if="formUseCustomModel">
+              <div class="hb-form-row hb-mt">
                 <label>模型</label>
-                <select v-model="formModelName">
+                <select v-model="formModelName" class="hb-input">
                   <option value="">选择模型</option>
                   <option v-for="m in availableModels.models" :key="m" :value="m">{{ m }}</option>
                 </select>
               </div>
-              <div class="form-group-inline">
-                <div class="form-group half">
+              <div class="hb-form-grid-2">
+                <div class="hb-form-row">
                   <label>Temperature</label>
-                  <input type="number" v-model.number="formModelTemperature" min="0" max="2" step="0.1" />
+                  <input v-model.number="formModelTemperature" class="hb-input" type="number" min="0" max="2" step="0.1" />
                 </div>
-                <div class="form-group half">
+                <div class="hb-form-row">
                   <label>Max Tokens</label>
-                  <input type="number" v-model.number="formModelMaxTokens" min="100" max="8000" step="100" />
+                  <input v-model.number="formModelMaxTokens" class="hb-input" type="number" min="100" max="8000" step="100" />
                 </div>
               </div>
-            </div>
+            </template>
 
-            <!-- 心智单元 -->
-            <div class="form-section">心智单元</div>
-            <div class="form-group">
-              <label class="checkbox-label">
-                <input type="checkbox" v-model="formMentalEnabled" />
-                <span>启用心智模型</span>
-              </label>
-            </div>
-            <div v-if="formMentalEnabled" class="mental-config">
-              <div class="form-group-inline">
-                <div class="form-group half">
-                  <label>迭代间隔</label>
-                  <input type="number" v-model.number="formIterationInterval" min="3" max="100" />
-                  <span class="form-hint">次心跳触发一次迭代</span>
-                </div>
-                <div class="form-group half">
-                  <label>画像容量</label>
-                  <input type="number" v-model.number="formPortraitCapacity" min="3" max="10" />
-                  <span class="form-hint">条/维度</span>
-                </div>
+            <div class="hb-form-sec">心智单元</div>
+            <label class="hb-check">
+              <input v-model="formMentalEnabled" type="checkbox" />
+              启用心智模型（每 N 次心跳迭代一次自我画像）
+            </label>
+            <div v-if="formMentalEnabled" class="hb-form-grid-3 hb-mt">
+              <div class="hb-form-row">
+                <label>迭代间隔</label>
+                <input v-model.number="formIterationInterval" class="hb-input" type="number" min="3" max="100" />
               </div>
-              <div class="form-group">
-                <label class="checkbox-label">
-                  <input type="checkbox" v-model="formNotifyOnIteration" />
-                  <span>迭代后通知用户</span>
-                </label>
+              <div class="hb-form-row">
+                <label>画像容量（条/维度）</label>
+                <input v-model.number="formPortraitCapacity" class="hb-input" type="number" min="3" max="10" />
               </div>
-            </div>
-
-            <!-- 行动列表 -->
-            <div class="form-section">行动列表</div>
-            <div class="action-list">
-              <div v-for="(action, i) in formActions" :key="formActionKeys[i]" class="action-item">
-                <select v-model="action.type" class="action-type">
-                  <option v-for="(label, key) in actionTypeLabels" :key="key" :value="key">
-                    {{ label }}
-                  </option>
+              <div class="hb-form-row">
+                <label>迭代后</label>
+                <select v-model="formNotifyOnIteration" class="hb-input">
+                  <option :value="true">通知用户</option>
+                  <option :value="false">静默迭代</option>
                 </select>
-                <input v-model="action.instruction" placeholder="行动指令描述" class="action-input" />
-                <button
-                  class="icon-btn danger"
-                  title="删除该行动"
-                  @click="removeAction(i)"
-                  v-if="formActions.length > 1"
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18" stroke-linecap="round"/></svg>
-                </button>
               </div>
             </div>
-            <button class="add-action-btn" @click="addAction">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
-              <span>添加行动</span>
+
+            <div class="hb-form-sec">行动序列</div>
+            <div v-for="(action, i) in formActions" :key="formActionKeys[i]" class="hb-action-edit-row">
+              <select v-model="action.type" class="hb-input">
+                <option v-for="(label, key) in actionTypeLabels" :key="key" :value="key">{{ label }}</option>
+              </select>
+              <input v-model="action.instruction" class="hb-input" placeholder="行动指令描述" />
+              <button v-if="formActions.length > 1" class="icon-btn danger" title="删除该行动" @click="removeAction(i)">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+            <button class="hb-btn sm" @click="addAction">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              添加行动
             </button>
           </div>
-          <div class="modal-actions">
-            <button class="btn-cancel" @click="showRuleEditor = false">取消</button>
-            <button class="btn-save" @click="saveRule">保存</button>
+          <div class="hb-modal-foot">
+            <span class="hb-foot-note">
+              {{ editingRule ? `建于 ${formatShort(editingRule.createdAt)} · 更新 ${formatShort(editingRule.updatedAt)}` : '保存后立即开始计时' }}
+            </span>
+            <button class="hb-btn" @click="showRuleEditor = false">取消</button>
+            <button class="hb-btn primary" @click="saveRule">保存规则</button>
           </div>
         </div>
       </div>
@@ -1197,26 +1680,26 @@ onMounted(async () => {
     <!-- ═══════ 规则效果反馈弹窗 ═══════ -->
     <Teleport to="body">
       <div v-if="showFeedbackModal" class="modal-overlay" @click.self="showFeedbackModal = false">
-        <div class="modal-card" ref="showFeedbackModalRef" v-bind="showFeedbackModalAttrs">
-          <div class="modal-header">
-            <h3>效果反馈 — {{ feedbackRuleName }}</h3>
-            <button class="modal-close" @click="showFeedbackModal = false">&#10005;</button>
+        <div class="modal-card hb-modal slim" ref="showFeedbackModalRef" v-bind="showFeedbackModalAttrs">
+          <div class="hb-modal-head">
+            <div>
+              <span class="hb-panel-label">Rule Feedback</span>
+              <h3>效果反馈 · {{ feedbackRuleName }}</h3>
+            </div>
+            <button class="hb-modal-close" aria-label="关闭" @click="showFeedbackModal = false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
-          <div class="modal-body">
-            <p class="feedback-hint">
-              告诉 Agent 这条规则执行效果如何，你的反馈会在心智迭代时被参考。
-              可随时更新此内容。
-            </p>
-            <textarea
-              v-model="feedbackText"
-              class="feedback-textarea"
-              placeholder="例如：通知太频繁了，希望只在有真正重要事项时才通知；或者：建议很精准，继续保持..."
-              rows="6"
-            ></textarea>
+          <div class="hb-modal-body">
+            <p class="hb-hint hb-mb">告诉 Agent 这条规则执行得怎么样，内容会注入下一次心智迭代；可随时更新。</p>
+            <div class="hb-form-row">
+              <textarea v-model="feedbackText" class="hb-input" rows="6" placeholder="例如：通知太频繁了，希望只在有真正重要事项时才通知；或者：建议很精准，继续保持..."></textarea>
+            </div>
           </div>
-          <div class="modal-actions">
-            <button class="btn-cancel" @click="showFeedbackModal = false">取消</button>
-            <button class="btn-save" @click="saveFeedback">保存</button>
+          <div class="hb-modal-foot">
+            <span class="hb-foot-note">保存后在下一次迭代时生效</span>
+            <button class="hb-btn" @click="showFeedbackModal = false">取消</button>
+            <button class="hb-btn primary" @click="saveFeedback">保存反馈</button>
           </div>
         </div>
       </div>
@@ -1225,64 +1708,51 @@ onMounted(async () => {
     <!-- ═══════ 日志详情弹窗 ═══════ -->
     <Teleport to="body">
       <div v-if="showLogDetail && logDetailData" class="modal-overlay" @click.self="showLogDetail = false">
-        <div class="modal-card modal-lg" ref="showLogDetailModalRef" v-bind="showLogDetailModalAttrs">
-          <div class="modal-header">
-            <h3>日志详情</h3>
-            <button class="modal-close" @click="showLogDetail = false">&#10005;</button>
+        <div class="modal-card hb-modal slim" ref="showLogDetailModalRef" v-bind="showLogDetailModalAttrs">
+          <div class="hb-modal-head">
+            <div>
+              <span class="hb-panel-label">Strip Record · {{ formatShort(logDetailData.createdAt) }}</span>
+              <h3>日志详情 · {{ formatClock(logDetailData.createdAt) }}</h3>
+            </div>
+            <button class="hb-modal-close" aria-label="关闭" @click="showLogDetail = false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
-          <div class="modal-body">
-            <div class="detail-row">
-              <span class="detail-label">规则</span>
-              <span>{{ logDetailData.ruleName }}</span>
+          <div class="hb-modal-body">
+            <div class="hb-kv-grid">
+              <div class="hb-kv"><span>规则</span><b>{{ logDetailData.ruleName }}</b></div>
+              <div class="hb-kv">
+                <span>状态</span>
+                <b :class="logDetailData.status === 'success' ? 'ok' : logDetailData.status === 'failed' ? 'fail' : ''">
+                  {{ LOG_STATUS_LABEL[logDetailData.status] || logDetailData.status }}
+                </b>
+              </div>
+              <div class="hb-kv"><span>耗时</span><b class="mono">{{ formatDuration(logDetailData.durationMs) }}</b></div>
+              <div class="hb-kv"><span>模型</span><b class="mono">{{ logDetailData.model || '—' }}</b></div>
+              <div class="hb-kv"><span>Token</span><b class="mono">{{ logDetailData.tokenUsage ? `${logDetailData.tokenUsage.input} → ${logDetailData.tokenUsage.output}` : '—' }}</b></div>
+              <div class="hb-kv"><span>归档</span><b>{{ logDetailData.archived ? '已归档' : '未归档' }}</b></div>
             </div>
-            <div class="detail-row">
-              <span class="detail-label">状态</span>
-              <span class="status-pill" :class="logDetailData.status === 'success' ? 'ok' : logDetailData.status === 'failed' ? 'danger' : 'neutral'">
-                <i></i>{{ ({ success: '成功', failed: '失败', skipped: '跳过', idle: '空闲' } as Record<string, string>)[logDetailData.status] || logDetailData.status }}
-              </span>
-            </div>
-            <div class="detail-row">
-              <span class="detail-label">时间</span>
-              <span>{{ formatTime(logDetailData.createdAt) }}</span>
-            </div>
-            <div class="detail-row">
-              <span class="detail-label">耗时</span>
-              <span>{{ formatDuration(logDetailData.durationMs) }}</span>
-            </div>
-            <div class="detail-row" v-if="logDetailData.model">
-              <span class="detail-label">模型</span>
-              <span>{{ logDetailData.model }}</span>
-            </div>
-            <div class="detail-row" v-if="logDetailData.skipReason">
-              <span class="detail-label">跳过原因</span>
-              <span>{{ logDetailData.skipReason }}</span>
-            </div>
-            <div class="detail-block" v-if="logDetailData.thinking">
-              <span class="detail-label">Agent 输出</span>
-              <!-- markdown 渲染（替代原 pre 纯文本）：Agent 输出天然携带 markdown 语法 -->
-              <div class="detail-md">
+
+            <div v-if="logDetailData.skipReason" class="hb-form-sec">跳过原因</div>
+            <p v-if="logDetailData.skipReason" class="hb-hint">{{ logDetailData.skipReason }}</p>
+
+            <template v-if="logDetailData.thinking">
+              <div class="hb-form-sec">Agent 输出</div>
+              <div class="hb-md-box">
                 <MarkdownText :content="logDetailData.thinking" mode="full" />
               </div>
-            </div>
-            <!-- 轻量反馈标记 -->
-            <div class="detail-block log-feedback-section">
-              <span class="detail-label">这次执行效果如何？</span>
-              <div class="log-feedback-buttons">
-                <button
-                  class="feedback-mark-btn"
-                  :class="{ active: logDetailData.feedbackScore === 1 }"
-                  @click="setLogFeedback(logDetailData, 1)"
-                >有帮助</button>
-                <button
-                  class="feedback-mark-btn"
-                  :class="{ active: logDetailData.feedbackScore === -1 }"
-                  @click="setLogFeedback(logDetailData, -1)"
-                >无帮助</button>
-              </div>
+            </template>
+
+            <div class="hb-form-sec">这次执行效果如何</div>
+            <div class="hb-fb-row">
+              <button class="chip" :class="{ active: logDetailData.feedbackScore === 1 }" @click="setLogFeedback(logDetailData, 1)">有帮助</button>
+              <button class="chip" :class="{ active: logDetailData.feedbackScore === -1 }" @click="setLogFeedback(logDetailData, -1)">无帮助</button>
+              <span class="hb-hint">标记会参与下一次心智迭代</span>
             </div>
           </div>
-          <div class="modal-actions">
-            <button class="btn-cancel" @click="showLogDetail = false">关闭</button>
+          <div class="hb-modal-foot">
+            <span class="hb-foot-note">{{ formatShort(logDetailData.createdAt) }} · {{ logDetailData.archived ? '已归档' : '未归档' }}</span>
+            <button class="hb-btn" @click="showLogDetail = false">关闭</button>
           </div>
         </div>
       </div>
@@ -1291,64 +1761,74 @@ onMounted(async () => {
     <!-- ═══════ 心智模型详情弹窗 ═══════ -->
     <Teleport to="body">
       <div v-if="showMentalDetail && mentalDetailModel" class="modal-overlay" @click.self="showMentalDetail = false">
-        <div class="modal-card modal-lg" ref="showMentalDetailModalRef" v-bind="showMentalDetailModalAttrs">
-          <div class="modal-header">
-            <h3>心智模型 v{{ mentalDetailModel.version }}</h3>
-            <button class="modal-close" @click="showMentalDetail = false">&#10005;</button>
-          </div>
-          <div class="modal-body">
-            <div class="detail-row">
-              <span class="detail-label">累计执行</span>
-              <span>{{ mentalDetailModel.totalExecutions }} 次</span>
+        <div class="modal-card hb-modal" ref="showMentalDetailModalRef" v-bind="showMentalDetailModalAttrs">
+          <div class="hb-modal-head">
+            <div>
+              <span class="hb-panel-label">Mental · {{ mentalDetailRule?.name || '心智模型' }}</span>
+              <h3>心智模型 v{{ mentalDetailModel.version }}</h3>
             </div>
-            <div class="detail-row">
-              <span class="detail-label">上次迭代</span>
-              <span>{{ formatTime(mentalDetailModel.lastIterationAt) }}</span>
-            </div>
-
-            <!-- 自我画像 -->
-            <div class="mental-section">自我画像</div>
-            <div class="mental-dim-grid">
-              <div class="mental-dim-item" v-for="(items, key) in mentalDetailModel.selfPortrait" :key="key">
-                <div class="dim-title">{{ { strengths: '擅长', weaknesses: '不擅长', userPreferences: '用户偏好', behaviorPatterns: '行为模式' }[key] }}</div>
-                <div v-if="(items as string[]).length > 0" class="dim-tags">
-                  <span v-for="(item, i) in items" :key="item + '-' + i" class="dim-tag">{{ item }}</span>
-                </div>
-                <div v-else class="dim-empty">暂无</div>
-              </div>
-            </div>
-
-            <!-- 行为准则 -->
-            <div class="mental-section">行为准则</div>
-            <div class="mental-dim-grid">
-              <div class="mental-dim-item" v-for="(items, key) in mentalDetailModel.behavioralGuidelines" :key="key">
-                <div class="dim-title">{{ { shouldDo: '应该做', shouldNotDo: '不应该做', caveats: '注意事项' }[key] }}</div>
-                <div v-if="(items as string[]).length > 0" class="dim-tags">
-                  <span v-for="(item, i) in items" :key="item + '-' + i" class="dim-tag" :class="key === 'shouldNotDo' ? 'tag-negative' : key === 'caveats' ? 'tag-warning' : ''">{{ item }}</span>
-                </div>
-                <div v-else class="dim-empty">暂无</div>
-              </div>
-            </div>
-
-            <!-- 成长轨迹 -->
-            <div class="mental-section">成长轨迹</div>
-            <div class="growth-list">
-              <div v-for="log in (mentalDetailModel.growthLog || []).slice().reverse()" :key="log.version" class="growth-item">
-                <div class="growth-header">
-                  <span class="growth-ver">v{{ log.version }}</span>
-                  <span class="growth-time">{{ formatTime(log.timestamp) }}</span>
-                </div>
-                <div class="growth-summary">{{ log.summary }}</div>
-              </div>
-              <div v-if="!mentalDetailModel.growthLog?.length" class="dim-empty">尚未产生迭代</div>
-            </div>
-          </div>
-          <div class="modal-actions">
-            <button class="btn-save" :disabled="mentalIterating" @click="triggerMentalIteration(mentalDetailRuleId)">
-              {{ mentalIterating ? '迭代中...' : '手动迭代' }}
+            <button class="hb-modal-close" aria-label="关闭" @click="showMentalDetail = false">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
             </button>
-            <button class="btn-danger" @click="resetMental(mentalDetailRuleId); showMentalDetail = false">重置</button>
-            <button class="btn-cancel" @click="showMentalDetail = false">关闭</button>
+          </div>
+          <div class="hb-modal-body">
+            <div class="hb-kv-grid">
+              <div class="hb-kv"><span>累计执行</span><b class="mono">{{ mentalDetailModel.totalExecutions }} 次</b></div>
+              <div class="hb-kv"><span>上次迭代</span><b class="mono">{{ formatShort(mentalDetailModel.lastIterationAt) }}</b></div>
+              <div class="hb-kv"><span>画像容量</span><b class="mono">{{ mentalDetailRule?.mentalUnit.portraitCapacity ?? '—' }} 条 / 维度</b></div>
+            </div>
+
+            <div class="hb-form-sec">自我画像</div>
+            <div class="hb-dim-grid">
+              <div v-for="dim in PORTRAIT_DIMS" :key="dim.key" class="hb-dim-card">
+                <div class="hb-dim-title">
+                  <span>{{ dim.label }}</span>
+                  <b>{{ portraitItems(mentalDetailRuleId, dim.key).length }}</b>
+                </div>
+                <div v-if="portraitItems(mentalDetailRuleId, dim.key).length > 0" class="hb-dim-tags">
+                  <span v-for="(item, i) in portraitItems(mentalDetailRuleId, dim.key)" :key="item + '-' + i" class="hb-dim-tag" :class="{ neg: dim.key === 'weaknesses' }">{{ item }}</span>
+                </div>
+                <div v-else class="hb-dim-empty">暂无</div>
+              </div>
+            </div>
+
+            <div class="hb-form-sec">行为准则</div>
+            <div class="hb-dim-grid three">
+              <div v-for="dim in GUIDELINE_DIMS" :key="dim.key" class="hb-dim-card">
+                <div class="hb-dim-title">
+                  <span>{{ dim.label }}</span>
+                  <b>{{ guidelineItems(mentalDetailRuleId, dim.key).length }}</b>
+                </div>
+                <div v-if="guidelineItems(mentalDetailRuleId, dim.key).length > 0" class="hb-dim-tags">
+                  <span v-for="(item, i) in guidelineItems(mentalDetailRuleId, dim.key)" :key="item + '-' + i" class="hb-dim-tag" :class="{ neg: dim.key === 'shouldNotDo', warn: dim.key === 'caveats' }">{{ item }}</span>
+                </div>
+                <div v-else class="hb-dim-empty">暂无</div>
+              </div>
+            </div>
+
+            <div class="hb-form-sec">成长轨迹</div>
+            <div class="hb-growth">
+              <div v-for="log in growthOf(mentalDetailRuleId).slice().reverse()" :key="log.version" class="hb-growth-item">
+                <span class="hb-growth-ver">v{{ log.version }}</span>
+                <div>
+                  <div class="hb-gh">{{ formatShort(log.timestamp) }}</div>
+                  <p>{{ log.summary }}</p>
+                </div>
+              </div>
+              <div v-if="growthOf(mentalDetailRuleId).length === 0" class="hb-dim-empty">尚未产生迭代</div>
+            </div>
+          </div>
+          <div class="hb-modal-foot">
+            <span class="hb-foot-note">迭代后需用户确认是否采纳新准则</span>
+            <button class="hb-btn danger" @click="resetMental(mentalDetailRuleId); showMentalDetail = false">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4v6h6"/><path d="M4.6 13A8 8 0 1 0 6 6.3L4 8.2"/></svg>
+              重置
+            </button>
+            <button class="hb-btn" @click="showMentalDetail = false">关闭</button>
+            <button class="hb-btn primary" :disabled="mentalIterating" @click="triggerMentalIteration(mentalDetailRuleId)">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+              {{ mentalIterating ? '迭代中…' : '手动迭代' }}
+            </button>
           </div>
         </div>
       </div>
@@ -1357,20 +1837,22 @@ onMounted(async () => {
     <!-- ═══════ 自定义确认弹窗（替代原生 confirm） ═══════ -->
     <Teleport to="body">
       <div v-if="showConfirm" class="modal-overlay" @click.self="handleConfirm(false)">
-        <div class="modal-card modal-sm" ref="showConfirmModalRef" v-bind="showConfirmModalAttrs">
-          <div class="modal-header">
-            <h3 :class="{ 'confirm-danger-title': confirmDanger }">{{ confirmTitle }}</h3>
-            <button class="modal-close" @click="handleConfirm(false)">&#10005;</button>
+        <div class="modal-card hb-modal sm" ref="showConfirmModalRef" v-bind="showConfirmModalAttrs">
+          <div class="hb-modal-head">
+            <div>
+              <span class="hb-panel-label">Confirm</span>
+              <h3 :class="{ 'hb-danger-title': confirmDanger }">{{ confirmTitle }}</h3>
+            </div>
+            <button class="hb-modal-close" aria-label="关闭" @click="handleConfirm(false)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
           </div>
-          <div class="modal-body">
-            <pre class="confirm-message">{{ confirmMessage }}</pre>
+          <div class="hb-modal-body">
+            <pre class="hb-confirm-msg">{{ confirmMessage }}</pre>
           </div>
-          <div class="modal-actions">
-            <button class="btn-cancel" @click="handleConfirm(false)">取消</button>
-            <button
-              :class="confirmDanger ? 'btn-danger' : 'btn-save'"
-              @click="handleConfirm(true)"
-            >确定</button>
+          <div class="hb-modal-foot">
+            <button class="hb-btn" @click="handleConfirm(false)">取消</button>
+            <button :class="confirmDanger ? 'hb-btn danger' : 'hb-btn primary'" @click="handleConfirm(true)">确定</button>
           </div>
         </div>
       </div>
@@ -1389,8 +1871,17 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* ═══════ 布局骨架（阶段3 页头范式归一）：视图顶 38px 让位 TitleBar，页头固定、标签内容独立滚动 ═══════ */
-.heartbeat-view {
+/* ============================================================
+   心跳 · 监护仪 / 心电记录纸（Pulse Monitor）
+   - 监护条 = 方格纸（1 格 = 5 分钟）+ 波形 + 机器打印块 + 相位刻度
+   - 规则 = 节律程序卡（24h 节拍轨按真实 interval / quietHours / maxDailyTriggers 绘制）
+   - 日志 = 记录纸卷（按天分段、状态符号、段尾「裁下本段」）
+   - 心智 = 迭代册（自我画像 / 行为准则 / 最近迭代 + 版本脊）
+   方格纸只服务本页，按 3.5.1 准入不升格为全局基元，留在本组件内。
+   ============================================================ */
+
+/* ═══════ 布局骨架：顶部 38px 让位 TitleBar；页头/页签固定，内容独立滚动 ═══════ */
+.hb-view {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1398,411 +1889,1183 @@ onMounted(async () => {
   overflow: hidden;
 }
 
-/* ═══════ 页头（页头范式：20px 顶距 + 14px 底距 + 底部分隔线，与 MemoView 同规格） ═══════ */
-.heartbeat-header {
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ═══════ 页头 ═══════ */
+.hb-header {
   flex-shrink: 0;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 20px 0 14px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 18px 0 14px;
   border-bottom: 1px solid var(--border);
 }
-.heartbeat-brand { display: flex; flex-direction: column; gap: 2px; }
+.hb-head-main { min-width: 0; }
 .brand-label {
-  font-size: var(--fs-xs); letter-spacing: 1.5px;
-  text-transform: uppercase; color: var(--text-3);
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
 }
-.title-row { display: flex; align-items: center; gap: 10px; }
-.heartbeat-brand h2 { margin: 0; font-size: var(--fs-xl); font-weight: 500; color: var(--text); }
-/* state-pill 中性底全局提供，阶段色由模板内联覆盖（动态色无法静态收编） */
-.state-pill { background: var(--neutral-soft); }
-.header-note { font-size: 12px; color: var(--text-3); }
-.header-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-/* 外出模式：info 描边（驻守复用全局 chip.on-state 绿描边） */
-.chip.mode-away { border-color: var(--info); color: var(--info); }
-
-/* ═══════ ECG 心跳曲线卡（demo ecg-card 语言） ═══════ */
-.ecg-card {
-  background: var(--panel);
+.hb-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hb-title-row h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--text);
+}
+/* 阶段签：圆点 + 文案，颜色由相位令牌内联覆盖 */
+.hb-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 21px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border-radius: 99px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+.hb-state-pill i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.hb-head-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  letter-spacing: 0.03em;
+}
+.hb-head-meta b { color: var(--text-2); font-weight: 500; }
+.page-sub {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.6;
+  max-width: 560px;
+}
+.hb-head-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+/* 外出模式：info 描边（驻守复用全局 chip.on-state 绿描边） */
+.hb-head-actions .chip.mode-away { border-color: var(--info); color: var(--info); }
+/* 全局启停：按钮载体，内部复用全局 span.switch */
+.hb-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.hb-run-label { font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.hb-run[aria-pressed='true'] .hb-run-label { color: var(--text); }
+
+/* ═══════ 页签（下划线式：选中靠描边而非实心底） ═══════ */
+.hb-tabs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hb-tabs::-webkit-scrollbar { display: none; }
+.hb-tab {
+  position: relative;
+  margin-bottom: -1px;
+  padding: 9px 14px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+.hb-tab:hover { color: var(--text); }
+.hb-tab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+
+/* ═══════ 内容区 ═══════ */
+.hb-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 16px 0 28px;
+}
+.hb-panel { display: flex; flex-direction: column; }
+
+/* 面板标题行（规则 / 日志 / 心智共用） */
+.hb-panel-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.hb-panel-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 5px;
+}
+.hb-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.hb-count {
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+.hb-panel-hint { margin: 4px 0 0; font-size: 11.5px; color: var(--text-3); }
+
+/* ═══════ 监护条（签名单元） ═══════ */
+.hb-strip {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  flex: none;
+}
+.hb-strip-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.hb-rec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent);
+  animation: hb-rec-pulse 1.8s ease-in-out infinite;
+}
+.hb-strip.paused .hb-rec-dot { background: var(--text-3); animation: none; }
+@keyframes hb-rec-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.hb-strip-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.hb-strip-id {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.hb-strip-state { font-size: 11px; color: var(--text-3); }
+.hb-strip.paused .hb-strip-state { color: var(--warn); }
+
+/* 相位刻度：四态是真实枚举，当前态高亮 */
+.hb-phases { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.hb-ph {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+.hb-ph i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: 0.45; }
+.hb-ph.sleeping i { color: var(--text-3); }
+.hb-ph.thinking i { color: var(--info); }
+.hb-ph.acting i { color: var(--warn); }
+.hb-ph.resting i { color: var(--ok); }
+.hb-ph.on { border-color: var(--border); background: var(--panel); color: var(--text); }
+.hb-ph.on i { opacity: 1; }
+
+/* 方格纸：1 格 = 5 分钟（纯 CSS 结构线，不使用纹理贴图） */
+.hb-strip-body {
+  position: relative;
+  height: 152px;
+  background-color: var(--panel-2);
+  background-image:
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 7%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 7%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 13%, transparent) 0 1px, transparent 1px 60px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 13%, transparent) 0 1px, transparent 1px 60px);
+}
+/* 深色下格线降一档，否则方格纸会盖过波形（局部降级，无法用单一令牌表达） */
+:root[data-theme='dark'] .hb-strip-body {
+  background-image:
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 5%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 5%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 9%, transparent) 0 1px, transparent 1px 60px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 9%, transparent) 0 1px, transparent 1px 60px);
+}
+.hb-strip.paused .hb-strip-body { opacity: 0.55; }
+
+.hb-trace { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.hb-trace-base {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-3) 55%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+  vector-effect: non-scaling-stroke;
+}
+.hb-trace-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-2) 62%, transparent);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.hb-trace-live {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.hb-pen-line {
+  stroke: color-mix(in srgb, var(--accent) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  vector-effect: non-scaling-stroke;
+}
+.hb-pen-dot { fill: var(--accent); animation: hb-pen-pulse 2.4s ease-in-out infinite; }
+.hb-strip.paused .hb-pen-dot { animation: none; fill: var(--text-3); }
+@keyframes hb-pen-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+/* 机器打印参数块：压在方格纸上，纸底遮住格线，像监护仪左上角的打印区 */
+.hb-print {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+.hb-pc {
+  min-width: 108px;
+  padding: 7px 10px 8px;
+  border-right: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+.hb-pc:nth-child(2n) { border-right: 0; }
+.hb-pc:nth-child(n + 3) { border-bottom: 0; }
+.hb-pc span {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+.hb-pc b {
+  display: inline-block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text);
+}
+.hb-pc b.sm { font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.hb-pc em {
+  margin-left: 4px;
+  font-style: normal;
+  font-family: var(--sans);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+/* 撕线页脚：与页面其他页脚同档（10.5px mono），不能继承正文 13px */
+.hb-strip-foot {
+  padding: 8px 14px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
+}
+.hb-strip-foot b { color: var(--text-2); font-weight: 500; }
+/* 右侧走普通行内流，避免 flex gap 把「· 还有」拆开撑宽 */
+.hb-foot-side { white-space: nowrap; }
+
+/* ═══════ 概览栅格 ═══════ */
+.hb-ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+.hb-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
-.ecg-head {
-  display: flex; align-items: center; gap: 8px;
-  padding: 9px 14px; border-bottom: 1px solid var(--border-soft);
-  font-size: 12px; color: var(--text-3);
-}
-.live-dot {
-  width: 6px; height: 6px; border-radius: 50%; flex: none;
-  background: var(--accent);
-  animation: phase-pulse 1.6s ease-in-out infinite;
-}
-.live-dot.paused { background: var(--text-3); animation: none; }
-.ecg-head .last { margin-left: auto; font-family: var(--mono); font-size: 11px; }
-.ecg-body { position: relative; padding: 8px 10px; }
-.wave-svg { width: 100%; height: 40px; display: block; }
-.ecg-grid-line { stroke: var(--border-soft); stroke-width: 1; }
-.wave-ghost { stroke: var(--text-3); opacity: 0.45; }
-.wave-thinking { stroke: var(--info); opacity: 0.7; }
-.wave-all { stroke: var(--accent); opacity: 0.9; }
-.ecg-label { position: absolute; right: 14px; bottom: 6px; font-size: 11px; color: var(--text-3); }
-@keyframes phase-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-
-/* ═══════ 页内 tab（demo p-tab 语言：下划线式，active 强调下边框） ═══════ */
-.tab-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--border-soft); }
-.tab-btn {
-  padding: 9px 13px; font-size: 13px; font-family: inherit;
-  color: var(--text-2); background: transparent; border: none;
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
-  cursor: pointer; transition: color 0.12s; white-space: nowrap;
-}
-.tab-btn:hover { color: var(--text); }
-.tab-btn.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-
-/* ═══════ 标签内容（页头固定后的独立滚动区：min-height 0 允许 flex 收缩，上下留白补回原根容器间距） ═══════ */
-.tab-content { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 0 24px; }
-/* 定高滚动容器内的直接子卡片禁止收缩：否则内容超高时卡片被纵向压扁（ECG 曲线不可见的问题根因） */
-.tab-content > * { flex-shrink: 0; }
-/* 分组标签（demo card-label 语言） */
-.section-title {
-  font-size: 11px; font-weight: 500; color: var(--text-3);
-  letter-spacing: 0.05em; margin-bottom: 10px;
-}
-
-/* ═══════ 实时思考流（demo stream-card 语言：LIVE 呼吸点 + mono 正文 + role 语义色标签） ═══════ */
-.thought-stream { overflow: hidden; }
-.stream-head {
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 16px; border-bottom: 1px solid var(--border-soft);
-}
-.stream-head .t { font-size: 12.5px; font-weight: 600; color: var(--text); }
-.stream-head .live {
-  display: flex; align-items: center; gap: 4px;
-  font-size: 10.5px; color: var(--accent); font-weight: 500; letter-spacing: 0.05em;
-}
-.stream-head .live i {
-  width: 5px; height: 5px; border-radius: 50%;
-  background: var(--accent);
-  animation: phase-pulse 1.2s ease-in-out infinite;
-}
-.thought-list {
-  padding: 10px 16px; max-height: 220px; overflow-y: auto;
-  font-family: var(--mono); font-size: 12px; line-height: 2;
-}
-.thought-item { display: flex; gap: 10px; align-items: baseline; color: var(--text-2); }
-/* role 标签语义色收编：结果=ok绿 / 工具=accent / 思考=warn琥珀 / 反思=purple 扩展色 */
-.thought-tag {
-  flex: none; font-size: 10px; font-weight: 600; font-family: var(--sans);
-  padding: 1px 7px; border-radius: 4px;
-  min-width: 32px; text-align: center; letter-spacing: 0.05em;
-}
-.thought-tag.thinking { background: var(--warn-bg); color: var(--warn); }
-.thought-tag.tool_call { background: var(--accent-soft); color: var(--accent); }
-.thought-tag.tool_result { background: var(--ok-soft); color: var(--ok); }
-.thought-tag.reflect { background: var(--neutral-soft); color: var(--purple); }
-.thought-content { word-break: break-all; }
-
-/* ═══════ 活跃规则卡（demo rule-card 语言：accent-soft 图标块 + mono meta） ═══════ */
-.rule-cards { display: flex; flex-direction: column; gap: 6px; }
-.rule-card {
-  display: flex; align-items: center; gap: 14px;
-  padding: 14px 16px; cursor: pointer;
-}
-.rule-card.active { border-color: var(--accent); }
-.rule-icon {
-  width: 34px; height: 34px; border-radius: 9px; flex: none;
-  background: var(--accent-soft); color: var(--accent);
-  display: flex; align-items: center; justify-content: center;
-}
-.rule-card-info { min-width: 0; flex: 1; }
-.rule-card-name { font-size: 13px; font-weight: 600; color: var(--text); }
-.rule-card-meta { font-size: 11.5px; color: var(--text-3); margin-top: 2px; font-family: var(--mono); }
-.rule-card-badges { display: flex; gap: 4px; }
-
-/* ═══════ 规则管理 ═══════ */
-.rules-toolbar { display: flex; gap: 8px; }
-.rule-list { display: flex; flex-direction: column; gap: 6px; }
-.rule-item {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 14px;
-}
-.rule-item-left { display: flex; align-items: center; gap: 10px; }
-.rule-toggle {
-  padding: 2px 9px; font-size: 10.5px; font-weight: 700; font-family: var(--mono);
-  border-radius: 99px; border: 1px solid var(--border);
-  background: transparent; color: var(--text-3);
-  cursor: pointer; transition: all 0.15s;
-}
-.rule-toggle.on { background: var(--ok); color: #fff; border-color: var(--ok); }
-.rule-item-name { font-size: 13px; font-weight: 600; color: var(--text); }
-.rule-item-meta { font-size: 11.5px; color: var(--text-3); font-family: var(--mono); margin-top: 2px; }
-.rule-item-actions { display: flex; gap: 2px; }
-/* 已有反馈的效果反馈按钮：ok 色 */
-.rule-item-actions .icon-btn.has-feedback { color: var(--ok); }
-
-/* 模板选择 chips（全局 .chip + .active） */
-.template-section { margin-top: 8px; }
-.template-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.template-select-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
-
-/* ═══════ 日志面板 ═══════ */
-.logs-toolbar { display: flex; gap: 6px; flex-wrap: wrap; }
-.filter-select, .filter-date {
-  height: 28px; padding: 0 8px; font-size: 12px; font-family: inherit;
-  border-radius: 7px; border: 1px solid var(--border);
-  background: var(--chip-bg); color: var(--text-2);
-}
-.filter-date { max-width: 130px; }
-.logs-actions { display: flex; gap: 6px; }
-.log-list { display: flex; flex-direction: column; gap: 6px; }
-.log-item { display: flex; align-items: stretch; gap: 4px; padding: 8px 12px; }
-.log-item-main { flex: 1; cursor: pointer; min-width: 0; }
-.log-item-header { display: flex; justify-content: space-between; align-items: center; }
-.log-rule-name { font-size: 12.5px; font-weight: 600; color: var(--text); }
-.log-thinking { font-size: 12px; color: var(--text-2); margin-top: 4px; line-height: 1.4; word-break: break-all; }
-.log-meta {
-  display: flex; justify-content: space-between;
-  font-size: 11px; color: var(--text-3); margin-top: 4px;
-  font-family: var(--mono);
-}
-.log-item-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.log-item-actions .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.load-more { width: 100%; margin-top: 4px; }
-
-/* ═══════ 心智面板 ═══════ */
-.mental-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
-.mental-card-header { display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
-.mental-rule-name { font-size: 13px; font-weight: 600; color: var(--text); }
-.mental-version { font-size: 11px; color: var(--accent); margin-left: 6px; font-family: var(--mono); }
-.mental-meta { font-size: 11.5px; color: var(--text-3); }
-.mental-preview { display: flex; flex-direction: column; gap: 4px; }
-.mental-dimension { display: flex; gap: 6px; font-size: 12px; }
-.dim-label { color: var(--text-3); min-width: 36px; flex-shrink: 0; }
-.dim-value { color: var(--text-2); word-break: break-all; }
-.mental-actions { display: flex; gap: 6px; justify-content: flex-end; }
-/* chip 语义变体：触发迭代=ok / 重置=danger */
-.mental-actions .chip.approve { border-color: var(--ok); color: var(--ok); }
-.mental-actions .chip.reject { border-color: var(--danger); color: var(--danger); }
-.mental-actions .chip:disabled { opacity: 0.5; cursor: not-allowed; }
-
-/* ═══════ 心智详情弹窗内容 ═══════ */
-.mental-section {
-  font-size: 11px; font-weight: 600; color: var(--accent);
-  text-transform: uppercase; letter-spacing: 0.05em;
-  margin-top: 12px; margin-bottom: 6px;
-  border-top: 1px solid var(--border-soft); padding-top: 10px;
-}
-.mental-dim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.mental-dim-item { padding: 6px 8px; background: var(--chip-bg); border-radius: var(--r-md); }
-.dim-title { font-size: 11px; font-weight: 600; color: var(--text-3); margin-bottom: 4px; }
-.dim-tags { display: flex; flex-wrap: wrap; gap: 3px; }
-.dim-tag {
-  font-size: 11px; padding: 1px 7px; border-radius: var(--r-sm);
-  background: var(--accent-soft); color: var(--accent);
-}
-.dim-tag.tag-negative { background: var(--danger-soft); color: var(--danger); }
-.dim-tag.tag-warning { background: var(--warn-bg); color: var(--warn); }
-.dim-empty { font-size: 11px; color: var(--text-3); font-style: italic; }
-.growth-list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; }
-.growth-item { padding: 6px 8px; background: var(--chip-bg); border-radius: var(--r-md); }
-.growth-header { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); margin-bottom: 2px; font-family: var(--mono); }
-.growth-ver { font-weight: 600; color: var(--accent); }
-.growth-summary { font-size: 12px; color: var(--text-2); line-height: 1.4; }
-
-/* ═══════ 详情弹窗通用 ═══════ */
-.detail-row { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: 12.5px; color: var(--text); }
-.detail-label { color: var(--text-3); font-weight: 500; }
-.detail-block { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-/* Agent 输出 markdown 容器：沿用框体视觉与滚动上限 */
-.detail-md {
-  font-size: 12px; background: var(--panel-2); border: 1px solid var(--border);
-  border-radius: var(--r-md); padding: 8px; max-height: 300px; overflow-y: auto;
-}
-
-/* ═══════ 弹窗（全局 modal 全套已挂，本地仅覆盖结构差异） ═══════ */
-/* 模态 body：flex 纵向流（全局 modal-card padding 24px 外框保持） */
-.modal-body { display: flex; flex-direction: column; gap: 12px; }
-/* 宽表单卡（规则编辑）：覆盖为 header/body/actions 三段式 flex 滚动结构 */
-.modal-card.rule-editor {
-  display: flex; flex-direction: column; overflow: hidden; padding: 0;
-}
-.modal-card.rule-editor .modal-header {
-  margin-bottom: 0; padding: 14px 20px;
-  border-bottom: 1px solid var(--border-soft);
-}
-.modal-card.rule-editor .modal-body {
-  flex: 1; overflow-y: auto; padding: 18px 20px;
-}
-.modal-card.rule-editor .modal-actions {
-  margin-top: 0; padding: 12px 20px;
-  border-top: 1px solid var(--border-soft);
-}
-
-/* ═══════ 表单（令牌化：chip-bg 底 + border 描边 + accent 焦点） ═══════ */
-.form-group { display: flex; flex-direction: column; gap: 4px; }
-.form-group label { font-size: 12px; color: var(--text-3); font-weight: 500; }
-.form-group input, .form-group select {
-  padding: 7px 10px; font-size: 13px; font-family: inherit;
-  border-radius: var(--r-sm); border: 1px solid var(--border);
-  background: var(--chip-bg); color: var(--text); outline: none;
-}
-.form-group input:focus, .form-group select:focus { border-color: var(--accent); }
-.form-section {
-  font-size: 11px; font-weight: 600; color: var(--accent);
-  text-transform: uppercase; letter-spacing: 0.05em;
-  padding-top: 10px; border-top: 1px solid var(--border-soft);
-}
-.form-group-inline { display: flex; gap: 12px; }
-.form-group.half { flex: 1; }
-.form-hint { font-size: 11px; color: var(--text-3); font-weight: 400; }
-.radio-group { display: flex; flex-direction: column; gap: 8px; }
-.radio-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
-.radio-hint { font-size: 12px; color: var(--text-3); margin-left: 4px; }
-.checkbox-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); cursor: pointer; }
-/* ═══════ 行动列表（行间留白 + 底部虚线添加控件） ═══════ */
-/* 原实现：行动行无间距、添加按钮用 .chip（筛选标签语义），视觉上像标签而非控件 */
-.action-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.action-item { display: flex; gap: 6px; align-items: center; }
-.action-type {
-  width: 70px; padding: 6px; font-size: 12px; font-family: inherit;
-  border-radius: var(--r-sm); border: 1px solid var(--border);
-  background: var(--chip-bg); color: var(--text);
-  flex: none;
-}
-.action-input {
-  flex: 1; padding: 6px 10px; font-size: 12.5px; font-family: inherit;
-  border-radius: var(--r-sm); border: 1px solid var(--border);
-  background: var(--chip-bg); color: var(--text); outline: none;
-}
-.action-input:focus { border-color: var(--accent); }
-/* 添加行动：整行虚线按钮，强调「新增一行」而非筛选 */
-.add-action-btn {
-  display: flex; align-items: center; justify-content: center; gap: 5px;
-  width: 100%; margin-top: 8px; padding: 7px 10px;
-  font-size: 12.5px; font-family: inherit; color: var(--text-3);
-  background: transparent; border: 1px dashed var(--border);
-  border-radius: var(--r-sm); cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-}
-.add-action-btn:hover {
-  color: var(--accent); border-color: var(--accent); background: var(--chip-bg);
-}
-.model-config, .mental-config { display: flex; flex-direction: column; gap: 8px; }
-
-/* ═══════ 空态提示（列表内轻量空文案；大空态用全局 .empty-state） ═══════ */
-.empty-hint { text-align: center; color: var(--text-3); font-size: 12.5px; padding: 20px; }
-
-/* ═══════ 概览顶部：统计卡 + 最近心跳（demo overview-grid 语言） ═══════ */
-.overview-top { display: grid; grid-template-columns: 230px 1fr; gap: 12px; }
-@media (max-width: 900px) { .overview-top { grid-template-columns: 1fr; } }
-
-/* 生命体征统计卡（demo stat-card 语言：34px mono 中性大数字 + 分隔统计行） */
-.vital-card { padding: 16px; display: flex; flex-direction: column; }
-.vital-rate { display: flex; align-items: baseline; gap: 5px; }
-.rate-value {
-  font-family: var(--mono); font-size: 34px; font-weight: 600;
-  letter-spacing: -0.03em; line-height: 1; color: var(--text);
-}
-.rate-value.pulsing { animation: rate-pulse 1s ease-in-out infinite; }
-@keyframes rate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-.rate-unit { font-size: 11px; color: var(--text-3); font-weight: 500; letter-spacing: 0.06em; }
-.vital-rows {
-  margin-top: 14px; border-top: 1px solid var(--border-soft);
-  padding-top: 10px; display: flex; flex-direction: column; gap: 8px;
-}
-.vital-row { display: flex; align-items: center; font-size: 12.5px; }
-.vital-label { color: var(--text-3); width: 52px; flex: none; }
-.vital-val { color: var(--text); font-weight: 500; }
-
-/* 最近心跳（demo beat-row 语言：mono 时间 + 规则胶囊 + 状态符号） */
-.recent-summary { padding: 14px 16px; }
-.recent-list { display: flex; flex-direction: column; }
-.recent-item {
-  display: flex; align-items: center; gap: 10px; font-size: 12.5px;
-  padding: 7px 4px; cursor: pointer;
-  border-bottom: 1px solid var(--border-soft);
-}
-.recent-item:last-child { border-bottom: 0; }
-.recent-item:hover { background: var(--hover); border-radius: var(--r-sm); }
-.recent-time { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); flex-shrink: 0; min-width: 86px; }
-.recent-rule {
-  flex-shrink: 0; font-size: 10.5px; font-weight: 500;
-  background: var(--chip-bg); color: var(--text-2);
-  padding: 2px 8px; border-radius: 99px;
-}
-.recent-status { flex-shrink: 0; font-size: 11px; }
-.recent-status.success { color: var(--ok); }
-.recent-status.failed { color: var(--danger); }
-.recent-status.skipped, .recent-status.idle { color: var(--text-3); }
-.recent-hint { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-
-/* ═══════ 规则效果反馈弹窗 ═══════ */
-.feedback-hint {
-  color: var(--text-2);
-  font-size: 12.5px;
-  margin: 0 0 8px 0;
-  line-height: 1.5;
-}
-.feedback-textarea {
-  width: 100%;
-  min-height: 120px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  font-size: 13px;
-  font-family: inherit;
-  resize: vertical;
-  background: var(--chip-bg);
-  color: var(--text);
-  box-sizing: border-box;
-}
-.feedback-textarea:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-/* ═══════ 日志轻量反馈标记 ═══════ */
-.log-feedback-section { margin-top: 12px; }
-.log-feedback-buttons {
+.hb-box-head {
   display: flex;
-  gap: 12px;
-  margin-top: 8px;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
 }
-.feedback-mark-btn {
-  padding: 6px 14px;
+.hb-box-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.hb-box-mono {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ═══════ 节律条目（概览左） ═══════ */
+.hb-rhythm { padding: 13px 14px 12px; }
+.hb-rhythm + .hb-rhythm { border-top: 1px dashed var(--border-soft); }
+.hb-rhythm-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.hb-rhythm-name { font-size: 13px; font-weight: 600; letter-spacing: -0.005em; color: var(--text); }
+.hb-rhythm-int {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  color: var(--text-2);
+}
+
+/* 24 小时节拍轨：格线 = 2 小时，安静带 = quietHours，节拍 = 预计触发点 */
+.hb-rail { margin-top: 10px; }
+.hb-rail-track {
+  position: relative;
+  height: 30px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background-color: var(--panel-2);
+  background-image: repeating-linear-gradient(90deg, var(--border-soft) 0 1px, transparent 1px 8.3333%);
+  overflow: hidden;
+}
+.hb-quiet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--neutral-soft);
+  border-left: 1px dashed var(--border);
+  border-right: 1px dashed var(--border);
+}
+.hb-tick {
+  position: absolute;
+  bottom: 5px;
+  width: 2px;
+  height: 9px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+}
+.hb-quiet-label {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.hb-rail-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  padding: 0 1px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+.hb-rhythm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 7px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.hb-rhythm-meta b { color: var(--text-2); font-weight: 500; font-family: var(--mono); }
+
+/* ═══════ 最近心跳（概览右） ═══════ */
+.hb-beat-list { display: flex; flex-direction: column; flex: 1; }
+.hb-beat {
+  display: grid;
+  grid-template-columns: 46px 14px 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.hb-beat:hover { background: var(--hover); }
+.hb-beat:last-child { border-bottom: 0; }
+.hb-beat-t { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
+.hb-beat-g { font-family: var(--mono); font-size: 11px; text-align: center; }
+.hb-beat-g.ok { color: var(--ok); }
+.hb-beat-g.fail { color: var(--danger); }
+.hb-beat-g.skip, .hb-beat-g.idle { color: var(--text-3); }
+.hb-beat-rule {
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hb-beat-txt {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hb-beat-txt.mute { color: var(--text-3); }
+
+.hb-box-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+.hb-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.hb-link-btn:hover { color: var(--accent-hover); }
+
+/* ═══════ 实时思考流 ═══════ */
+.hb-stream {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.hb-stream-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.hb-stream-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.hb-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--accent);
+}
+.hb-live i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: hb-rec-pulse 1.4s ease-in-out infinite;
+}
+.hb-stream-hint { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.hb-stream-body {
+  max-height: 248px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 8px 14px 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.95;
+}
+.hb-th { display: flex; align-items: baseline; gap: 9px; }
+.hb-th-ts { flex: none; font-size: 10px; color: var(--text-3); }
+.hb-role {
+  flex: none;
+  min-width: 30px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+.hb-role.think { background: var(--warn-bg); color: var(--warn); }
+.hb-role.tool { background: var(--accent-soft); color: var(--accent); }
+.hb-role.result { background: var(--ok-soft); color: var(--ok); }
+.hb-role.content { background: var(--chip-bg); color: var(--text-2); }
+.hb-role.reflect { background: color-mix(in srgb, var(--info) 15%, var(--panel)); color: var(--info); }
+.hb-role.error { background: var(--danger-soft); color: var(--danger); }
+.hb-th-txt { min-width: 0; color: var(--text-2); word-break: break-word; }
+
+/* ═══════ 规则页：节律程序卡 ═══════ */
+.hb-rule-list { display: flex; flex-direction: column; gap: 14px; }
+.hb-rule-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  transition: border-color 0.12s;
+}
+.hb-rule-card:hover { border-color: var(--text-3); }
+/* 停用：降一档底色 + 虚线状态签，不隐藏（仍可编辑启停） */
+.hb-rule-card.off { background: var(--panel-2); }
+.hb-rule-card.off .hb-rule-grid { opacity: 0.55; }
+
+.hb-rule-top { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 12px; }
+.hb-rule-no {
+  flex: none;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+}
+.hb-rule-head { min-width: 0; flex: 1; }
+.hb-rule-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  flex-wrap: wrap;
+}
+.hb-rule-head p { margin: 3px 0 0; font-size: 11.5px; color: var(--text-3); line-height: 1.5; }
+.hb-switch-wrap { padding: 2px 0 0; border: 0; background: transparent; cursor: pointer; display: inline-flex; }
+
+.hb-rule-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 18px;
+  align-items: center;
+  padding: 0 16px 14px;
+}
+.hb-rule-rhythm .hb-rail { margin-top: 0; }
+.hb-rule-actions { border-left: 1px solid var(--border-soft); padding-left: 16px; }
+.hb-mini-label {
+  margin-bottom: 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.hb-act {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.hb-act:last-child { border-bottom: 0; }
+.hb-act-type {
+  flex: none;
+  min-width: 28px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+.hb-act-type.think { background: var(--warn-bg); color: var(--warn); }
+.hb-act-type.notify { background: var(--accent-soft); color: var(--accent); }
+.hb-act-type.execute { background: var(--chip-bg); color: var(--text-2); }
+.hb-act-type.reflect { background: color-mix(in srgb, var(--info) 15%, var(--panel)); color: var(--info); }
+.hb-act-txt {
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.hb-rule-foot { background: var(--panel-2); padding: 7px 14px; }
+.hb-foot-actions { display: flex; align-items: center; gap: 4px; }
+.hb-foot-note { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+
+/* 范式模板：从模板起步，不是「功能推荐」 */
+.hb-template-block { margin-top: 22px; }
+.hb-template-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.hb-tmpl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.hb-tmpl:hover { border-color: var(--accent); background: var(--accent-soft); }
+.hb-tmpl b { font-size: 12px; font-weight: 600; color: var(--text); }
+.hb-tmpl span { font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.hb-tmpl em {
+  margin-top: 3px;
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+/* ═══════ 日志页：记录纸卷 ═══════ */
+.hb-log-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.hb-log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.hb-select, .hb-date {
+  height: 30px;
+  padding: 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   background: var(--panel);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-family: inherit;
+  outline: none;
+}
+.hb-select:focus, .hb-date:focus { border-color: var(--text-3); }
+.hb-date { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.hb-toolbar-sep { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.hb-toolbar-note {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--text-3);
+}
+.hb-toolbar-note b { color: var(--text-2); font-weight: 500; }
+
+.hb-roll {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+/* 纸卷分段头：日期 + 当天条数，像从纸卷上折出的一道折痕 */
+.hb-roll-seg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.hb-roll-seg:first-child { border-top: 0; }
+.hb-seg-day { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; color: var(--text-2); }
+.hb-seg-today { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: 0.06em; }
+.hb-seg-rule { flex: 1; height: 1px; background: var(--border-soft); }
+.hb-seg-meta { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+
+.hb-log-row {
+  display: grid;
+  grid-template-columns: 64px 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 16px;
+  border-bottom: 1px dashed var(--border-soft);
   cursor: pointer;
-  transition: all 0.12s;
+  transition: background 0.12s;
 }
-.feedback-mark-btn:hover {
-  border-color: var(--accent);
+.hb-log-row:hover { background: var(--hover); }
+.hb-log-time { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); padding-top: 1px; }
+.hb-log-mark { font-family: var(--mono); font-size: 12px; line-height: 1.2; text-align: center; }
+.hb-log-mark.ok { color: var(--ok); }
+.hb-log-mark.fail { color: var(--danger); }
+.hb-log-mark.skip, .hb-log-mark.idle { color: var(--text-3); }
+.hb-log-main { min-width: 0; }
+.hb-log-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.hb-log-rule { font-size: 11.5px; color: var(--text-2); }
+.hb-log-dur, .hb-log-tok {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.hb-log-txt {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
-.feedback-mark-btn.active {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
+.hb-log-row.skipped .hb-log-txt, .hb-log-row.idle .hb-log-txt { color: var(--text-3); }
+.hb-log-ops { display: flex; align-items: center; gap: 2px; opacity: 0.55; transition: opacity 0.12s; }
+.hb-log-row:hover .hb-log-ops { opacity: 1; }
+.hb-log-ops .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* 段尾裁切线：两侧虚线 + 中间字标 */
+.hb-roll-cut {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+.hb-roll-cut::before, .hb-roll-cut::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, var(--border) 0 4px, transparent 4px 8px);
+}
+.hb-roll-foot { background: var(--panel-2); padding: 7px 16px; }
+
+/* ═══════ 心智页：迭代册 ═══════ */
+.hb-mental-list { display: flex; flex-direction: column; gap: 14px; }
+.hb-mc {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.hb-mc-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; flex-wrap: wrap; }
+.hb-mc-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--text-3);
+}
+.hb-mc-id { min-width: 0; }
+.hb-mc-head h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.hb-mc-sub { margin: 2px 0 0; font-size: 10.5px; color: var(--text-3); }
+.hb-mc-exec { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--text-2); }
+.hb-mc-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 16px;
+  padding: 0 16px 12px;
+}
+.hb-mc-col { min-width: 0; }
+.hb-mc-col + .hb-mc-col { border-left: 1px solid var(--border-soft); padding-left: 16px; }
+
+/* 最近迭代摘要：growthLog 的真实内容，填住右侧空档又不新增字段 */
+.hb-gm { padding: 4px 0; border-bottom: 1px dashed var(--border-soft); }
+.hb-gm:last-child { border-bottom: 0; }
+.hb-gm span { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: 0.03em; }
+.hb-gm p {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.hb-dim-row {
+  display: grid;
+  grid-template-columns: 52px 22px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11px;
+}
+.hb-dim-row:last-child { border-bottom: 0; }
+.hb-dim-row > span:first-child { color: var(--text-3); }
+.hb-dim-row b { font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--text-2); }
+.hb-dim-first { min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hb-mc-foot { background: var(--panel-2); padding: 7px 14px; }
+
+/* ═══════ 空态：一条规则都没有 ═══════ */
+.hb-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 16px;
+  padding: 34px 20px 30px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  text-align: center;
+}
+.hb-mt-lg { margin-top: 16px; }
+.hb-plate {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  color: var(--text-3);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.hb-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  color: var(--text-2);
+  opacity: 0.18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.hb-plate > * { position: relative; }
+:root[data-theme='dark'] .hb-plate { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.hb-empty-box h3 { margin: 13px 0 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.hb-empty-box p {
+  margin: 5px 0 0;
+  max-width: 380px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-3);
+}
+.hb-empty-tmpl { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+.hb-empty-box .btn-primary { margin-top: 14px; }
+
+/* 列表内轻量空文案 */
+.hb-empty-hint {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 
-/* ═══════ 自定义确认弹窗 ═══════ */
-.confirm-danger-title { color: var(--danger); }
-.confirm-message {
+/* ═══════ 通用小件：印章 / 按钮 ═══════ */
+.hb-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.hb-stamp i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.hb-stamp.ok { color: var(--ok); }
+.hb-stamp.warn { color: var(--warn); }
+.hb-stamp.danger { color: var(--danger); }
+.hb-stamp.info { color: var(--info); }
+.hb-stamp.mute { color: var(--text-3); border-style: dashed; }
+
+.hb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
   font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.hb-btn:hover { border-color: var(--text-3); color: var(--text); }
+.hb-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.hb-btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.hb-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.hb-btn.danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+.hb-btn.sm { height: 26px; padding: 0 8px; font-size: 11px; }
+.hb-btn[disabled] { opacity: 0.38; cursor: not-allowed; }
+
+/* ═══════ 模态：保留全局 modal-overlay / modal-card（遮罩与动效），仅覆盖结构 ═══════ */
+.modal-card.hb-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 64px);
+  padding: 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.modal-card.hb-modal.slim { width: min(600px, calc(100vw - 32px)); }
+.modal-card.hb-modal.sm { width: min(400px, calc(100vw - 32px)); }
+.hb-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.hb-modal-head h3 { margin: 3px 0 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.hb-danger-title { color: var(--danger) !important; }
+.hb-modal-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px;
+  cursor: pointer;
+}
+.hb-modal-close:hover { color: var(--text); }
+.hb-modal-close svg { display: block; }
+.hb-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 14px 16px 18px;
+}
+.hb-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.hb-foot-note { margin-right: auto; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+
+/* ═══════ 模态内表单 ═══════ */
+.hb-form-row { margin-bottom: 11px; }
+.hb-form-row > label { display: block; margin-bottom: 5px; font-size: 11px; color: var(--text-2); }
+.hb-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.12s;
+}
+.hb-input:focus { border-color: var(--accent); }
+select.hb-input { color: var(--text-2); }
+textarea.hb-input { height: auto; padding: 8px 9px; line-height: 1.7; resize: vertical; }
+.hb-form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.hb-form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.hb-mt { margin-top: 10px; }
+.hb-mb { margin-bottom: 10px; }
+.hb-form-sec {
+  margin: 16px 0 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.hb-range-row { display: flex; align-items: center; gap: 8px; }
+.hb-range-row .hb-input { width: 108px; font-family: var(--mono); }
+.hb-range-row > span { font-size: 11px; color: var(--text-3); }
+.hb-hint { margin: 0; font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.hb-check { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-2); cursor: pointer; }
+.hb-check input { accent-color: var(--accent); }
+.hb-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.hb-mode-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hb-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.hb-mode-card:hover { border-color: var(--text-3); }
+.hb-mode-card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.hb-mode-card input { margin-top: 2px; accent-color: var(--accent); }
+.hb-mode-card b { display: block; font-size: 12px; font-weight: 600; color: var(--text); }
+.hb-mode-card span { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.5; color: var(--text-3); }
+.hb-action-edit-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 28px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.hb-action-edit-row .hb-input { height: 30px; }
+
+/* ═══════ 键值网格 / 详情 ═══════ */
+.hb-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--border-soft);
+  overflow: hidden;
+}
+.hb-kv { padding: 8px 10px; background: var(--panel); }
+.hb-kv span { display: block; font-size: 10px; color: var(--text-3); }
+.hb-kv b { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 500; color: var(--text); }
+.hb-kv b.mono { font-family: var(--mono); }
+.hb-kv b.ok { color: var(--ok); }
+.hb-kv b.fail { color: var(--danger); }
+
+.hb-md-box {
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--text-2);
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.hb-fb-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* 心智详情：维度网格 + 版本脊 */
+.hb-dim-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hb-dim-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.hb-dim-card {
+  padding: 10px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.hb-dim-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+.hb-dim-title b { font-weight: 500; color: var(--text-2); }
+.hb-dim-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.hb-dim-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  background: var(--panel-2);
+  font-size: 10.5px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+.hb-dim-tag.neg { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--border-soft)); }
+.hb-dim-tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--border-soft)); }
+.hb-dim-empty { font-size: 10.5px; color: var(--text-3); }
+
+.hb-growth { display: flex; flex-direction: column; }
+.hb-growth-item {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border-soft);
+}
+.hb-growth-item:last-child { border-bottom: 0; }
+.hb-growth-ver {
+  align-self: start;
+  padding-top: 1px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--accent);
+  border-right: 1px solid var(--border-soft);
+}
+.hb-gh { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.hb-growth-item p { margin: 3px 0 0; font-size: 11.5px; line-height: 1.65; color: var(--text-2); }
+
+/* 确认弹窗正文 */
+.hb-confirm-msg {
+  margin: 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.65;
   color: var(--text-2);
   white-space: pre-wrap;
   word-break: break-word;
-  margin: 0;
-  background: transparent;
 }
 
-/* ═══════ Toast 通知（语义色圆点 + 边框，无 emoji） ═══════ */
+/* ═══════ Toast 通知（语义色圆点，无 emoji） ═══════ */
 .toast-container {
   position: fixed;
   top: 24px;
@@ -1829,9 +3092,59 @@ onMounted(async () => {
 .toast-container.info { border-color: var(--accent); }
 .toast-container.info .toast-dot { background: var(--accent); }
 .toast-message { white-space: nowrap; }
-
 .toast-enter-active { transition: all 0.3s ease; }
 .toast-leave-active { transition: all 0.25s ease; }
 .toast-enter-from { opacity: 0; transform: translateX(-50%) translateY(-16px); }
 .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(-16px); }
+
+/* ═══════ 响应式 ═══════ */
+@media (max-width: 1024px) {
+  .hb-ov-grid { grid-template-columns: 1fr; }
+  .hb-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .hb-rule-grid { grid-template-columns: 1fr; gap: 12px; }
+  .hb-rule-actions {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--border-soft);
+    padding-top: 10px;
+  }
+  .hb-mc-body { grid-template-columns: 1fr; gap: 0; }
+  .hb-mc-col + .hb-mc-col {
+    margin-top: 10px;
+    padding-top: 6px;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px dashed var(--border-soft);
+  }
+}
+@media (max-width: 760px) {
+  .hb-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .hb-head-actions { width: 100%; }
+  .page-sub { max-width: none; }
+  .hb-strip-body { height: 144px; }
+  .hb-print { left: 10px; top: 10px; }
+  .hb-pc { min-width: 84px; padding: 6px 8px 7px; }
+  .hb-pc b { font-size: 16px; }
+  /* 相位在页头阶段签与打印块里仍然可见，窄屏不重复占位 */
+  .hb-phases { display: none; }
+  .hb-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hb-dim-grid, .hb-dim-grid.three { grid-template-columns: 1fr; }
+  .hb-toolbar-note { margin-left: 0; width: 100%; }
+  .hb-beat { grid-template-columns: 42px 14px 64px minmax(0, 1fr); }
+  .hb-log-row { grid-template-columns: 58px 18px minmax(0, 1fr) auto; }
+  .hb-log-ops { opacity: 1; }
+  .hb-form-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modal-card.hb-modal { max-height: calc(100vh - 24px); }
+}
+@media (max-width: 560px) {
+  .hb-beat { grid-template-columns: 42px 14px minmax(0, 1fr); }
+  .hb-beat-rule { display: none; }
+  .hb-log-tok { display: none; }
+  .hb-toolbar-note { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb-rec-dot, .hb-pen-dot, .hb-live i { animation: none; }
+}
 </style>
