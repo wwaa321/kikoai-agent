@@ -2,7 +2,8 @@
 #
 # 设计说明：
 # - 只构建 Apple Silicon (arm64) 版本；x64 版本暂不纳入
-# - macos-14 是 arm64 runner，原生架构直接匹配，避免交叉打包时 sqlite3 架构错配
+# - macos-15 是 arm64 runner（3 核 M1 / 7GB），原生架构直接匹配，避免交叉打包时 sqlite3 架构错配
+#   注意：macos-14 已被 GitHub 从支持列表移除，写 macos-14 会报 "configuration ... is not supported"
 # - 未配置签名证书 → 产物未公证：下载后首次打开需右键「打开」，或执行 xattr -cr
 # - 镜像策略：CI 在 GitHub 内网，官方源更快；本地开发仍走 .npmrc 的国内镜像
 name: Build macOS (arm64)
@@ -25,7 +26,7 @@ concurrency:
 jobs:
   build:
     name: macOS arm64
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
 
     env:
