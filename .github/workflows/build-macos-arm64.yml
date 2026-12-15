@@ -64,9 +64,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-electron-
 
-      - name: 安装依赖
-        # npm ci 会执行 postinstall（electron-builder install-app-deps），按 Electron 29 准备原生模块
-        run: npm ci
+      - name: 安装依赖（跳过生命周期脚本）
+        # 不能用默认 npm ci：
+        # postinstall 会执行 `electron-builder install-app-deps` → `npm rebuild sqlite3`，
+        # 预编译不可用时回退 node-gyp 本地编译，在 CI 上极易失败（本地也会因缺少编译链失败）
+        run: npm ci --ignore-scripts
+
+      - name: 安装 sqlite3 预编译二进制（darwin-arm64 / N-API）
+        # 与 package.json 的 fix:sqlite 脚本同一思路：
+        # 直接用 prebuild-install 拉官方预编译产物，绕开本地编译
+        run: |
+          cd node_modules/sqlite3
+          npx prebuild-install --runtime napi --target 6 --arch arm64 --platform darwin --verbose
+
+      - name: 补装 Electron 运行时
+        # --ignore-scripts 会跳过 electron 包自带的 postinstall（这一步是下载对应平台 dist）
+        # electron-builder 打包时会自行下载，这里主要是预热缓存、避免打包阶段超时
+        run: node node_modules/electron/install.js
 
       - name: 校验 sqlite3 原生模块架构
         run: |
