@@ -29,6 +29,7 @@ website/
 *.tsbuildinfo
 rcedit.exe
 agent.py
+icon-1024.png
 scripts/fix-exe-metadata.js
 
 # 根目录 md 默认视为内部设计文档，仅保留面向使用者的两份
