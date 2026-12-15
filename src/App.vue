@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Sidebar from './components/Sidebar.vue';
 import ChatWindow from './components/ChatWindow.vue';
+import DashboardView from './components/DashboardView.vue';
 import Settings from './components/Settings.vue';
 import HistoryView from './components/HistoryView.vue';
 import MemoryView from './components/MemoryView.vue';
@@ -45,14 +46,28 @@ const extensionComponentMap: Record<string, Component> = {
 
 const toolboxStore = useToolboxStore();
 
-const activePage = ref('chat');
+const activePage = ref(readStartupPage());
 const currentSessionId = ref<string | null>(null);
+
+/**
+ * 启动落点：默认聊天；用户在设置里开启「启动时进入仪表盘」后落在仪表盘。
+ * 用 localStorage 持久化（与 sidebar-expanded / kiko-theme 同一套偏好存储）。
+ */
+function readStartupPage(): string {
+  try {
+    return localStorage.getItem('kiko-startup-page') === 'dashboard' ? 'dashboard' : 'chat';
+  } catch (err) {
+    // 存储不可用时回退默认值，不影响启动
+    console.warn('[App] 读取启动页偏好失败，回退聊天:', err);
+    return 'chat';
+  }
+}
 
 // 侧边栏默认展开；用户主动收起后由 localStorage 记住偏好
 const sidebarExpanded = ref(true);
 
 // 核心页面 ID 列表（用于 placeholder 条件判断）
-const corePageIds = ['chat', 'history', 'memory', 'knowledge', 'settings', 'user'];
+const corePageIds = ['dashboard', 'chat', 'history', 'memory', 'knowledge', 'settings', 'user'];
 
 const pendingNotePath = ref<string | null>(null);
 
@@ -140,6 +155,7 @@ onMounted(async () => {
     />
     <Sidebar 
       :expanded="sidebarExpanded" 
+      :active-page="activePage"
       @change="handleMenuChange" 
     />
     <main class="main-content" :class="{ 'sidebar-expanded': sidebarExpanded }">
@@ -148,6 +164,12 @@ onMounted(async () => {
         :session-id="currentSessionId"
         @session-created="handleSessionCreated"
         @new-session="handleSessionSelect(null)"
+      />
+      <DashboardView
+        v-if="activePage === 'dashboard'"
+        @navigate="handleMenuChange"
+        @open-session="handleSessionSelect"
+        @new-chat="handleSessionSelect(null)"
       />
       <HistoryView 
         v-if="activePage === 'history'" 

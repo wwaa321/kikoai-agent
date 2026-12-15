@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-state="ready">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KikoAI · 知识库配置（原型）</title>
+<style>
+/* ============================================================
+   设计令牌：与 src/style.css 一致（亮色暖纸默认）
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --accent-rgb: 217, 115, 79;
+  --ok: #3E9B6E;
+  --warn: #B07A1F;
+  --chip-bg: #F6F5F2;
+  --hover: rgba(28, 27, 24, .05);
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --bg: #191817;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-soft: #3B2A20;
+  --accent-hover: #E78A66;
+  --accent-rgb: 224, 120, 82;
+  --ok: #5FAE86;
+  --warn: #D9A648;
+  --chip-bg: #302F29;
+  --hover: rgba(255, 255, 255, .05);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  min-height: 100vh;
+  padding: 28px 32px 56px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ============================================================
+   原型控制条（评审用，落地时不进代码）
+   ============================================================ */
+.proto-bar {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--text-3);
+}
+.proto-bar .proto-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.proto-bar button {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 11px;
+  cursor: pointer;
+}
+.proto-bar button:hover { border-color: var(--text-3); color: var(--text); }
+
+/* ============================================================
+   页面骨架
+   ============================================================ */
+.page { max-width: 920px; margin: 0 auto; }
+
+.page-header {
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
+}
+.page-header h3 { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.page-header .page-sub {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/* ============================================================
+   索引卡盒：底座 + 铭牌
+   ============================================================ */
+.kb-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  transition: border-color .15s;
+}
+.kb-card:hover { border-color: var(--text-3); }
+
+.kb-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 6px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.strip-brand { letter-spacing: .12em; }
+.strip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--ok);
+}
+.strip-state i { width: 5px; height: 5px; border-radius: 99px; background: currentColor; }
+/* 未选择：状态转警告色；同步中：转强调色 */
+[data-state="empty"] .strip-state { color: var(--warn); }
+[data-state="scanning"] .strip-state { color: var(--accent); }
+
+.kb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  padding: 16px;
+}
+
+/* ---- 身份区 ---- */
+.kb-id { display: flex; align-items: center; gap: 12px; }
+.icon-plate {
+  position: relative;
+  width: 44px; height: 44px;
+  border-radius: var(--r-md);
+  flex: none;
+  overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  color: var(--text-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+.icon-plate::before {
+  content: '';
+  position: absolute; inset: 0;
+  color: var(--text-2);
+  opacity: .18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.icon-plate > * { position: relative; }
+[data-theme="dark"] .icon-plate { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+
+.kb-id-text { flex: 1; min-width: 0; }
+.kb-name-row { display: flex; align-items: center; gap: 8px; }
+.kb-name-row h4 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.tag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.kb-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.kb-meta .mono { font-family: var(--mono); font-size: 10.5px; }
+
+/* ---- 指标条：单条带分隔，不用四张卡片 ---- */
+.kb-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.kb-metric {
+  padding: 9px 12px 8px;
+  border-left: 1px solid var(--border-soft);
+}
+.kb-metric:first-child { border-left: none; }
+.kb-metric-value {
+  display: block;
+  font-family: var(--mono);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.kb-metric-label {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* ---- 指标补充单位 / 说明 ---- */
+.kb-metric-sub {
+  margin-left: 1px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* 职责说明：索引动作不在本页，只做指路 */
+.kb-wayfinding {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.kb-wayfinding-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+}
+
+
+
+/* ---- 目录抽屉 ---- */
+.kb-drawer {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.kb-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.kb-drawer-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.kb-drawer-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.kb-drawer-head .spacer { flex: 1; }
+
+.kb-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-3);
+  transition: border-color .12s, box-shadow .12s;
+}
+.kb-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12);
+}
+.kb-search input {
+  width: 120px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+}
+.kb-search input::placeholder { color: var(--text-3); }
+
+.btn-mini {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-mini:hover { border-color: var(--text-3); color: var(--text); }
+
+/* ---- 目录树 ---- */
+.kb-tree { padding: 4px 0; }
+.kb-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding-right: 10px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.kb-row:hover { background: var(--hover); }
+.kb-row.is-hit { background: rgba(var(--accent-rgb), .06); }
+.kb-row .chev {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+  border: none;
+  background: none;
+  cursor: pointer;
+  transition: transform .15s;
+}
+.kb-row .chev.collapsed { transform: rotate(-90deg); }
+.kb-row .chev.leaf { visibility: hidden; }
+
+/* 纯 CSS 三态勾选框：实心=全选，横杠=部分 */
+.cb {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  transition: background .12s, border-color .12s;
+}
+.cb.on, .cb.half { background: var(--accent); border-color: var(--accent); }
+.cb.on::after {
+  content: '';
+  position: absolute;
+  left: 3.5px; top: 1px;
+  width: 4px; height: 7px;
+  border: solid #fff;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(42deg);
+}
+.cb.half::after {
+  content: '';
+  position: absolute;
+  left: 2.5px; top: 5.5px;
+  width: 7px; height: 1.6px;
+  border-radius: 1px;
+  background: #fff;
+}
+
+.row-icon { flex: none; color: var(--text-3); display: flex; }
+.kb-row.is-on .row-icon { color: var(--accent); }
+.row-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kb-row.is-on .row-name { color: var(--text); }
+.row-mark {
+  flex: none;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(var(--accent-rgb), .18);
+  color: var(--text);
+}
+.row-count {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.row-count.zero { opacity: .5; }
+
+/* ---- 抽屉页脚：已纳入 chips ---- */
+.kb-drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.chips-label {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 6px 0 7px;
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--text-2);
+}
+.chip i {
+  width: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.chip button {
+  border: none;
+  background: none;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 1px;
+}
+.chip button:hover { color: var(--danger, #C94F3D); }
+.chips-empty { font-size: 11.5px; color: var(--text-3); }
+.covered {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+/* ---- 空态 ---- */
+.kb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 34px 16px 36px;
+  text-align: center;
+}
+.kb-empty .face {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: .08em;
+  color: var(--text-3);
+}
+.kb-empty .title { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.kb-empty .hint { font-size: 11.5px; color: var(--text-3); }
+
+/* ---- 撕线页脚 ---- */
+.perf-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-top: 1px dashed var(--border);
+}
+.perf-divider::before,
+.perf-divider::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.perf-divider::before { left: -5px; }
+.perf-divider::after { right: -5px; }
+
+.foot-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.foot-note svg { flex: none; color: var(--ok); }
+[data-state="empty"] .foot-note, [data-state="empty"] .foot-note svg { color: var(--warn); }
+
+.foot-actions { display: flex; gap: 8px; flex: none; }
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s;
+}
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn-ghost {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s;
+}
+.btn-ghost:hover { border-color: var(--text-3); color: var(--text); }
+
+/* 空态：隐藏指标与抽屉内容 */
+[data-state="empty"] .kb-metrics,
+[data-state="empty"] .kb-wayfinding { display: none; }
+[data-state="empty"] .kb-tree,
+[data-state="empty"] .kb-drawer-foot { display: none; }
+/* 空态下没有可搜索/可折叠的内容，一并收起 */
+[data-state="empty"] .kb-search,
+[data-state="empty"] .kb-drawer-sub,
+[data-state="empty"] .kb-drawer-head .btn-mini { display: none; }
+[data-state="empty"] .kb-empty { display: flex; }
+.kb-empty { display: none; }
+
+@media (max-width: 720px) {
+  body { padding: 20px 16px 40px; }
+  .kb-drawer-sub { display: none; }
+  .kb-metrics { grid-template-columns: repeat(2, 1fr); }
+  .kb-metric:nth-child(3) { border-left: none; }
+  .kb-metric:nth-child(n+3) { border-top: 1px solid var(--border-soft); }
+}
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <span class="proto-label">原型控制</span>
+  <button id="btnTheme">切换深色</button>
+  <button id="btnEmpty">切换未选择态</button>
+  <button id="btnScanDemo">演示同步中</button>
+</div>
+
+<div class="page">
+  <header class="page-header">
+    <h3>知识库配置</h3>
+    <p class="page-sub">从笔记仓库中圈定要纳入知识库的目录。勾选父级即包含其下所有子目录的笔记。</p>
+  </header>
+
+  <div class="kb-card">
+    <!-- 铭牌：字标 + 索引状态 -->
+    <div class="kb-strip">
+      <span class="strip-brand">KNOWLEDGE INDEX</span>
+      <span class="strip-state" id="stripState"><i></i>目录已就绪</span>
+    </div>
+
+    <div class="kb-body">
+      <!-- 身份区 -->
+      <div class="kb-id">
+        <div class="icon-plate">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="5" width="18" height="14" rx="2"/>
+            <path d="M7 9h6M7 13h10"/>
+          </svg>
+        </div>
+        <div class="kb-id-text">
+          <div class="kb-name-row">
+            <h4>知识库</h4>
+            <span class="tag">语义检索</span>
+          </div>
+          <span class="kb-meta" id="kbMeta">来源：笔记仓库 <span class="mono">D:\Notes\KikoVault</span></span>
+        </div>
+      </div>
+
+      <!-- 指标条：只读统计，索引进展不在本页操作 -->
+      <div class="kb-metrics">
+        <div class="kb-metric">
+          <span class="kb-metric-value" id="mFolders">4</span>
+          <span class="kb-metric-label">已选目录</span>
+        </div>
+        <div class="kb-metric">
+          <span class="kb-metric-value" id="mNotes">96</span>
+          <span class="kb-metric-label">纳入笔记</span>
+        </div>
+        <div class="kb-metric">
+          <span class="kb-metric-value" id="mIndexed">84<span class="kb-metric-sub">/96</span></span>
+          <span class="kb-metric-label">已建索引</span>
+        </div>
+        <div class="kb-metric">
+          <span class="kb-metric-value" id="mWords">12,480</span>
+          <span class="kb-metric-label">总字数</span>
+        </div>
+      </div>
+
+      <!-- 职责说明：索引动作属于知识库模块 -->
+      <div class="kb-wayfinding">
+        <span class="kb-wayfinding-line"></span>
+        索引与检索在「知识库」页操作
+      </div>
+
+      <!-- 目录抽屉 -->
+      <div class="kb-drawer">
+        <div class="kb-drawer-head">
+          <span class="kb-drawer-title">目录抽屉</span>
+          <span class="kb-drawer-sub">父级半选表示仅部分子目录纳入</span>
+          <span class="spacer"></span>
+          <div class="kb-search">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+            <input type="text" placeholder="搜索目录" value="前">
+          </div>
+          <button class="btn-mini">展开</button>
+          <button class="btn-mini">收起</button>
+        </div>
+
+        <div class="kb-tree">
+          <!-- 深 0：全选 -->
+          <div class="kb-row is-on" style="padding-left:10px">
+            <button class="chev"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 3.5 5 6.5 7.5 3.5"/></svg></button>
+            <span class="cb on"></span>
+            <span class="row-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="row-name">项目笔记</span>
+            <span class="row-count">12 篇</span>
+          </div>
+          <!-- 深 1：命中搜索 -->
+          <div class="kb-row is-on is-hit" style="padding-left:28px">
+            <button class="chev leaf"></button>
+            <span class="cb on"></span>
+            <span class="row-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="row-name"><span class="row-mark">前</span>端</span>
+            <span class="row-count">8 篇</span>
+          </div>
+          <!-- 深 1：半选且可展开 -->
+          <div class="kb-row" style="padding-left:28px">
+            <button class="chev"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 3.5 5 6.5 7.5 3.5"/></svg></button>
+            <span class="cb half"></span>
+            <span class="row-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="row-name">后端</span>
+            <span class="row-count">4 篇</span>
+          </div>
+          <!-- 深 2：未选 -->
+          <div class="kb-row" style="padding-left:46px">
+            <button class="chev leaf"></button>
+            <span class="cb"></span>
+            <span class="row-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="row-name">API 设计</span>
+            <span class="row-count zero">3 篇</span>
+          </div>
+          <!-- 深 0：全选 -->
+          <div class="kb-row is-on" style="padding-left:10px">
+            <button class="chev collapsed leaf"></button>
+            <span class="cb on"></span>
+            <span class="row-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="row-name">日记</span>
+            <span class="row-count">30 篇</span>
+          </div>
+          <!-- 深 0：未选 -->
+          <div class="kb-row" style="padding-left:10px">
+            <button class="chev leaf"></button>
+            <span class="cb"></span>
+            <span class="row-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h4l2 2h6a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+            <span class="row-name">收件箱</span>
+            <span class="row-count zero">6 篇</span>
+          </div>
+        </div>
+
+        <div class="kb-drawer-foot">
+          <span class="chips-label">已纳入</span>
+          <div class="chips">
+            <span class="chip"><i></i>项目笔记<button>×</button></span>
+            <span class="chip"><i></i>日记<button>×</button></span>
+          </div>
+          <span class="covered">覆盖 96 篇</span>
+        </div>
+
+        <div class="kb-empty">
+          <span class="face">·︿·</span>
+          <span class="title">还没有可选目录</span>
+          <span class="hint">点击下方「获取文件夹」，从笔记仓库读取目录列表</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 撕线页脚：同步范围说明 + 同步动作（索引不在此处） -->
+    <div class="perf-divider">
+      <span class="foot-note" id="footNote">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.4"/><path d="m5.2 8.3 2 2 3.6-4.2"/></svg>
+        <span id="footText">同步会把仓库中新增 / 删除的笔记更新到列表，不改变已有索引</span>
+      </span>
+      <div class="foot-actions">
+        <button class="btn-ghost" id="btnFetch">获取文件夹</button>
+        <button class="btn-primary" id="btnScan">同步仓库</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============ 原型交互：仅评审用，落地由 Vue 状态驱动 ============ */
+const root = document.documentElement;
+const stripState = document.getElementById('stripState');
+const kbMeta = document.getElementById('kbMeta');
+const footText = document.getElementById('footText');
+const btnScan = document.getElementById('btnScan');
+
+/**
+ * 三个演示状态：
+ * ready   已选择目录（可同步）
+ * empty   未选择目录
+ * scanning 正在同步仓库
+ */
+function setState(state) {
+  root.setAttribute('data-state', state);
+
+  if (state === 'empty') {
+    stripState.innerHTML = '<i></i>未选择目录';
+    kbMeta.textContent = '尚未纳入任何目录';
+    footText.textContent = '先获取文件夹，再勾选要纳入的目录';
+    btnScan.textContent = '同步仓库';
+    btnScan.disabled = true;
+    return;
+  }
+
+  if (state === 'scanning') {
+    stripState.innerHTML = '<i></i>正在同步…';
+    kbMeta.innerHTML = '来源：笔记仓库 <span class="mono">D:\\Notes\\KikoVault</span>';
+    footText.textContent = '正在比对仓库文件，稍候…';
+    btnScan.textContent = '同步中…';
+    btnScan.disabled = true;
+    return;
+  }
+
+  stripState.innerHTML = '<i></i>目录已就绪';
+  kbMeta.innerHTML = '来源：笔记仓库 <span class="mono">D:\\Notes\\KikoVault</span>';
+  footText.textContent = '同步会把仓库中新增 / 删除的笔记更新到列表，不改变已有索引';
+  btnScan.textContent = '同步仓库';
+  btnScan.disabled = false;
+}
+
+document.getElementById('btnTheme').addEventListener('click', (e) => {
+  const dark = root.getAttribute('data-theme') === 'dark';
+  root.setAttribute('data-theme', dark ? 'light' : 'dark');
+  e.target.textContent = dark ? '切换深色' : '切换浅色';
+});
+
+document.getElementById('btnEmpty').addEventListener('click', () => {
+  setState(root.getAttribute('data-state') === 'empty' ? 'ready' : 'empty');
+});
+
+document.getElementById('btnScanDemo').addEventListener('click', () => {
+  setState('scanning');
+  setTimeout(() => setState('ready'), 1400);
+});
+
+/* 点行切换勾选：原型里只演示视觉，不改变真实模型 */
+document.querySelectorAll('.kb-row').forEach((row) => {
+  row.addEventListener('click', () => {
+    const cb = row.querySelector('.cb');
+    if (!cb) return;
+    const on = cb.classList.contains('on');
+    cb.classList.toggle('on', !on);
+    cb.classList.toggle('half', false);
+    row.classList.toggle('is-on', !on);
+  });
+});
+
+setState('ready');
+</script>
+</body>
+</html>

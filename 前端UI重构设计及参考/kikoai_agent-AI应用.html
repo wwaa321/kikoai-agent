@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<title>AI 应用 · 设计原型</title>
+<style>
+/* ============================================================
+   设计原型（仅评审用）：令牌取自 src/style.css，写法对齐
+   docs/design-system.md —— 「应用件 / 成品架」隐喻：铭牌 + 规格 + 底座控制条
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-rgb: 217, 115, 79;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --ok: #3E9B6E;
+  --ok-soft: #EAF4EE;
+  --warn: #B07A1F;
+  --warn-bg: #FDF3E3;
+  --danger: #C94F3D;
+  --danger-soft: #F9ECEA;
+  --hover: rgba(28, 27, 24, .06);
+  --chip-bg: #F6F5F2;
+  --neutral-soft: #F1EFE9;
+  --track-off: #DDD9D2;
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  --radius-full: 999px;
+}
+
+:root[data-theme='dark'] {
+  --bg: #191817;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-rgb: 224, 120, 82;
+  --accent-soft: #3B2A20;
+  --accent-hover: #EC8A66;
+  --ok: #5FAE86;
+  --ok-soft: #1F2E27;
+  --warn: #D9A648;
+  --warn-bg: #332E1F;
+  --danger: #E0685A;
+  --danger-soft: #3A2723;
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;
+  --neutral-soft: #262520;
+  --track-off: #4A4842;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* 显隐统一走 hidden；.empty 的 display:flex 会覆盖 UA 默认，这里显式兜底 */
+[hidden] { display: none !important; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  padding: 28px 32px 56px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 主模块页沿用全宽内容区，只收敛到阅读舒适宽度 */
+.page { max-width: 1060px; margin: 0 auto; }
+
+/* ============ 页头 ============ */
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.page-sub {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.6;
+  max-width: 620px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.btn-ghost {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background .12s, border-color .12s, color .12s;
+}
+
+.btn-ghost:hover { border-color: var(--text-3); color: var(--text); }
+
+/* 搜索框：与页头按钮同高，避免页头高低参差 */
+.search-box { position: relative; flex: none; }
+
+.search-box svg {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.search-input {
+  width: 208px;
+  height: 32px;
+  padding: 0 10px 0 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color .12s, box-shadow .12s;
+}
+
+.search-input::placeholder { color: var(--text-3); }
+
+.search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12);
+}
+
+/* ============ 架层工具条：筛选 + 规模概览 ============ */
+.rack-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+
+/* 分段筛选：与设置模块人格配置页同款（中性底槽 + 选中白底浮起） */
+.mode-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--neutral-soft);
+  border-radius: 8px;
+}
+
+.mode-toggle button {
+  flex: none;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 5px 11px;
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+.mode-toggle button:hover { color: var(--text); }
+
+.mode-toggle button.active {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--shadow-1);
+}
+
+.rack-spacer { flex: 1; }
+
+.rack-summary {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* ============ 应用架 ============ */
+.rack {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(286px, 1fr));
+  gap: 16px;
+}
+
+/* 应用件：面板 + 1px 描边，hover 只加深描边（规范 7） */
+.rack-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 160px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color .12s;
+}
+
+.rack-card:hover { border-color: var(--text-3); }
+
+.rack-card:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), .5);
+  outline-offset: 2px;
+}
+
+/* 卡片头：铭牌 + 名称/ID + 维护动作 */
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 14px 0;
+}
+
+/* 点阵图标牌：全局基元 .icon-plate 的同尺寸实现（44×44 / 10px 圆角） */
+.plate {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  color: var(--text-2);
+  overflow: hidden;
+  /* 顶部内高光 = 压印凸起，不用投影伪造厚度 */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+
+/* 点阵底纹：压印铭牌的家族特征 */
+.plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: .18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+
+.plate > svg { position: relative; }
+
+:root[data-theme='dark'] .plate {
+  /* 深色下降级内高光，否则牌面发灰 */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+
+.ident { flex: 1; min-width: 0; }
+
+.app-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 应用真实 ID：可追溯，代替无信息量的序号装饰 */
+.app-id {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-actions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  margin: -4px -4px 0 0;
+}
+
+/* 维护动作：常显但安静，悬停才着色（规范 7：操作组常显） */
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+
+/* 卡片主体：规格行 + 视图清单 */
+.card-body { padding: 10px 14px 12px; }
+
+.spec-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.spec-line .sep { color: var(--text-3); opacity: .6; }
+
+/* 更新时间贴右：同一行内直接比较新旧 */
+.updated {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.views {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 底座控制条：Agent 权限 + 打开（应用件的"接线与启动"区） */
+.card-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+
+.agent {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.agent-key {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: var(--text-3);
+}
+
+.agent-state {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.rack-card[data-agent='off'] .agent-state { color: var(--text-3); }
+
+.open-btn {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+.open-btn:hover { background: var(--panel); color: var(--accent); }
+
+/* ============ 开关（规范 7：32×18 / 14px 白滑块，单一实现避免层级冲突） ============ */
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--track-off);
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .15);
+  transition: transform .15s;
+}
+
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(14px); }
+
+/* ============ 空态 ============ */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 64px 20px;
+  color: var(--text-3);
+}
+
+.empty .face { font-size: 20px; color: var(--text-3); }
+.empty .title { font-size: 13px; color: var(--text-2); }
+.empty .hint { font-size: 11.5px; }
+
+/* 空态里的示范句：给"该怎么说"一个可照抄的样本 */
+.prompt-example {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  max-width: 560px;
+}
+
+.prompt-key {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: var(--text-3);
+}
+
+.prompt-example code {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-2);
+  white-space: normal;
+}
+
+/* ============ 原型控制条（落地时删除） ============ */
+.proto-bar {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.proto-bar button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.proto-bar button:hover { border-color: var(--text-3); color: var(--text); }
+
+/* 打开反馈：仅原型演示用 */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(8px);
+  padding: 8px 14px;
+  border-radius: var(--r-md);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+}
+
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* 窄屏：页头换行，搜索框吃满剩余宽度 */
+@media (max-width: 760px) {
+  body { padding: 20px 16px 48px; }
+  .page-header { flex-wrap: wrap; align-items: flex-start; }
+  .header-actions { width: 100%; }
+  .search-box { flex: 1; }
+  .search-input { width: 100%; }
+  .rack { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <!-- 页头：字标 + 说明 + 搜索/导入（创建动作在聊天里，不放假按钮） -->
+  <header class="page-header">
+    <div>
+      <span class="brand-label">App Rack</span>
+      <h2>我的应用</h2>
+      <p class="page-sub">对话生成的应用都挂在这张架子上：点开即用，可导出备份，也能随时收回 Agent 的读写权限。</p>
+    </div>
+    <div class="header-actions">
+      <div class="search-box">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+        <input id="search" class="search-input" type="text" placeholder="搜索名称 / ID / 视图" autocomplete="off">
+      </div>
+      <button class="btn-ghost" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
+        导入应用
+      </button>
+    </div>
+  </header>
+
+  <!-- 架层工具条：筛选计数 + 整体规模（字段/视图不再和筛选计数重复） -->
+  <div class="rack-bar" id="rackBar">
+    <div class="mode-toggle rack-filter">
+      <button class="active" data-agent="all">全部 (<span data-count="all">6</span>)</button>
+      <button data-agent="on">Agent 可读写 (<span data-count="on">4</span>)</button>
+      <button data-agent="off">仅本地 (<span data-count="off">2</span>)</button>
+    </div>
+    <span class="rack-spacer"></span>
+    <span class="rack-summary">62 字段 · 16 视图</span>
+  </div>
+
+  <!-- 应用架 -->
+  <div class="rack" id="rack">
+    <!-- 应用件 1：Agent 可读写 -->
+    <article class="rack-card" data-agent="on" tabindex="0" aria-label="打开应用：客户管理">
+      <div class="card-head">
+        <span class="plate" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        </span>
+        <div class="ident">
+          <h3 class="app-name" title="客户管理">客户管理</h3>
+          <span class="app-id" title="customer_crm">customer_crm</span>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" type="button" title="导出应用" aria-label="导出应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" title="删除应用" aria-label="删除应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="spec-line">
+          <span>v1.2.0</span><span class="sep">·</span><span>14 字段</span><span class="sep">·</span><span>4 视图</span>
+          <span class="updated">更新 12月3日</span>
+        </div>
+        <p class="views" title="视图：列表 / 看板 / 统计 / 图表">列表 / 看板 / 统计 / 图表</p>
+      </div>
+      <div class="card-foot">
+        <div class="agent">
+          <span class="agent-key">Agent</span>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0" title="Agent 可读写此应用数据"></span>
+          <span class="agent-state">可读写</span>
+        </div>
+        <button class="open-btn" type="button">打开 <span aria-hidden="true">→</span></button>
+      </div>
+    </article>
+
+    <!-- 应用件 2 -->
+    <article class="rack-card" data-agent="on" tabindex="0" aria-label="打开应用：订单追踪">
+      <div class="card-head">
+        <span class="plate" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+        </span>
+        <div class="ident">
+          <h3 class="app-name" title="订单追踪">订单追踪</h3>
+          <span class="app-id" title="order_tracking">order_tracking</span>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" type="button" title="导出应用" aria-label="导出应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" title="删除应用" aria-label="删除应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="spec-line">
+          <span>v1.0.3</span><span class="sep">·</span><span>11 字段</span><span class="sep">·</span><span>3 视图</span>
+          <span class="updated">更新 12月2日</span>
+        </div>
+        <p class="views" title="视图：列表 / 看板 / 时间线">列表 / 看板 / 时间线</p>
+      </div>
+      <div class="card-foot">
+        <div class="agent">
+          <span class="agent-key">Agent</span>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0" title="Agent 可读写此应用数据"></span>
+          <span class="agent-state">可读写</span>
+        </div>
+        <button class="open-btn" type="button">打开 <span aria-hidden="true">→</span></button>
+      </div>
+    </article>
+
+    <!-- 应用件 3 -->
+    <article class="rack-card" data-agent="on" tabindex="0" aria-label="打开应用：图书管理">
+      <div class="card-head">
+        <span class="plate" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+        </span>
+        <div class="ident">
+          <h3 class="app-name" title="图书管理">图书管理</h3>
+          <span class="app-id" title="book_library">book_library</span>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" type="button" title="导出应用" aria-label="导出应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" title="删除应用" aria-label="删除应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="spec-line">
+          <span>v2.0.0</span><span class="sep">·</span><span>9 字段</span><span class="sep">·</span><span>2 视图</span>
+          <span class="updated">更新 11月28日</span>
+        </div>
+        <p class="views" title="视图：列表 / 画廊">列表 / 画廊</p>
+      </div>
+      <div class="card-foot">
+        <div class="agent">
+          <span class="agent-key">Agent</span>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0" title="Agent 可读写此应用数据"></span>
+          <span class="agent-state">可读写</span>
+        </div>
+        <button class="open-btn" type="button">打开 <span aria-hidden="true">→</span></button>
+      </div>
+    </article>
+
+    <!-- 应用件 4：Agent 已收回（仅本地） -->
+    <article class="rack-card" data-agent="off" tabindex="0" aria-label="打开应用：健身记录">
+      <div class="card-head">
+        <span class="plate" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 6.5 11 11"/><path d="M21 21l-1-1"/><path d="M3 3l1 1"/><path d="M18 22l4-4"/><path d="M2 6l4-4"/><path d="M3 10l7-7"/><path d="M14 21l7-7"/></svg>
+        </span>
+        <div class="ident">
+          <h3 class="app-name" title="健身记录">健身记录</h3>
+          <span class="app-id" title="fitness_log">fitness_log</span>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" type="button" title="导出应用" aria-label="导出应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" title="删除应用" aria-label="删除应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="spec-line">
+          <span>v1.0.0</span><span class="sep">·</span><span>8 字段</span><span class="sep">·</span><span>2 视图</span>
+          <span class="updated">更新 11月26日</span>
+        </div>
+        <p class="views" title="视图：列表 / 统计">列表 / 统计</p>
+      </div>
+      <div class="card-foot">
+        <div class="agent">
+          <span class="agent-key">Agent</span>
+          <span class="switch" role="switch" aria-checked="false" tabindex="0" title="Agent 工具已停用，仅前端可用"></span>
+          <span class="agent-state">仅本地</span>
+        </div>
+        <button class="open-btn" type="button">打开 <span aria-hidden="true">→</span></button>
+      </div>
+    </article>
+
+    <!-- 应用件 5 -->
+    <article class="rack-card" data-agent="on" tabindex="0" aria-label="打开应用：设备巡检">
+      <div class="card-head">
+        <span class="plate" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+        </span>
+        <div class="ident">
+          <h3 class="app-name" title="设备巡检">设备巡检</h3>
+          <span class="app-id" title="device_inspection">device_inspection</span>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" type="button" title="导出应用" aria-label="导出应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" title="删除应用" aria-label="删除应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="spec-line">
+          <span>v1.1.2</span><span class="sep">·</span><span>13 字段</span><span class="sep">·</span><span>3 视图</span>
+          <span class="updated">更新 12月1日</span>
+        </div>
+        <p class="views" title="视图：列表 / 时间线 / 统计">列表 / 时间线 / 统计</p>
+      </div>
+      <div class="card-foot">
+        <div class="agent">
+          <span class="agent-key">Agent</span>
+          <span class="switch on" role="switch" aria-checked="true" tabindex="0" title="Agent 可读写此应用数据"></span>
+          <span class="agent-state">可读写</span>
+        </div>
+        <button class="open-btn" type="button">打开 <span aria-hidden="true">→</span></button>
+      </div>
+    </article>
+
+    <!-- 应用件 6：Agent 已收回 -->
+    <article class="rack-card" data-agent="off" tabindex="0" aria-label="打开应用：旅行手账">
+      <div class="card-head">
+        <span class="plate" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9.5 8h5"/><path d="M9.5 12H16"/><path d="M9.5 16H14"/></svg>
+        </span>
+        <div class="ident">
+          <h3 class="app-name" title="旅行手账">旅行手账</h3>
+          <span class="app-id" title="travel_notes">travel_notes</span>
+        </div>
+        <div class="card-actions">
+          <button class="icon-btn" type="button" title="导出应用" aria-label="导出应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          </button>
+          <button class="icon-btn danger" type="button" title="删除应用" aria-label="删除应用">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="spec-line">
+          <span>v1.3.1</span><span class="sep">·</span><span>7 字段</span><span class="sep">·</span><span>2 视图</span>
+          <span class="updated">更新 11月20日</span>
+        </div>
+        <p class="views" title="视图：画廊 / 时间线">画廊 / 时间线</p>
+      </div>
+      <div class="card-foot">
+        <div class="agent">
+          <span class="agent-key">Agent</span>
+          <span class="switch" role="switch" aria-checked="false" tabindex="0" title="Agent 工具已停用，仅前端可用"></span>
+          <span class="agent-state">仅本地</span>
+        </div>
+        <button class="open-btn" type="button">打开 <span aria-hidden="true">→</span></button>
+      </div>
+    </article>
+  </div>
+
+  <!-- 搜索/筛选无结果 -->
+  <div class="empty" id="emptyMatch" hidden>
+    <span class="face">·︿·</span>
+    <span class="title">没有匹配的应用</span>
+    <span class="hint">换个关键词，或切回「全部」</span>
+  </div>
+
+  <!-- 首次使用空态：告诉用户创建入口在聊天，并给出可照抄的示范句 -->
+  <div class="empty" id="emptyCreate" hidden>
+    <span class="face">·︿·</span>
+    <span class="title">架子上还没有应用</span>
+    <span class="hint">在聊天窗口对 KIKO 说一句，就能生成第一个应用</span>
+    <div class="prompt-example">
+      <span class="prompt-key">试试</span>
+      <code>帮我做一个图书管理应用，能记录书名、作者和阅读状态</code>
+    </div>
+  </div>
+</div>
+
+<!-- 原型控制条：仅评审用 -->
+<div class="proto-bar">
+  <button id="btnTheme" type="button">切换深色</button>
+  <button id="btnEmpty" type="button">演示空态</button>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ============================================================
+   原型交互：仅用于评审，落地由 Vue 状态驱动
+   ============================================================ */
+const root = document.documentElement;
+const cards = Array.from(document.querySelectorAll('.rack-card'));
+const rack = document.getElementById('rack');
+const rackBar = document.getElementById('rackBar');
+const emptyMatch = document.getElementById('emptyMatch');
+const emptyCreate = document.getElementById('emptyCreate');
+const searchInput = document.getElementById('search');
+
+let activeAgent = 'all';
+let demoEmpty = false;
+
+/** 刷新筛选 chip 上的计数：Agent 开关切换后也要同步 */
+function refreshCounts() {
+  const onCount = cards.filter(c => c.dataset.agent === 'on').length;
+  document.querySelector('[data-count="all"]').textContent = cards.length;
+  document.querySelector('[data-count="on"]').textContent = onCount;
+  document.querySelector('[data-count="off"]').textContent = cards.length - onCount;
+}
+
+/** Agent 条件 + 关键词联合过滤；无结果时切到"无匹配"空态 */
+function applyFilter() {
+  if (demoEmpty) return;
+
+  const q = searchInput.value.trim().toLowerCase();
+  let visible = 0;
+
+  cards.forEach((card) => {
+    const agentHit = activeAgent === 'all' || card.dataset.agent === activeAgent;
+    const textHit = !q || card.textContent.toLowerCase().includes(q);
+    const hit = agentHit && textHit;
+    card.hidden = !hit;
+    if (hit) visible += 1;
+  });
+
+  rack.hidden = visible === 0;
+  emptyMatch.hidden = visible > 0;
+}
+
+document.querySelectorAll('.rack-filter button').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('.rack-filter button').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    activeAgent = chip.dataset.agent;
+    applyFilter();
+  });
+});
+
+searchInput.addEventListener('input', applyFilter);
+
+/** 打开反馈：原型只给一条 toast，真实落地进入 RuntimeView */
+function openCard(card) {
+  const name = card.querySelector('.app-name').textContent;
+  const toast = document.getElementById('toast');
+  toast.textContent = '打开「' + name + '」→ 进入应用运行时（原型示意）';
+  toast.classList.add('show');
+  clearTimeout(openCard._timer);
+  openCard._timer = setTimeout(() => toast.classList.remove('show'), 1600);
+}
+
+cards.forEach((card) => {
+  // 整卡可点，但避开维护按钮与开关
+  card.addEventListener('click', (e) => {
+    if (e.target.closest('button, .switch')) return;
+    openCard(card);
+  });
+
+  // 键盘可达：Enter / Space 等同点击
+  card.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (e.target.closest('button, .switch')) return;
+    e.preventDefault();
+    openCard(card);
+  });
+
+  // Agent 读写开关：切状态、同步文案与计数，并按当前筛选重新过滤
+  const sw = card.querySelector('.switch');
+  const toggleAgent = () => {
+    const on = sw.classList.toggle('on');
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+    sw.title = on ? 'Agent 可读写此应用数据' : 'Agent 工具已停用，仅前端可用';
+    card.dataset.agent = on ? 'on' : 'off';
+    card.querySelector('.agent-state').textContent = on ? '可读写' : '仅本地';
+    refreshCounts();
+    applyFilter();
+  };
+
+  sw.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleAgent();
+  });
+
+  sw.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleAgent();
+  });
+});
+
+/** 打开按钮与卡片同一动作 */
+document.querySelectorAll('.open-btn').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCard(btn.closest('.rack-card'));
+  });
+});
+
+/* 主题切换 */
+document.getElementById('btnTheme').addEventListener('click', (e) => {
+  const dark = root.getAttribute('data-theme') === 'dark';
+  root.setAttribute('data-theme', dark ? 'light' : 'dark');
+  e.target.textContent = dark ? '切换深色' : '切换浅色';
+});
+
+/* 首次使用空态演示：隐藏架层与筛选，展示引导 */
+document.getElementById('btnEmpty').addEventListener('click', (e) => {
+  demoEmpty = !demoEmpty;
+  e.target.textContent = demoEmpty ? '退出空态' : '演示空态';
+  rackBar.hidden = demoEmpty;
+  rack.hidden = demoEmpty;
+  emptyMatch.hidden = true;
+  emptyCreate.hidden = !demoEmpty;
+  if (!demoEmpty) applyFilter();
+});
+
+refreshCounts();
+</script>
+</body>
+</html>

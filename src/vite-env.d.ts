@@ -651,6 +651,10 @@ declare global {
         /** 移除交接事件监听 */
         removeListeners: () => void;
       };
+      dashboard: {
+        /** 仪表盘聚合数据（11 张卡的只读概览，单卡查询失败降级为空值） */
+        getOverview: () => Promise<{ success: boolean; data?: any; error?: string }>;
+      };
       aaa: {
         /** 列出所有 AAA 应用 */
         listApps: () => Promise<any[]>;

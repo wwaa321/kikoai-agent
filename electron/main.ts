@@ -36,6 +36,8 @@ import { capabilityAgentTools } from './extension-tools/capability-agent-tools';
 import { registerAttachmentHandlers } from './attachment-service';
 import { registerHeartbeatHandlers, stopHeartbeat } from './extension-tools/heartbeat-service';
 import { handoffAgentTool, registerHandoffHandlers } from './extension-tools/handoff-service';
+// 仪表盘聚合服务（只读：把各模块数据汇总成一个 overview 返回前端）
+import { registerDashboardHandlers } from './dashboard-service';
 import { registerVisionHandlers, visionAgentTools } from './extension-tools/vision-agent-tools';
 import { agentEnhancementTools } from './extension-tools/agent-enhancement-tools';
 // 远程会话服务（WS，远程对话方案 P1）：HTTP+WS+配对认证+频控
@@ -457,6 +459,9 @@ app.whenReady().then(async () => {
 
   // 注册心跳机制服务
   registerHeartbeatHandlers(db);
+
+  // 仪表盘聚合服务：依赖上面各模块的表已就绪，放在最后注册
+  registerDashboardHandlers(db);
 
   // 初始化 AAA Runtime 服务（加载已存在的应用 + 注册应用级 Agent 工具 + IPC handlers）
   await initAAARuntime(db);

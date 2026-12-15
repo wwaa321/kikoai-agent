@@ -713,6 +713,17 @@ async function injectHandoffItem(item: any): Promise<void> {
   }
 }
 
+/**
+ * 接收仪表盘「接续处理」请求（window 自定义事件）
+ * 复用收件箱同一套注入流程：getContext 拼接背景 → 暂存待发送 chip
+ */
+function handleDashboardInjectHandoff(e: Event): void {
+  const detail = (e as CustomEvent).detail;
+  if (detail && detail.id) {
+    injectHandoffItem({ id: detail.id, title: detail.title || '' });
+  }
+}
+
 /** 忽略交接事项（dismissed 后心跳侧不再注入该条） */
 async function dismissHandoffItem(id: string): Promise<void> {
   try {
@@ -2008,6 +2019,8 @@ onMounted(() => {
 
   window.addEventListener('provider-updated', loadActiveModelInfo);
   window.addEventListener('profile-updated', loadActiveProfile);
+  // 仪表盘交接卡点击行 → 注入当前对话（事件由 DashboardView 派发）
+  window.addEventListener('inject-handoff', handleDashboardInjectHandoff as EventListener);
   // 窗口尺寸变化时关闭 MCP 挂载 popover（fixed 定位会随视口变化偏移）
   window.addEventListener('resize', handleWindowResizeClose);
   document.addEventListener('click', closeDropdown);
@@ -2241,6 +2254,7 @@ onMounted(() => {
     }
     window.removeEventListener('provider-updated', loadActiveModelInfo);
     window.removeEventListener('profile-updated', loadActiveProfile);
+    window.removeEventListener('inject-handoff', handleDashboardInjectHandoff as EventListener);
     window.removeEventListener('resize', handleWindowResizeClose);
     document.removeEventListener('click', closeDropdown);
     document.removeEventListener('click', handleGlobalClick);

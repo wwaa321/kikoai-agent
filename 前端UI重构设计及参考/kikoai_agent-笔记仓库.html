@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KikoAI · 笔记仓库配置（原型）</title>
+<style>
+/* ============================================================
+   设计令牌：与 src/style.css 保持一致（亮色暖纸为默认）
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --sidebar: #F4F3F0;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --accent-rgb: 217, 115, 79;
+  --ok: #3E9B6E;
+  --ok-soft: #EAF4EE;
+  --warn: #B07A1F;
+  --warn-bg: #FDF3E3;
+  --danger: #C94F3D;
+  --neutral-soft: #F1EFE9;
+  --hover: rgba(28, 27, 24, .06);
+  --chip-bg: #F6F5F2;
+  --track-off: #DDD9D2;
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #191817;
+  --sidebar: #1F1E1B;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-soft: #3B2A20;
+  --accent-hover: #E78A66;
+  --accent-rgb: 224, 120, 82;
+  --ok: #5FAE86;
+  --ok-soft: #1F2E27;
+  --warn: #D9A648;
+  --warn-bg: #332E1F;
+  --danger: #E0685A;
+  --neutral-soft: #262520;
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;
+  --track-off: #4A4842;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  min-height: 100vh;
+  padding: 28px 32px 60px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ============================================================
+   原型控制条（仅评审用，不属于设计的一部分）
+   ============================================================ */
+.proto-bar {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  font-size: 11px;
+  color: var(--text-3);
+}
+.proto-bar .proto-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.proto-bar button {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 11px;
+  cursor: pointer;
+}
+.proto-bar button:hover { border-color: var(--text-3); color: var(--text); }
+
+/* ============================================================
+   页面骨架：单列表单，行宽收敛到 720
+   ============================================================ */
+.page {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 20px 0 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
+}
+.page-header h3 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.page-header .page-sub {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/* ============================================================
+   档案柜卡：底座沿用卡片语言（描边 + r-lg + 极轻阴影 + 裁剪）
+   ============================================================ */
+.vault-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  overflow: hidden; /* 撕线缺口依赖 */
+  transition: border-color .15s;
+}
+.vault-card:hover { border-color: var(--text-3); }
+
+/* ---- 顶栏：档案柜字标 + 状态点 + 笔记数 ---- */
+.vault-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 6px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.strip-brand { letter-spacing: .12em; }
+.strip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--ok);
+}
+.strip-state i {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: currentColor;
+}
+.strip-count { color: var(--text-3); }
+
+/* 未配置态：状态点与文字转警告色 */
+.vault-card.is-empty .strip-state { color: var(--warn); }
+
+/* ---- 主体 ---- */
+.vault-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+}
+
+/* 仓库身份区：点阵图标牌 + 名称 + 路径 */
+.vault-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.icon-plate {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-md);
+  flex: none;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  color: var(--text-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+.icon-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  color: var(--text-2);
+  opacity: .18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.icon-plate > * { position: relative; }
+[data-theme="dark"] .icon-plate { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+
+.vault-id-text { flex: 1; min-width: 0; }
+.vault-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vault-name-row h4 {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.vault-path {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- 字段：编号 + 标签 + 输入 + 说明 ---- */
+.field-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+.field-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+/* 抽屉编号：mono 序号，暗示"柜格" */
+.field-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  padding: 1px 4px;
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+}
+
+.field-row { display: flex; gap: 8px; }
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  outline: none;
+  transition: border-color .12s, box-shadow .12s;
+}
+.input::placeholder { color: var(--text-3); }
+.input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12);
+}
+.input[readonly] {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--panel-2);
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.field-hint {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+/* ---- 目录结构预览：把三个字段合成一个可见结构 ---- */
+.tree-block {
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.tree-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.tree-head::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-soft);
+}
+.tree {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: var(--text-2);
+  white-space: pre;
+  overflow-x: auto;
+}
+.tree .branch { color: var(--text-3); }
+.tree .dir { color: var(--accent); }
+.tree .note { color: var(--text-3); }
+.tree .cmt { color: var(--text-3); opacity: .75; }
+
+/* 未配置态：预览区显示占位文案（保持 pre 节点不变，避免节点替换） */
+.tree .placeholder { color: var(--text-3); }
+
+/* ---- 撕线页脚：本地存储声明 + 主操作 ---- */
+.perf-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-top: 1px dashed var(--border);
+}
+.perf-divider::before,
+.perf-divider::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.perf-divider::before { left: -5px; }
+.perf-divider::after { right: -5px; }
+
+.foot-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.foot-note svg { color: var(--ok); flex: none; }
+
+/* ---- 按钮 ---- */
+.btn-primary {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 15px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s;
+}
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:disabled { opacity: .45; cursor: not-allowed; }
+
+.btn-ghost {
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s;
+}
+.btn-ghost:hover { border-color: var(--text-3); color: var(--text); }
+
+/* 窄屏：两列字段收成一列 */
+@media (max-width: 620px) {
+  body { padding: 20px 16px 40px; }
+  .field-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<!-- 原型控制条（评审用，落地时不进代码） -->
+<div class="proto-bar">
+  <span class="proto-label">原型控制</span>
+  <button id="btnTheme">切换深色</button>
+  <button id="btnState">切换未配置态</button>
+</div>
+
+<div class="page">
+  <header class="page-header">
+    <div class="page-header-text">
+      <h3>笔记仓库</h3>
+      <p class="page-sub">指定本地 Markdown 目录作为你的知识仓库。笔记与附件全部保存在自己的磁盘上。</p>
+    </div>
+  </header>
+
+  <!-- 档案柜卡 -->
+  <div class="vault-card" id="vaultCard">
+    <!-- 顶栏：字标 + 状态 + 笔记数 -->
+    <div class="vault-strip">
+      <span class="strip-brand">NOTE VAULT</span>
+      <span class="strip-state" id="stripState"><i></i>已就绪</span>
+      <span class="strip-count" id="stripCount">128 篇笔记</span>
+    </div>
+
+    <div class="vault-body">
+      <!-- 身份区：图标牌 + 仓库名（取路径末段）+ 路径 -->
+      <div class="vault-id">
+        <div class="icon-plate">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="4" rx="1"/>
+            <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/>
+            <path d="M10 12h4"/>
+          </svg>
+        </div>
+        <div class="vault-id-text">
+          <div class="vault-name-row">
+            <h4 id="vaultName">KikoVault</h4>
+            <span class="tag">Obsidian 兼容</span>
+          </div>
+          <span class="vault-path" id="vaultPath">D:\Notes\KikoVault</span>
+        </div>
+      </div>
+
+      <!-- 三个字段：编号暗示柜格 -->
+      <div class="field-stack">
+        <div class="field">
+          <div class="field-label"><span class="field-no">01</span>仓库目录</div>
+          <div class="field-row">
+            <input class="input" id="inPath" value="D:\Notes\KikoVault" readonly>
+            <button class="btn-ghost">更换目录</button>
+          </div>
+          <p class="field-hint">包含 Markdown 笔记的本地目录，支持直接指向 Obsidian Vault。</p>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <div class="field-label"><span class="field-no">02</span>Kiko 文件夹</div>
+            <input class="input" id="inKiko" value="KikoAI">
+            <p class="field-hint">AI 新建的笔记保存到此子目录。</p>
+          </div>
+          <div class="field">
+            <div class="field-label"><span class="field-no">03</span>附件目录</div>
+            <input class="input" id="inAtt" value="attachments">
+            <p class="field-hint">图片与附件的统一落点，兼容 Obsidian。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 目录结构预览：三个字段合成一个可读结构 -->
+      <div class="tree-block">
+        <div class="tree-head">目录结构预览</div>
+        <pre class="tree" id="tree"></pre>
+      </div>
+    </div>
+
+    <!-- 撕线页脚 -->
+    <div class="perf-divider">
+      <span class="foot-note">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="8" cy="8" r="6.4"/><path d="m5.2 8.3 2 2 3.6-4.2"/>
+        </svg>
+        全部数据保存在本地磁盘，不上传云端
+      </span>
+      <button class="btn-primary" id="saveBtn">保存配置</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============ 原型交互：仅用于评审，落地时由 Vue 状态驱动 ============ */
+const card = document.getElementById('vaultCard');
+const inPath = document.getElementById('inPath');
+const inKiko = document.getElementById('inKiko');
+const inAtt = document.getElementById('inAtt');
+const treeEl = document.getElementById('tree');
+const saveBtn = document.getElementById('saveBtn');
+const stripState = document.getElementById('stripState');
+const stripCount = document.getElementById('stripCount');
+const vaultName = document.getElementById('vaultName');
+const vaultPathEl = document.getElementById('vaultPath');
+
+let isEmpty = false;
+
+/** 取路径末段作为仓库名，兼容 Windows 反斜杠与 POSIX 斜杠 */
+function baseName(p) {
+  const parts = String(p || '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+}
+
+/** 渲染目录结构预览：三个字段 -> 一棵树（始终复用同一个 pre 节点） */
+function renderTree() {
+  const root = inPath.value.trim();
+  const kiko = inKiko.value.trim() || 'KikoAI';
+  const att = inAtt.value.trim() || 'attachments';
+
+  if (!root) {
+    treeEl.innerHTML =
+      '<span class="placeholder">选择仓库目录后，这里会显示实际生成的目录结构</span>';
+    return;
+  }
+
+  const lines = [
+    `<span class="dir">${root}</span>`,
+    `<span class="branch">├─</span> <span class="dir">${kiko}/</span>          <span class="cmt"># AI 新建的笔记</span>`,
+    `<span class="branch">├─</span> <span class="dir">${att}/</span>     <span class="cmt"># 图片与附件</span>`,
+    `<span class="branch">└─</span> <span class="note">…… 你的笔记与已有目录</span>`,
+  ];
+  treeEl.innerHTML = lines.join('\n');
+}
+
+/** 已配置 / 未配置两态渲染 */
+function render() {
+  card.classList.toggle('is-empty', isEmpty);
+  saveBtn.disabled = isEmpty;
+
+  if (isEmpty) {
+    stripState.innerHTML = '<i></i>未配置仓库';
+    stripCount.textContent = '尚无笔记';
+    vaultName.textContent = '未选择仓库';
+    vaultPathEl.textContent = '尚未选择目录';
+    inPath.value = '';
+    inPath.setAttribute('placeholder', '选择笔记仓库目录…');
+  } else {
+    stripState.innerHTML = '<i></i>已就绪';
+    stripCount.textContent = '128 篇笔记';
+    if (!inPath.value) inPath.value = 'D:\\Notes\\KikoVault';
+    inPath.removeAttribute('placeholder');
+    vaultName.textContent = baseName(inPath.value) || '笔记仓库';
+    vaultPathEl.textContent = inPath.value;
+  }
+  renderTree();
+}
+
+/* 输入即时联动：让"三个字段 -> 一个结构"可被直接看见 */
+[inPath, inKiko, inAtt].forEach((el) => {
+  el.addEventListener('input', () => {
+    if (!isEmpty) {
+      vaultName.textContent = baseName(inPath.value) || '笔记仓库';
+      vaultPathEl.textContent = inPath.value;
+    }
+    renderTree();
+  });
+});
+
+document.getElementById('btnTheme').addEventListener('click', (e) => {
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark');
+  e.target.textContent = dark ? '切换深色' : '切换浅色';
+});
+
+document.getElementById('btnState').addEventListener('click', () => {
+  isEmpty = !isEmpty;
+  render();
+});
+
+render();
+</script>
+</body>
+</html>

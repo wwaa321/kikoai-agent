@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import ToolboxManager from './ToolboxManager.vue';
 import McpSettings from './McpSettings.vue';
 
-const appVersion = '2.5.13';
+const appVersion = '2.5.14';
 
 interface Provider {
   id: string;
@@ -66,7 +66,24 @@ const PRESET_PROVIDERS = [
   { label: 'Ollama', name: 'Ollama', base_url: 'http://localhost:11434/v1', default_models: '[]' },
 ];
 
-const activeTab = ref<'profiles' | 'providers' | 'vault' | 'workspace' | 'knowledge' | 'toolbox' | 'cache' | 'mcp'>('profiles');
+const activeTab = ref<'profiles' | 'providers' | 'vault' | 'workspace' | 'knowledge' | 'toolbox' | 'cache' | 'mcp' | 'general'>('profiles');
+
+/**
+ * 启动时进入仪表盘（localStorage 偏好，与 App.vue 的 readStartupPage 保持一致）。
+ * 默认关闭：应用仍落在聊天页。
+ */
+const startupDashboard = ref(false);
+
+/** 切换启动落点：写入 localStorage，下次启动生效 */
+function toggleStartupDashboard() {
+  startupDashboard.value = !startupDashboard.value;
+  try {
+    localStorage.setItem('kiko-startup-page', startupDashboard.value ? 'dashboard' : 'chat');
+  } catch (err) {
+    // 存储不可用时仅本次会话内生效，不阻断设置页
+    console.warn('[Settings] 保存启动页偏好失败:', err);
+  }
+}
 
 // --- Tab 1: Personality Profiles ---
 interface Profile {
@@ -395,7 +412,7 @@ async function handleCacheCleanup() {
 
 // ---- 外部 tab 定位（ChatWindow 引导条 → App.vue 转发）----
 // 合法 tab 白名单：非法值忽略，防止错误定位导致空白页
-const VALID_TABS = ['profiles', 'providers', 'vault', 'workspace', 'knowledge', 'toolbox', 'cache', 'mcp'];
+const VALID_TABS = ['profiles', 'providers', 'vault', 'workspace', 'knowledge', 'toolbox', 'cache', 'mcp', 'general'];
 
 function handleLocateTab(e: Event) {
   const tab = (e as CustomEvent).detail?.tab;
@@ -407,6 +424,13 @@ function handleLocateTab(e: Event) {
 onMounted(async () => {
   // 监听外部 tab 定位请求（监听挂 window 上，卸载时必须显式移除防泄漏）
   window.addEventListener('settings-locate-tab', handleLocateTab);
+
+  // 初始化启动落点偏好
+  try {
+    startupDashboard.value = localStorage.getItem('kiko-startup-page') === 'dashboard';
+  } catch (err) {
+    console.warn('[Settings] 读取启动页偏好失败，按聊天页处理:', err);
+  }
 
   await loadProfiles();
   await loadProviders();
@@ -1351,6 +1375,13 @@ async function kbScanNotes() {
         >
           MCP 服务
         </div>
+        <div
+          class="tab-item"
+          :class="{ active: activeTab === 'general' }"
+          @click="activeTab = 'general'"
+        >
+          通用
+        </div>
       </div>
     </nav>
 
@@ -2003,6 +2034,30 @@ async function kbScanNotes() {
       <!-- Tab 8: MCP 服务（独立组件，ToolboxManager 先例） -->
       <section v-if="activeTab === 'mcp'" class="settings-section">
         <McpSettings />
+      </section>
+
+      <!-- Tab 9: 通用 -->
+      <section v-if="activeTab === 'general'" class="settings-section">
+        <header>
+          <div class="page-header-text">
+            <h3>通用</h3>
+            <p class="page-sub">应用启动与界面偏好。</p>
+          </div>
+        </header>
+
+        <div class="general-card">
+          <div class="general-row">
+            <div class="general-main">
+              <h4>启动时进入仪表盘</h4>
+              <p>开启后，应用启动直接落在仪表盘；关闭则回到聊天。</p>
+            </div>
+            <label class="switch" :title="startupDashboard ? '关闭后启动进入聊天' : '开启后启动进入仪表盘'">
+              <input type="checkbox" :checked="startupDashboard" @change="toggleStartupDashboard">
+              <span class="slider"></span>
+              <span class="label-text">{{ startupDashboard ? '已开启' : '已关闭' }}</span>
+            </label>
+          </div>
+        </div>
       </section>
 
       <!-- Footer: Version Info -->
@@ -4338,5 +4393,39 @@ h3 {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
+}
+
+/* ========== 通用页签：设置行 ========== */
+.general-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+  padding: 14px 16px;
+}
+
+.general-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.general-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.general-main h4 {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.general-main p {
+  margin: 4px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  line-height: 1.55;
 }
 </style>

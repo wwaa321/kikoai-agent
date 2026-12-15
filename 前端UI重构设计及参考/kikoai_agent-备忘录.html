@@ -1,0 +1,1223 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<title>备忘录 · 设计原型</title>
+<style>
+/* ============================================================
+   设计原型（仅评审用）：令牌取自 src/style.css，写法对齐 docs/design-system.md
+   隐喻：便签墙（Memo Wall）
+   - 一张便签 = 一条备忘：顶部一条胶带把便签贴到墙上，
+     便签头印时间 / 提醒签，便签身是标题与内容，便签脚是操作
+   - 分组 = 墙上的两排：待响（有 remind_at，按到点时间升序）/ 便签（无提醒）
+     + 底部一沓已归档（is_done=1）
+   ------------------------------------------------------------
+   真实数据边界（electron/db.ts memos 表 + memo-handlers.ts）：
+   id / title / content / remind_at（本地 "YYYY-MM-DDTHH:mm"）/
+   remind_notified（0|1）/ is_done（0|1）/ created_at / updated_at
+   → 提醒由主进程每 30s 扫一次：remind_at <= now 且未通知且未完成时系统通知，
+     随后把 remind_notified 置 1；「已完成」的便签不再响。
+   → 没有任何标签 / 颜色 / 置顶字段，原型一律不编。
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-rgb: 217, 115, 79;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --ok: #3E9B6E;
+  --ok-soft: #EAF4EE;
+  --warn: #B07A1F;
+  --warn-bg: #FDF3E3;
+  --danger: #C94F3D;
+  --danger-soft: #F9ECEA;
+  --hover: rgba(28, 27, 24, .06);
+  --chip-bg: #F6F5F2;
+  --neutral-soft: #F1EFE9;
+  --track-off: #DDD9D2;
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --shadow-modal: 0 12px 40px rgba(28, 27, 24, .18);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+}
+
+:root[data-theme='dark'] {
+  --bg: #191817;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-rgb: 224, 120, 82;
+  --accent-soft: #3B2A20;
+  --accent-hover: #EC8A66;
+  --ok: #5FAE86;
+  --ok-soft: #1F2E27;
+  --warn: #D9A648;
+  --warn-bg: #3A3020;
+  --danger: #E0685A;
+  --danger-soft: #3A2723;
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;
+  --neutral-soft: #302F29;
+  --track-off: #4A483F;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+  --shadow-modal: 0 12px 40px rgba(0, 0, 0, .45);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  padding: 28px 32px 96px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page { max-width: 1040px; margin: 0 auto; }
+.mono { font-family: var(--mono); }
+
+/* ============ 页头 ============ */
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+h2 { font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
+
+.page-sub {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.6;
+  max-width: 480px;
+}
+
+.header-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s;
+}
+
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .12s, color .12s, background .12s;
+}
+
+.chip:hover { border-color: var(--text-3); color: var(--text); }
+.chip.active { border-color: rgba(var(--accent-rgb), .45); background: var(--accent-soft); color: var(--accent); }
+
+/* 搜索框：32px、描边输入语言 */
+.search-box { position: relative; flex: none; }
+
+.search-box > svg {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.search-input {
+  width: 220px;
+  height: 32px;
+  padding: 0 12px 0 27px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color .12s;
+}
+
+.search-input::placeholder { color: var(--text-3); }
+.search-input:focus { border-color: var(--text-3); }
+
+/* ============ 状态行（mono 台账） ============ */
+.wall-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 38px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+
+.wall-meta b { color: var(--text-2); font-weight: 500; }
+
+.meta-invoke { display: flex; align-items: center; gap: 7px; }
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--chip-bg);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+/* ============ 分组头 ============ */
+.group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+
+.group-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.group-label b {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: .04em;
+  color: var(--text-2);
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--panel-2);
+}
+
+.group-rule { flex: 1; height: 1px; background: var(--border-soft); }
+
+.group-hint { font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+
+/* 待响那一排：分组字标带强调色，说明「这不是普通便签」 */
+.group.ringing .group-label { color: var(--accent); }
+.group.ringing .group-rule { background: rgba(var(--accent-rgb), .28); }
+
+/* ============ 便签墙 ============ */
+.wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+/* ============ 便签 ============ */
+.slip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 148px;
+  padding: 14px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  transition: border-color .15s, opacity .18s;
+}
+
+.slip:hover { border-color: var(--text-3); }
+
+/* 胶带：把便签贴上墙的那一条（形状，不是拟真投影） */
+.slip::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 46px;
+  height: 7px;
+  border: 1px solid var(--border-soft);
+  border-top: 0;
+  border-radius: 0 0 2px 2px;
+  background: var(--panel-2);
+}
+
+/* 待响便签：胶带换成强调色，墙上一眼能看出「这张会响」 */
+.slip.ringing::before {
+  border-color: rgba(var(--accent-rgb), .45);
+  background: var(--accent-soft);
+}
+
+/* 已完成：整张降透明 + 标题划线 */
+.slip.done { opacity: .62; }
+.slip.done .slip-title { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--text-2); }
+.slip.done:hover { border-color: var(--border); }
+
+/* 便签头：时间 / 提醒签 */
+.slip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+
+/* 提醒签：绝对时间 + 倒计时，合起来才是「什么时候响」 */
+.alarm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 18px;
+  border: 1px solid rgba(var(--accent-rgb), .35);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.alarm.overdue {
+  border-color: rgba(176, 122, 31, .4);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* 标题 + 内容 */
+.slip-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slip-body {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.slip-body mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/* 便签脚：更新日期 + 悬停操作 */
+.slip-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  min-height: 25px;
+}
+
+.foot-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+
+/* 操作：默认半隐，悬停/聚焦才实显（便签本身是内容，不是工具栏） */
+.slip .icon-btn { opacity: .45; transition: opacity .12s, background .12s, color .12s; }
+.slip:hover .icon-btn, .slip:focus-within .icon-btn { opacity: 1; }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .12s, color .12s;
+}
+
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+.icon-btn.ok:hover { background: var(--ok-soft); color: var(--ok); }
+
+/* ============ 搜索态 ============ */
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid rgba(var(--accent-rgb), .35);
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+}
+
+.scope-query { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+
+.scope-count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.scope-count b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 空态 ============ */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 84px 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel-2);
+  text-align: center;
+}
+
+.empty-face { font-family: var(--mono); font-size: 15px; letter-spacing: .1em; color: var(--text-3); }
+.empty-title { font-size: 13px; color: var(--text-2); }
+.empty-hint { font-size: 11.5px; color: var(--text-3); }
+.empty-action { margin-top: 8px; }
+
+/* ============ 撕线页脚 ============ */
+.foot-wrap { overflow: hidden; margin-top: 18px; }
+
+.perf-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.perf-divider::before,
+.perf-divider::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.perf-divider::before { left: -5px; }
+.perf-divider::after { right: -5px; }
+
+.end-stamp {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.end-note {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.end-note b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 编辑器（模态） ============ */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  background: rgba(20, 19, 17, .34);
+  z-index: 60;
+}
+
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  width: 640px;
+  max-width: 100%;
+  max-height: 100%;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 18px 13px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.modal-head .brand-label { margin-bottom: 5px; }
+.modal-title { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+
+.modal-close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.modal-close:hover { background: var(--hover); color: var(--text); }
+
+.modal-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px 18px;
+  scrollbar-gutter: stable;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+
+/* 表单语言：mono 标签 + 34px 描边输入 */
+.field { margin-bottom: 14px; }
+.field:last-child { margin-bottom: 0; }
+
+.field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+}
+
+.field-label .count { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.input {
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color .12s;
+}
+
+.input::placeholder { color: var(--text-3); }
+.input:focus { border-color: var(--text-3); }
+
+.textarea {
+  width: 100%;
+  min-height: 132px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.75;
+  resize: vertical;
+  outline: none;
+  transition: border-color .12s;
+}
+
+.textarea:focus { border-color: var(--text-3); }
+.textarea::placeholder { color: var(--text-3); }
+
+/* 提醒时间：输入框 + 一排快捷设定（省得手敲日期） */
+.remind-row { display: flex; align-items: center; gap: 8px; }
+.remind-row .input { width: 200px; flex: none; font-family: var(--mono); font-size: 11.5px; }
+
+.quick-times { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+
+.quick-time {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+
+.quick-time:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+.hint {
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--text-3);
+  line-height: 1.6;
+}
+
+/* 编辑既有便签：底部左侧印创建时间，右侧是操作 */
+.edit-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  margin-right: auto;
+}
+
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.check-line input { accent-color: var(--accent); }
+
+/* ============ 原型工具条 ============ */
+.proto-bar {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  z-index: 90;
+}
+
+.proto-bar button {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+.proto-bar button:hover { background: var(--hover); color: var(--text); }
+.proto-bar button.active { background: var(--accent-soft); color: var(--accent); }
+
+/* ============ 窄屏 ============ */
+@media (max-width: 900px) {
+  body { padding: 20px 18px 96px; }
+  .page-header { flex-direction: column; align-items: flex-start; }
+  .header-actions { width: 100%; }
+  .search-box { flex: 1; }
+  .search-input { width: 100%; }
+}
+
+@media (max-width: 680px) {
+  .wall { grid-template-columns: 1fr; }
+  .remind-row { flex-wrap: wrap; }
+  .remind-row .input { width: 100%; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ============================================================
+       便签墙
+       ============================================================ -->
+  <section id="viewList">
+    <header class="page-header">
+      <div>
+        <span class="brand-label">Memo Wall</span>
+        <h2>备忘录</h2>
+        <p class="page-sub">一张便签记一件事：撕下来贴到墙上，带提醒的会被钉在最上面，到点自己响。</p>
+      </div>
+      <div class="header-actions">
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          <input class="search-input" type="text" placeholder="搜索便签（标题 / 内容）" autocomplete="off">
+        </div>
+        <button class="btn-primary">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建便签
+        </button>
+      </div>
+    </header>
+
+    <!-- 台账行：可数的都印出来（没有标签 / 颜色这类不存在的字段） -->
+    <div class="wall-meta">
+      <span class="meta-invoke">便签共 <b>09</b> 张</span>
+      <span>待响 <b>03</b> · 无提醒 <b>05</b> · 已完成 <b>01</b></span>
+    </div>
+
+    <!-- 待响：有 remind_at 的便签，按到点时间升序 -->
+    <div class="group ringing">
+      <span class="group-label">Ringing <b>03</b></span>
+      <span class="group-rule"></span>
+      <span class="group-hint">到点由系统弹通知；完成或删掉就不再响</span>
+    </div>
+
+    <div class="wall">
+      <article class="slip ringing">
+        <div class="slip-head">
+          <span>12/03</span>
+          <span class="alarm overdue">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M5 3 2.5 5.5"/><path d="M19 3l2.5 2.5"/></svg>
+            12/04 08:30 · 即将提醒
+          </span>
+        </div>
+        <h3 class="slip-title">取快递（前台）</h3>
+        <p class="slip-body">两个箱子，其中一个有点重，记得带小推车。</p>
+        <div class="slip-foot">
+          <span>2 小时前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip ringing">
+        <div class="slip-head">
+          <span>12/03</span>
+          <span class="alarm">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M5 3 2.5 5.5"/><path d="M19 3l2.5 2.5"/></svg>
+            12/05 09:00 · 还剩 18 小时
+          </span>
+        </div>
+        <h3 class="slip-title">提交季度复盘初稿</h3>
+        <p class="slip-body">目标、关键结果、偏差原因各写三段，别又拖到最后一晚；数据从看板导，不要手抄。</p>
+        <div class="slip-foot">
+          <span>昨天</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip ringing">
+        <div class="slip-head">
+          <span>12/02</span>
+          <span class="alarm">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M5 3 2.5 5.5"/><path d="M19 3l2.5 2.5"/></svg>
+            12/06 20:00 · 还剩 2 天
+          </span>
+        </div>
+        <h3 class="slip-title">回供应商邮件确认交期</h3>
+        <p class="slip-body">报价单第 3 项单价和上周不一致，先问清楚再签；顺便催一下样品的物流单号。</p>
+        <div class="slip-foot">
+          <span>2 天前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+    </div>
+
+    <!-- 无提醒的便签：按创建时间倒序 -->
+    <div class="group">
+      <span class="group-label">Slips <b>05</b></span>
+      <span class="group-rule"></span>
+      <span class="group-hint">纯备忘，不会响</span>
+    </div>
+
+    <div class="wall">
+      <article class="slip">
+        <div class="slip-head"><span>12/04 10:12</span></div>
+        <h3 class="slip-title">记账：11 月订阅清单</h3>
+        <p class="slip-body">视频会员、云盘、模型 API 三笔；云盘那个已经不用了，记得退订再续费。</p>
+        <div class="slip-foot">
+          <span>2 小时前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip">
+        <div class="slip-head"><span>12/03 21:40</span></div>
+        <h3 class="slip-title">咖啡豆快没了</h3>
+        <p class="slip-body">中深烘，500g；别买成浅烘，上一包酸得喝不下去。</p>
+        <div class="slip-foot">
+          <span>昨天</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip">
+        <div class="slip-head"><span>12/02 19:05</span></div>
+        <h3 class="slip-title">卧室灯接触不良</h3>
+        <p class="slip-body">拧一下灯座能亮，估计是弹簧片松了；周末拆开看看，别带电操作。</p>
+        <div class="slip-foot">
+          <span>2 天前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip">
+        <div class="slip-head"><span>11/29 15:30</span></div>
+        <h3 class="slip-title">读完《卡片笔记写作法》第 4 章</h3>
+        <p class="slip-body">摘录：写作不是先有想法再记录，而是记录本身产生想法。下次试着边读边写卡片，不划线。</p>
+        <div class="slip-foot">
+          <span>5 天前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip">
+        <div class="slip-head"><span>11/28 09:18</span></div>
+        <h3 class="slip-title">想法：给笔记加「最近打开」</h3>
+        <p class="slip-body">侧栏第三组按打开时间排，别再按字母；常翻的就那二十来篇。</p>
+        <div class="slip-foot">
+          <span>6 天前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+    </div>
+
+    <!-- 已完成：贴在墙脚，降透明 -->
+    <div class="group">
+      <span class="group-label">Archived <b>01</b></span>
+      <span class="group-rule"></span>
+      <span class="group-hint">已完成，不再提醒；可恢复</span>
+    </div>
+
+    <div class="wall">
+      <article class="slip done">
+        <div class="slip-head"><span>11/26 11:02</span></div>
+        <h3 class="slip-title">预约牙科检查</h3>
+        <p class="slip-body">已约 12/02 下午三点，带上次的片子。</p>
+        <div class="slip-foot">
+          <span>已完成</span>
+          <span class="foot-actions">
+            <button class="icon-btn" title="恢复为待办">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M3.5 13a9 9 0 1 0 2.6-8"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+    </div>
+
+    <div class="foot-wrap">
+      <div class="perf-divider">
+        <span class="end-stamp">End of wall</span>
+        <span class="end-note">共 <b>9</b> 张 · 待响 <b>3</b> · 无提醒 <b>5</b> · 已完成 <b>1</b></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       搜索态
+       ============================================================ -->
+  <section id="viewSearch" hidden>
+    <header class="page-header">
+      <div>
+        <span class="brand-label">Memo Wall</span>
+        <h2>备忘录</h2>
+        <p class="page-sub">一张便签记一件事：撕下来贴到墙上，带提醒的会被钉在最上面，到点自己响。</p>
+      </div>
+      <div class="header-actions">
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          <input class="search-input" type="text" value="笔记" autocomplete="off">
+        </div>
+        <button class="btn-primary">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建便签
+        </button>
+      </div>
+    </header>
+
+    <div class="scope-row">
+      <span class="scope-chip">搜索结果</span>
+      <span class="scope-query">“笔记”</span>
+      <span>· 匹配标题 / 内容</span>
+      <span class="scope-count">命中 <b>2</b> · 共 <b>9</b></span>
+    </div>
+
+    <div class="wall">
+      <article class="slip">
+        <div class="slip-head"><span>11/29 15:30</span></div>
+        <h3 class="slip-title">读完《卡片<mark>笔记</mark>写作法》第 4 章</h3>
+        <p class="slip-body">摘录：写作不是先有想法再记录，而是记录本身产生想法。下次试着边读边写卡片，不划线。</p>
+        <div class="slip-foot">
+          <span>5 天前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="slip">
+        <div class="slip-head"><span>11/28 09:18</span></div>
+        <h3 class="slip-title">想法：给<mark>笔记</mark>加「最近打开」</h3>
+        <p class="slip-body">侧栏第三组按打开时间排，别再按字母；常翻的就那二十来篇。</p>
+        <div class="slip-foot">
+          <span>6 天前</span>
+          <span class="foot-actions">
+            <button class="icon-btn ok" title="标记完成">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            </button>
+            <button class="icon-btn" title="编辑">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+    </div>
+
+    <div class="foot-wrap">
+      <div class="perf-divider">
+        <span class="end-stamp">End of result</span>
+        <span class="end-note">命中 <b>2</b> · 共 <b>9</b> 张</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       空态
+       ============================================================ -->
+  <section id="viewEmpty" hidden>
+    <header class="page-header">
+      <div>
+        <span class="brand-label">Memo Wall</span>
+        <h2>备忘录</h2>
+        <p class="page-sub">一张便签记一件事：撕下来贴到墙上，带提醒的会被钉在最上面，到点自己响。</p>
+      </div>
+      <div class="header-actions">
+        <div class="search-box">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+          <input class="search-input" type="text" placeholder="搜索便签（标题 / 内容）" autocomplete="off">
+        </div>
+        <button class="btn-primary">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建便签
+        </button>
+      </div>
+    </header>
+
+    <div class="wall-meta">
+      <span class="meta-invoke">便签共 <b>00</b> 张</span>
+      <span>待响 <b>00</b> · 无提醒 <b>00</b> · 已完成 <b>00</b></span>
+    </div>
+
+    <div class="empty-state">
+      <span class="empty-face">[ + ]</span>
+      <span class="empty-title">墙上还是空的</span>
+      <span class="empty-hint">点右上角「新建便签」写第一张；要它响，就顺手定个提醒时间</span>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       编辑器（模态）
+       ============================================================ -->
+  <div id="viewEditor" class="modal-overlay" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="brand-label">Memo · Edit</span>
+          <h3 class="modal-title">编辑便签</h3>
+        </div>
+        <button class="modal-close" aria-label="关闭">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field">
+          <div class="field-label">标题</div>
+          <input class="input" value="提交季度复盘初稿" />
+        </div>
+
+        <div class="field">
+          <div class="field-label"><span>内容</span><span class="count">62 字</span></div>
+          <textarea class="textarea" rows="6">目标、关键结果、偏差原因各写三段，别又拖到最后一晚；数据从看板导，不要手抄。写完先发给老李过一遍，他只改结构。</textarea>
+        </div>
+
+        <div class="field">
+          <div class="field-label">提醒时间（可选）</div>
+          <div class="remind-row">
+            <input class="input" type="datetime-local" value="2026-12-05T09:00" />
+            <button class="chip">清除提醒</button>
+          </div>
+          <div class="quick-times">
+            <button class="quick-time">今天 18:00</button>
+            <button class="quick-time">明天 09:00</button>
+            <button class="quick-time">下周一 09:00</button>
+            <button class="quick-time">+1 小时</button>
+          </div>
+          <p class="hint">到点由系统弹通知（每 30 秒检查一次）；标记完成或删掉便签就不再提醒。</p>
+        </div>
+
+        <div class="field">
+          <label class="check-line"><input type="checkbox"> 已完成（不再提醒）</label>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="edit-meta">建于 12/03 22:10 · 更新 12/04 08:02</span>
+        <button class="chip">取消</button>
+        <button class="btn-primary">保存便签</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 原型工具条 ============ -->
+  <div class="proto-bar">
+    <button id="btnTheme">切换深色</button>
+    <button data-view="list" class="active">便签墙</button>
+    <button data-view="search">搜索态</button>
+    <button data-view="empty">空态</button>
+    <button data-view="editor">编辑器</button>
+  </div>
+</div>
+
+<script>
+/* 原型交互：视图切换 + 主题切换（评审用，不进产品代码） */
+(function () {
+  var root = document.documentElement;
+  var views = {
+    list: document.getElementById('viewList'),
+    search: document.getElementById('viewSearch'),
+    empty: document.getElementById('viewEmpty')
+  };
+  var editor = document.getElementById('viewEditor');
+  var buttons = document.querySelectorAll('.proto-bar button[data-view]');
+  var btnTheme = document.getElementById('btnTheme');
+
+  window.showView = function (name) {
+    // 编辑器是覆盖层：底下的便签墙保持可见
+    editor.hidden = name !== 'editor';
+    Object.keys(views).forEach(function (key) {
+      views[key].hidden = key !== name;
+    });
+    buttons.forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.view === name);
+    });
+    window.scrollTo({ top: 0 });
+  };
+
+  buttons.forEach(function (btn) {
+    btn.addEventListener('click', function () { showView(btn.dataset.view); });
+  });
+
+  btnTheme.addEventListener('click', function () {
+    var isDark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    btnTheme.textContent = isDark ? '切换深色' : '切换浅色';
+  });
+})();
+</script>
+</body>
+</html>

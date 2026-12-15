@@ -1,0 +1,2535 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>心跳 · 设计原型</title>
+<style>
+/* ============================================================
+   设计原型（仅评审用）：令牌取自 src/style.css，写法对齐 docs/design-system.md
+   隐喻：监护仪 / 心电记录纸（Pulse Monitor）
+   - 心跳是「一直在走的节律」：页头不套卡片，主体先给一条走纸的监护条。
+   - 监护条 = 方格纸 + 波形 + 左上角机器打印参数块（HR / NEXT / TODAY / MODEL），
+     这是心电图纸最典型的样子，也正好承载真实字段：频率、下次触发、今日次数、模型。
+   - 规则不是普通卡片，是「节律程序」：24 小时节拍轨上画出真实 interval 的节拍、
+     quietHours 的安静带、maxDailyTriggers 的日上限，一眼看出「一天跳几次、什么时候不跳」。
+   - 日志 = 记录纸卷：按天分段、时刻栏 + 状态符号（✓ ✕ → —）+ mono 耗时/token，
+     段尾可裁切；与「对话历史（日志簿）」「备忘录（便签墙）」区分开。
+   - 心智 = 迭代册：自我画像 / 行为准则 / 成长轨迹（版本脊），只呈现真实 mental 字段。
+   ------------------------------------------------------------
+   四步法自检：
+   1. 现实原型：监护仪 + 心电记录纸（方格纸、走纸笔、打印参数块、纸卷分段）
+   2. 用户动作：看节律 / 调节律 / 翻记录 / 看自省 / 手动触发
+   3. 直达线索：方格 = 时间刻度；打印块 = 当前生命体征；节拍轨 = 规则；
+      纸卷分段 = 日志；版本脊 = 心智迭代
+   4. 不误导：规则可多条并存（不是唯一证件）；日志可归档/裁切（不是永久档案）；
+      不给「心跳」加拟真投影、渐变、纹理贴图（3.5.2 红线）
+   ------------------------------------------------------------
+   真实数据边界（src/tools/heartbeat/types.ts）：
+   HeartbeatState: phase(sleeping|thinking|acting|resting) / lastHeartbeatAt / nextHeartbeatAt
+                   / todayTriggerCount / globallyEnabled / globalExecMode(stationed|away)
+   HeartbeatRule: name / description / trigger{interval, quietHours{start,end}, maxDailyTriggers}
+                  / actions[{type:think|notify|execute|reflect, instruction, priority}]
+                  / execMode / mentalUnit{enabled, iterationInterval, portraitCapacity, notifyOnIteration}
+                  / modelConfig{model, temperature, maxTokens} / enabled / lastTriggeredAt / feedbackText
+   HeartbeatLog: ruleName / thinking / status(success|skipped|failed|idle) / skipReason
+                 / durationMs / model / tokenUsage{input,output} / createdAt / feedbackScore
+   MentalModel: totalExecutions / lastIterationAt / version
+                / selfPortrait{strengths, weaknesses, userPreferences, behaviorPatterns}
+                / behavioralGuidelines{shouldDo, shouldNotDo, caveats}
+                / growthLog[{version, timestamp, summary}]
+   → 原型里所有数字均为示意（12 次、128 条、v3 等），不新增任何字段。
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --sidebar: #F4F3F0;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-rgb: 217, 115, 79;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --ok: #3E9B6E;
+  --ok-rgb: 62, 155, 110;
+  --ok-soft: #EAF4EE;
+  --warn: #B07A1F;
+  --warn-rgb: 176, 122, 31;
+  --warn-bg: #FDF3E3;
+  --danger: #C94F3D;
+  --danger-rgb: 201, 79, 61;
+  --danger-soft: #F9ECEA;
+  --info: #5B8AC4;
+  --info-rgb: 91, 138, 196;
+  --neutral-soft: #F1EFE9;
+  --hover: rgba(28, 27, 24, .06);
+  --chip-bg: #F6F5F2;
+  --track-off: #DDD9D2;
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --shadow-2: 0 2px 10px rgba(28, 27, 24, .08);
+  --shadow-modal: 0 12px 40px rgba(28, 27, 24, .18);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+}
+
+:root[data-theme='dark'] {
+  --bg: #191817;
+  --sidebar: #1F1E1B;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-rgb: 224, 120, 82;
+  --accent-soft: #3B2A20;
+  --accent-hover: #EC8A66;
+  --ok: #5FAE86;
+  --ok-rgb: 95, 174, 134;
+  --ok-soft: #1F2E27;
+  --warn: #D9A648;
+  --warn-rgb: 217, 166, 72;
+  --warn-bg: #3A3020;
+  --danger: #E0685A;
+  --danger-rgb: 224, 104, 90;
+  --danger-soft: #3A2723;
+  --info: #78A8E8;
+  --info-rgb: 120, 168, 232;
+  --neutral-soft: #302F29;
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;
+  --track-off: #4A483F;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+  --shadow-2: 0 2px 10px rgba(0, 0, 0, .35);
+  --shadow-modal: 0 12px 40px rgba(0, 0, 0, .45);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  padding: 28px 32px 96px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.spacer { flex: 1; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+.page { max-width: 1160px; margin: 0 auto; }
+
+/* ============ 页头 ============ */
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+.title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+h2 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; line-height: 1.2; }
+
+/* 阶段签：圆点 + 文案，颜色由相位令牌决定 */
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .04em;
+  color: var(--text-2);
+}
+.state-pill i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.state-pill.sleeping { color: var(--text-2); }
+.state-pill.sleeping i { background: var(--text-3); }
+
+.header-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  letter-spacing: .03em;
+}
+.header-meta b { color: var(--text-2); font-weight: 500; }
+
+.page-sub {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.6;
+  max-width: 560px;
+}
+
+.header-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* ============ 通用按钮 / chip / 印章 ============ */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.chip:hover { border-color: var(--text-3); color: var(--text); }
+.chip.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  color: var(--accent);
+}
+.chip.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--border)); }
+.chip.danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.btn:hover { border-color: var(--text-3); color: var(--text); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.btn.danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+.btn.sm { height: 26px; padding: 0 8px; font-size: 11px; }
+.btn[disabled] { opacity: .38; cursor: not-allowed; }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  transition: background .12s, color .12s, border-color .12s;
+}
+.icon-btn:hover { background: var(--hover); color: var(--text); border-color: var(--border); }
+.icon-btn.danger:hover { color: var(--danger); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 30%, var(--border)); }
+.icon-btn.ok:hover { color: var(--ok); background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 30%, var(--border)); }
+
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.stamp i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.stamp.ok { color: var(--ok); }
+.stamp.warn { color: var(--warn); }
+.stamp.danger { color: var(--danger); }
+.stamp.info { color: var(--info); }
+.stamp.mute { color: var(--text-3); border-style: dashed; }
+
+/* 开关：32×18 轨道 / 14px 滑块（docs/design-system.md 第七章） */
+.switch-wrap { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.switch-wrap input { position: absolute; opacity: 0; pointer-events: none; }
+.switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex: none;
+  border-radius: 99px;
+  background: var(--track-off);
+  transition: background .15s;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff; /* 既定例外：开关滑块两套主题都取纯白 */
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .18);
+  transition: transform .15s;
+}
+.switch-wrap input:checked + .switch { background: var(--accent); }
+.switch-wrap input:checked + .switch::after { transform: translateX(14px); }
+.switch-label { font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.switch-wrap input:checked ~ .switch-label { color: var(--text); }
+
+/* ============ 通道标签（页内导航） ============ */
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar { display: none; }
+.tab {
+  position: relative;
+  margin-bottom: -1px;
+  padding: 9px 14px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition: color .12s;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+
+.panel { padding-top: 16px; }
+
+/* ============ 面板标题行（规则/日志/心智共用） ============ */
+.panel-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.panel-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 5px;
+}
+.panel-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.panel-title .count {
+  padding: 1px 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+.panel-hint { margin-top: 4px; font-size: 11.5px; color: var(--text-3); }
+
+/* 打孔撕线（docs/design-system.md 4.1）：父容器必须 overflow:hidden */
+.perf-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px dashed var(--perf-line, var(--border));
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .03em;
+  color: var(--text-3);
+}
+.perf-divider::before,
+.perf-divider::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--perf-ring, var(--border));
+}
+.perf-divider::before { left: -5px; }
+.perf-divider::after { right: -5px; }
+
+/* ============ 监护条（签名单元） ============ */
+.strip {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.strip-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.rec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent);
+  animation: rec-pulse 1.8s ease-in-out infinite;
+}
+.strip.paused .rec-dot { background: var(--text-3); animation: none; }
+@keyframes rec-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+.strip-title { font-size: 12.5px; font-weight: 600; }
+.strip-id {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.strip-state { font-size: 11px; color: var(--text-3); }
+.strip.paused .strip-state { color: var(--warn); }
+
+/* 相位刻度：四态是真实枚举，当前态高亮，其余为可选态提示 */
+.phases { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.ph {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+.ph i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .45; }
+.ph.sleeping i { color: var(--text-3); }
+.ph.thinking i { color: var(--info); }
+.ph.acting i { color: var(--warn); }
+.ph.resting i { color: var(--ok); }
+.ph.on {
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+.ph.on i { opacity: 1; }
+
+/* 方格纸：1 格 = 5 分钟（纯 CSS 结构线，不使用纹理贴图） */
+.strip-body {
+  position: relative;
+  height: 152px;
+  background-color: var(--panel-2);
+  background-image:
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 7%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 7%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 13%, transparent) 0 1px, transparent 1px 60px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 13%, transparent) 0 1px, transparent 1px 60px);
+}
+.strip.paused .strip-body { opacity: .55; }
+/* 深色下格线降一档，否则方格纸会盖过波形（无法用单一令牌表达的局部降级） */
+:root[data-theme='dark'] .strip-body {
+  background-image:
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 5%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 5%, transparent) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to right, color-mix(in srgb, var(--text) 9%, transparent) 0 1px, transparent 1px 60px),
+    repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 9%, transparent) 0 1px, transparent 1px 60px);
+}
+
+.trace {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.trace-base {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-3) 55%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+  vector-effect: non-scaling-stroke;
+}
+.trace-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--text-2) 62%, transparent);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.trace-live {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.pen-line {
+  stroke: color-mix(in srgb, var(--accent) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  vector-effect: non-scaling-stroke;
+}
+.pen-dot { fill: var(--accent); animation: pen-pulse 2.4s ease-in-out infinite; }
+.strip.paused .pen-dot { animation: none; fill: var(--text-3); }
+@keyframes pen-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* 机器打印参数块：压在方格纸上，纸底遮住格线，像监护仪左上角的打印区 */
+.print {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+.pc {
+  min-width: 108px;
+  padding: 7px 10px 8px;
+  border-right: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+.pc:nth-child(2n) { border-right: 0; }
+.pc:nth-child(n+3) { border-bottom: 0; }
+.pc span {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: var(--text-3);
+}
+.pc b {
+  display: inline-block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 1.15;
+}
+.pc b.sm { font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.pc em {
+  margin-left: 4px;
+  font-style: normal;
+  font-family: var(--sans);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.strip-foot { --perf-line: var(--border); }
+.strip-foot .foot-side { display: flex; align-items: center; gap: 10px; }
+.strip-foot b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 概览栅格 ============ */
+.ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.box-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.box-title { font-size: 12.5px; font-weight: 600; }
+.box-mono {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ============ 节律条目（概览左） ============ */
+.rhythm { padding: 13px 14px 12px; }
+.rhythm + .rhythm { border-top: 1px dashed var(--border-soft); }
+.rhythm-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.rhythm-name { font-size: 13px; font-weight: 600; letter-spacing: -.005em; }
+.rhythm-int {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .05em;
+  color: var(--text-2);
+}
+
+/* 24 小时节拍轨：格线 = 2 小时，安静带 = quietHours，节拍 = 预计触发点 */
+.rail { margin-top: 10px; }
+.rail-track {
+  position: relative;
+  height: 30px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  background-color: var(--panel-2);
+  background-image: repeating-linear-gradient(90deg, var(--border-soft) 0 1px, transparent 1px 8.3333%);
+  overflow: hidden;
+}
+.rail-track .quiet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--neutral-soft);
+  border-left: 1px dashed var(--border);
+  border-right: 1px dashed var(--border);
+}
+.rail-track .tick {
+  position: absolute;
+  bottom: 5px;
+  width: 2px;
+  height: 9px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+}
+.rail-track .quiet-label {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.rail-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  padding: 0 1px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+.rhythm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 7px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.rhythm-meta b { color: var(--text-2); font-weight: 500; font-family: var(--mono); }
+
+/* ============ 最近心跳（概览右） ============ */
+.beat-list { display: flex; flex-direction: column; }
+.beat {
+  display: grid;
+  grid-template-columns: 46px 14px 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background .12s;
+}
+.beat:hover { background: var(--hover); }
+.beat:last-child { border-bottom: 0; }
+.beat .t { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); }
+.beat .g { font-family: var(--mono); font-size: 11px; text-align: center; }
+.beat .g.ok { color: var(--ok); }
+.beat .g.fail { color: var(--danger); }
+.beat .g.skip { color: var(--text-3); }
+.beat .g.idle { color: var(--text-3); }
+.beat .rule { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.beat .txt { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.beat .txt.mute { color: var(--text-3); }
+
+.box-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+.link-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--accent);
+}
+.link-btn:hover { color: var(--accent-hover); }
+
+/* ============ 实时思考流 ============ */
+.stream {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.stream-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.stream-head .t { font-size: 12.5px; font-weight: 600; }
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  color: var(--accent);
+}
+.live i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: rec-pulse 1.4s ease-in-out infinite; }
+.stream-head .hint { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.stream-body {
+  max-height: 248px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 8px 14px 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.95;
+}
+.th { display: flex; align-items: baseline; gap: 9px; }
+.th .ts { flex: none; font-size: 10px; color: var(--text-3); }
+.th .role {
+  flex: none;
+  min-width: 30px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  letter-spacing: .04em;
+}
+.th .role.think { background: var(--warn-bg); color: var(--warn); }
+.th .role.tool { background: var(--accent-soft); color: var(--accent); }
+.th .role.result { background: var(--ok-soft); color: var(--ok); }
+.th .role.content { background: var(--chip-bg); color: var(--text-2); }
+.th .role.reflect { background: color-mix(in srgb, var(--info) 15%, var(--panel)); color: var(--info); }
+.th .role.error { background: var(--danger-soft); color: var(--danger); }
+.th .txt { min-width: 0; color: var(--text-2); word-break: break-word; }
+.th .txt b { color: var(--text); font-weight: 500; }
+
+/* ============ 规则页：节律程序卡 ============ */
+.rule-list { display: flex; flex-direction: column; gap: 14px; }
+
+.rule-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+  transition: border-color .12s;
+}
+.rule-card:hover { border-color: var(--text-3); }
+/* 停用：降一档底色 + 虚线状态签，不隐藏（仍可编辑启停） */
+.rule-card.off { background: var(--panel-2); }
+.rule-card.off .rule-grid { opacity: .55; }
+
+.rule-top { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 12px; }
+.rule-no {
+  flex: none;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  color: var(--text-3);
+}
+.rule-head-main { min-width: 0; flex: 1; }
+.rule-head-main h3 { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.rule-head-main p { margin-top: 3px; font-size: 11.5px; color: var(--text-3); line-height: 1.5; }
+.rule-top .switch-wrap { padding-top: 2px; }
+
+.rule-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 18px;
+  align-items: center; /* 行动条较矮时上下均分留白，避免左侧出现大块空档 */
+  padding: 0 16px 14px;
+}
+.rule-rhythm .rail { margin-top: 0; }
+
+.rule-actions-list { border-left: 1px solid var(--border-soft); padding-left: 16px; }
+.mini-label {
+  margin-bottom: 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.act {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.act:last-child { border-bottom: 0; }
+.act-type {
+  flex: none;
+  min-width: 28px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+.act-type.think { background: var(--warn-bg); color: var(--warn); }
+.act-type.notify { background: var(--accent-soft); color: var(--accent); }
+.act-type.execute { background: var(--chip-bg); color: var(--text-2); }
+.act-type.reflect { background: color-mix(in srgb, var(--info) 15%, var(--panel)); color: var(--info); }
+.act .txt { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+.rule-foot { --perf-line: var(--border); background: var(--panel-2); }
+.rule-foot .foot-actions { display: flex; align-items: center; gap: 4px; }
+.rule-foot .foot-note { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+
+/* 范式模板：从模板起步，不是「功能推荐」 */
+.template-block { margin-top: 22px; }
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.tmpl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  text-align: left;
+  transition: border-color .12s, background .12s;
+}
+.tmpl:hover { border-color: var(--accent); background: var(--accent-soft); }
+.tmpl b { font-size: 12px; font-weight: 600; }
+.tmpl span { font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.tmpl em {
+  margin-top: 3px;
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+/* ============ 日志页：记录纸卷 ============ */
+.log-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.select, .date-input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 11.5px;
+  outline: none;
+}
+.select:focus, .date-input:focus { border-color: var(--text-3); }
+.date-input { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.toolbar-sep { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.toolbar-note {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .03em;
+  color: var(--text-3);
+}
+.toolbar-note b { color: var(--text-2); font-weight: 500; }
+
+.roll {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+/* 纸卷分段头：日期 + 当天条数，像从纸卷上折出的一道折痕 */
+.roll-seg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border-soft);
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.roll-seg:first-child { border-top: 0; }
+.seg-day {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .08em;
+  color: var(--text-2);
+}
+.seg-today { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: .06em; }
+.seg-rule { flex: 1; height: 1px; background: var(--border-soft); }
+.seg-meta { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+
+.log-row {
+  display: grid;
+  grid-template-columns: 64px 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 16px;
+  border-bottom: 1px dashed var(--border-soft);
+  cursor: pointer;
+  transition: background .12s;
+}
+.log-row:hover { background: var(--hover); }
+.log-time { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); padding-top: 1px; }
+.log-mark { font-family: var(--mono); font-size: 12px; line-height: 1.2; text-align: center; }
+.log-mark.ok { color: var(--ok); }
+.log-mark.fail { color: var(--danger); }
+.log-mark.skip { color: var(--text-3); }
+.log-mark.idle { color: var(--text-3); }
+.log-main { min-width: 0; }
+.log-line { display: flex; align-items: baseline; gap: 10px; }
+.log-rule { font-size: 11.5px; color: var(--text-2); }
+.log-dur, .log-tok {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.log-txt {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.log-row.skipped .log-txt, .log-row.idle .log-txt { color: var(--text-3); }
+.log-ops { display: flex; align-items: center; gap: 2px; opacity: .55; transition: opacity .12s; }
+.log-row:hover .log-ops { opacity: 1; }
+
+.roll-cut {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+.roll-cut::before, .roll-cut::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, var(--border) 0 4px, transparent 4px 8px);
+}
+.roll-foot { --perf-line: var(--border); background: var(--panel-2); }
+.roll-foot .btn { font-size: 11px; }
+
+/* ============ 心智页：迭代册 ============ */
+.mental-list { display: flex; flex-direction: column; gap: 14px; }
+.mc {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.mc-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; }
+.mc-head .mc-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  color: var(--text-3);
+}
+.mc-head h3 { font-size: 13.5px; font-weight: 600; }
+.mc-head .mc-sub { margin-top: 2px; font-size: 10.5px; color: var(--text-3); }
+.mc-exec {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.mc-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 16px;
+  padding: 0 16px 12px;
+}
+.mc-col { min-width: 0; }
+.mc-col + .mc-col { border-left: 1px solid var(--border-soft); padding-left: 16px; }
+/* 最近迭代摘要：growthLog 的真实内容，填住右侧空档又不新增字段 */
+.gm { padding: 4px 0; border-bottom: 1px dashed var(--border-soft); }
+.gm:last-child { border-bottom: 0; }
+.gm span { font-family: var(--mono); font-size: 10px; color: var(--accent); letter-spacing: .03em; }
+.gm p {
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.dim-row {
+  display: grid;
+  grid-template-columns: 52px 22px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11px;
+}
+.dim-row:last-child { border-bottom: 0; }
+.dim-row > span:first-child { color: var(--text-3); }
+.dim-row b { font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--text-2); }
+.dim-first { min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-foot { --perf-line: var(--border); background: var(--panel-2); }
+.mc-foot .foot-actions { display: flex; align-items: center; gap: 4px; }
+
+/* ============ 空态 ============ */
+.empty-strip { margin-bottom: 16px; }
+.empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 34px 20px 30px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  text-align: center;
+}
+.empty-plate {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  color: var(--text-3);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+.empty-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  color: var(--text-2);
+  opacity: .18;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+.empty-plate > * { position: relative; }
+:root[data-theme='dark'] .empty-plate { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+.empty-box h3 { margin-top: 13px; font-size: 14px; font-weight: 600; }
+.empty-box p { margin-top: 5px; max-width: 380px; font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
+.empty-tmpl { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 14px; }
+.empty-box .btn { margin-top: 14px; }
+
+/* ============ 模态 ============ */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(28, 27, 24, .38);
+}
+:root[data-theme='dark'] .modal-overlay { background: rgba(0, 0, 0, .55); }
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+.modal-card.slim { width: min(600px, calc(100vw - 32px)); }
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.modal-head h3 { margin-top: 3px; font-size: 15px; font-weight: 600; }
+.modal-close { border: 0; background: transparent; color: var(--text-3); font-size: 14px; line-height: 1; padding: 4px; }
+.modal-close:hover { color: var(--text); }
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 14px 16px 18px;
+}
+.modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.modal-foot .foot-note { margin-right: auto; font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+
+/* 表单 */
+.form-row { margin-bottom: 11px; }
+.form-row > label { display: block; margin-bottom: 5px; font-size: 11px; color: var(--text-2); }
+.input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color .12s;
+}
+.input:focus { border-color: var(--accent); }
+select.input { color: var(--text-2); }
+.form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.form-sec {
+  margin: 16px 0 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.range-row { display: flex; align-items: center; gap: 8px; }
+.range-row .input { width: 108px; font-family: var(--mono); }
+.range-row span { font-size: 11px; color: var(--text-3); }
+.hint { font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+.check-line { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-2); }
+.check-line input { accent-color: var(--accent); }
+
+.mode-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+.mode-card:hover { border-color: var(--text-3); }
+.mode-card:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.mode-card input { margin-top: 2px; accent-color: var(--accent); }
+.mode-card b { display: block; font-size: 12px; font-weight: 600; }
+.mode-card span { display: block; margin-top: 2px; font-size: 10.5px; line-height: 1.5; color: var(--text-3); }
+
+.action-edit-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 26px; gap: 8px; margin-bottom: 8px; }
+.action-edit-row .input { height: 30px; }
+.modal-body .btn { margin-top: 2px; }
+
+/* 键值行 / 详情 */
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--border-soft);
+  overflow: hidden;
+}
+.kv { padding: 8px 10px; background: var(--panel); }
+.kv span { display: block; font-size: 10px; color: var(--text-3); }
+.kv b { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 500; }
+.kv b.mono { font-family: var(--mono); }
+.kv b.ok { color: var(--ok); }
+.kv b.fail { color: var(--danger); }
+
+.md-box {
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+.md-box p + p { margin-top: 6px; }
+.md-box b { color: var(--text); font-weight: 600; }
+
+.fb-row { display: flex; align-items: center; gap: 6px; }
+
+/* 心智详情：维度网格 + 版本脊 */
+.dim-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dim-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dim-card {
+  padding: 10px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+}
+.dim-card .dim-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+}
+.dim-card .dim-title b { font-weight: 500; color: var(--text-2); }
+.dim-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.dim-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  background: var(--panel-2);
+  font-size: 10.5px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+.dim-tag.neg { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--border-soft)); }
+.dim-tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--border-soft)); }
+.dim-empty { font-size: 10.5px; color: var(--text-3); }
+
+.growth { display: flex; flex-direction: column; }
+.growth-item {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border-soft);
+}
+.growth-item:last-child { border-bottom: 0; }
+.growth-ver {
+  align-self: start;
+  padding-top: 1px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--accent);
+  border-right: 1px solid var(--border-soft);
+}
+.growth-item .gh { font-family: var(--mono); font-size: 10px; color: var(--text-3); }
+.growth-item p { margin-top: 3px; font-size: 11.5px; line-height: 1.65; color: var(--text-2); }
+
+/* ============ 原型工具条 ============ */
+.proto-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 60; /* 低于模态（90），避免工具条压在弹窗上 */
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  box-shadow: var(--shadow-modal);
+}
+.proto-bar button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.proto-bar button:hover { border-color: var(--border); color: var(--text); }
+.proto-bar button.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  color: var(--accent);
+}
+.proto-bar .divider { width: 1px; height: 16px; background: var(--border-soft); margin: 0 2px; flex: none; }
+
+/* ============ 响应式 ============ */
+@media (max-width: 1024px) {
+  .ov-grid { grid-template-columns: 1fr; }
+  .template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 860px) {
+  .rule-grid { grid-template-columns: 1fr; gap: 12px; }
+  .rule-actions-list { border-left: 0; padding-left: 0; border-top: 1px solid var(--border-soft); padding-top: 10px; }
+  .mc-body { grid-template-columns: 1fr; gap: 0; }
+  .mc-col + .mc-col {
+    margin-top: 10px;
+    padding-top: 6px;
+    padding-left: 0;
+    border-left: 0;
+    border-top: 1px dashed var(--border-soft);
+  }
+}
+
+@media (max-width: 760px) {
+  body { padding: 20px 16px 92px; }
+  .page-header { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .header-actions { width: 100%; }
+  .page-sub { max-width: none; }
+  .strip-body { height: 144px; }
+  .print { left: 10px; top: 10px; }
+  .pc { min-width: 84px; padding: 6px 8px 7px; }
+  .pc b { font-size: 16px; }
+  .phases { display: none; } /* 相位在页头 state-pill 与打印块里仍然可见，窄屏不重复占位 */
+  .kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dim-grid, .dim-grid.three { grid-template-columns: 1fr; }
+  .toolbar-note { margin-left: 0; width: 100%; }
+  .beat { grid-template-columns: 42px 14px 64px minmax(0, 1fr); }
+  .log-row { grid-template-columns: 58px 18px minmax(0, 1fr) auto; }
+  .log-ops { opacity: 1; }
+  .form-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modal-overlay { padding: 12px; }
+  .modal-card { max-height: calc(100vh - 24px); }
+}
+
+@media (max-width: 560px) {
+  .beat { grid-template-columns: 42px 14px minmax(0, 1fr); }
+  .beat .rule { display: none; }
+  .log-tok { display: none; }
+  .toolbar-note { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot, .pen-dot, .live i { animation: none; }
+}
+
+</style>
+</head>
+<body>
+<!-- 图标雪碧：路径复用应用内既有线性图标（stroke 1.8 / 13px） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-house" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/><path d="M10 21v-6h4v6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M20 13A8 8 0 1 1 11 4a6.5 6.5 0 0 0 9 9z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M8 5.5v13l11-6.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8l9-4.5L21 8l-9 4.5z"/><path d="M3 8v8l9 4.5 9-4.5V8M12 12.5V20.5"/></symbol>
+  <symbol id="i-feedback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5l2 2 4-4.5"/><path d="M5 4h14a1 1 0 0 1 1 1v13l-3.5-2.5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+  <symbol id="i-iterate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6h6"/><path d="M4.6 13A8 8 0 1 0 6 6.3L4 8.2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<div class="page">
+
+  <!-- ============ 页头：状态 + 模式 + 全局启停 ============ -->
+  <header class="page-header">
+    <div>
+      <span class="brand-label">Agent Heartbeat</span>
+      <div class="title-row">
+        <h2>心跳</h2>
+        <span class="state-pill sleeping"><i></i>休眠中</span>
+        <span class="header-meta" id="headerMeta">今日 <b>12</b> 次</span>
+      </div>
+      <p class="page-sub">一台一直在走的监护仪：规则决定多久跳一次，记录纸留下每一次的痕迹。</p>
+    </div>
+    <div class="header-actions">
+      <button class="chip" id="modeChip" title="切换执行模式：驻守 / 外出">
+        <svg width="12" height="12"><use href="#i-house"/></svg>
+        <span id="modeText">驻守</span>
+      </button>
+      <label class="switch-wrap">
+        <input type="checkbox" id="runToggle" checked>
+        <span class="switch"></span>
+        <span class="switch-label" id="runText">运行中</span>
+      </label>
+    </div>
+  </header>
+
+  <!-- ============ 通道标签 ============ -->
+  <nav class="tabs" id="tabs" aria-label="心跳视图">
+    <button class="tab active" data-tab="overview">概览</button>
+    <button class="tab" data-tab="rules">规则</button>
+    <button class="tab" data-tab="logs">日志</button>
+    <button class="tab" data-tab="mental">心智</button>
+  </nav>
+
+  <main>
+    <!-- ══════════ 概览 ══════════ -->
+    <section id="panel-overview" class="panel">
+
+      <!-- 监护条：方格纸 + 波形 + 机器打印参数块 -->
+      <article class="strip" id="strip">
+        <div class="strip-head">
+          <span class="rec-dot"></span>
+          <span class="strip-title">心跳曲线</span>
+          <span class="strip-id">Monitor · 24H</span>
+          <span class="strip-state" id="stripState">走纸中</span>
+          <div class="phases" aria-label="心跳相位刻度">
+            <span class="ph on sleeping" title="休眠：等待下一次触发"><i></i>休眠</span>
+            <span class="ph thinking" title="思考：模型推理中"><i></i>思考</span>
+            <span class="ph acting" title="执行：调用工具中"><i></i>执行</span>
+            <span class="ph resting" title="休息：本次执行收尾"><i></i>休息</span>
+          </div>
+        </div>
+        <div class="strip-body">
+          <svg class="trace" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
+            <line class="trace-base" x1="0" y1="76" x2="1000" y2="76"/>
+            <path class="trace-line" d="M0,76 L250,76 l3,-2 3,3 4,-1 3,2 l2,-1 3,1 l2,-30 3,46 3,-18 3,2 4,-1 L400,76 L520,76 l3,-2 3,3 4,-1 3,2 l2,-1 3,1 l2,-28 3,44 3,-17 3,2 4,-1 L646,76 L790,76 l3,-2 3,3 4,-1 3,2 l2,-1 3,1 l2,-26 3,40 3,-15 3,2 4,-1 L900,76"/>
+            <path class="trace-live" d="M900,76 l3,-2 3,3 4,-1 3,2 l2,-1 3,1 l2,-22 3,34 3,-13 3,2 4,-1 L1000,76"/>
+            <line class="pen-line" x1="962" y1="10" x2="962" y2="112"/>
+            <circle class="pen-dot" cx="962" cy="76" r="2.4"/>
+          </svg>
+          <!-- 打印块：监护仪在纸角打出的当前生命体征（全部来自真实字段） -->
+          <div class="print">
+            <div class="pc"><span>心率 HR</span><b>6.0</b><em>次/时</em></div>
+            <div class="pc"><span>下一次 NEXT</span><b>14:32</b><em>3分41秒后</em></div>
+            <div class="pc"><span>今日 TODAY</span><b>12</b><em>次</em></div>
+            <div class="pc"><span>模型 MODEL</span><b class="sm">default</b><em>系统默认</em></div>
+          </div>
+        </div>
+        <div class="strip-foot perf-divider">
+          <span>上次心跳 <b>12:04:31</b> · 格子 = 5 分钟</span>
+          <span class="foot-side">下次 <b>14:32:07</b> · 还有 <b>03:41</b></span>
+        </div>
+      </article>
+
+      <div class="ov-grid">
+        <!-- 当前节律：规则在 24 小时轨上的节拍 -->
+        <section class="box">
+          <div class="box-head">
+            <span class="box-title">当前节律</span>
+            <span class="box-mono">Rhythms 02</span>
+          </div>
+
+          <div class="rhythm">
+            <div class="rhythm-top">
+              <span class="rhythm-name">日常巡检</span>
+              <span class="stamp mute"><i></i>驻守</span>
+              <span class="stamp info">心智 v3</span>
+              <span class="rhythm-int mono">10 MIN</span>
+              <button class="icon-btn" title="立即执行一次">
+                <svg width="13" height="13"><use href="#i-play"/></svg>
+              </button>
+            </div>
+            <div class="rail">
+              <div class="rail-track" data-interval="10" data-max="10" data-quiet="23:00-07:00"></div>
+              <div class="rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+            </div>
+            <div class="rhythm-meta">
+              <span>安静 <b>23:00–07:00</b></span>
+              <span>预计 <b>10</b> 次/日</span>
+              <span>模型 <b>default</b></span>
+            </div>
+          </div>
+
+          <div class="rhythm">
+            <div class="rhythm-top">
+              <span class="rhythm-name">自我成长</span>
+              <span class="stamp mute"><i></i>驻守</span>
+              <span class="stamp info">心智 v2</span>
+              <span class="rhythm-int mono">30 MIN</span>
+              <button class="icon-btn" title="立即执行一次">
+                <svg width="13" height="13"><use href="#i-play"/></svg>
+              </button>
+            </div>
+            <div class="rail">
+              <div class="rail-track" data-interval="30" data-max="5" data-quiet="23:00-07:00"></div>
+              <div class="rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+            </div>
+            <div class="rhythm-meta">
+              <span>安静 <b>23:00–07:00</b></span>
+              <span>预计 <b>5</b> 次/日</span>
+              <span>模型 <b>gpt-4o</b></span>
+            </div>
+          </div>
+
+          <div class="box-foot">
+            <span>只列当前模式下会执行的规则</span>
+            <button class="link-btn" data-view="rules">全部规则</button>
+          </div>
+        </section>
+
+        <!-- 最近心跳：记录纸尾端的 5 条打印 -->
+        <section class="box">
+          <div class="box-head">
+            <span class="box-title">最近心跳</span>
+            <span class="box-mono">Last 06</span>
+          </div>
+          <div class="beat-list" id="recentBeats">
+            <div class="beat" data-log="latest">
+              <span class="t">12:04</span><span class="g ok">✓</span><span class="rule">日常巡检</span>
+              <span class="txt">巡检完成：3 项待办今天到期，已提醒。</span>
+            </div>
+            <div class="beat">
+              <span class="t">11:54</span><span class="g ok">✓</span><span class="rule">自我成长</span>
+              <span class="txt">第 3 次迭代：把「先读规则再行动」写入准则。</span>
+            </div>
+            <div class="beat">
+              <span class="t">11:44</span><span class="g ok">✓</span><span class="rule">日常巡检</span>
+              <span class="txt">无到期事项，跳过通知。</span>
+            </div>
+            <div class="beat">
+              <span class="t">11:34</span><span class="g skip">→</span><span class="rule">日常巡检</span>
+              <span class="txt mute">安静时段内，不触发。</span>
+            </div>
+            <div class="beat">
+              <span class="t">11:24</span><span class="g fail">✕</span><span class="rule">日常巡检</span>
+              <span class="txt">模型超时，本次心跳失败。</span>
+            </div>
+            <div class="beat">
+              <span class="t">11:14</span><span class="g ok">✓</span><span class="rule">日常巡检</span>
+              <span class="txt">巡检完成：1 封未读邮件标记为待处理。</span>
+            </div>
+          </div>
+          <div class="box-foot">
+            <span>成功 10 · 跳过 1 · 失败 1</span>
+            <button class="link-btn" data-view="logs">查看全部记录</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- 实时思考流：本次执行的打印输出 -->
+      <section class="stream">
+        <div class="stream-head">
+          <span class="t">实时思考流</span>
+          <span class="live"><i></i>LIVE</span>
+          <span class="hint">保留最近 100 条 · 仅执行中推送</span>
+        </div>
+        <div class="stream-body">
+          <div class="th"><span class="ts">11:40:03</span><span class="role result">结果</span><span class="txt">long_task_tracker_update → 已记录本次巡检</span></div>
+          <div class="th"><span class="ts">11:40:02</span><span class="role tool">工具</span><span class="txt">long_task_tracker_update</span></div>
+          <div class="th"><span class="ts">11:40:01</span><span class="role think">思考</span><span class="txt">记录本次经验，先查方法库是否已有同类条目，避免重复。</span></div>
+          <div class="th"><span class="ts">11:39:58</span><span class="role result">结果</span><span class="txt">agent_playbook_query → 命中 2 条</span></div>
+          <div class="th"><span class="ts">11:39:58</span><span class="role tool">工具</span><span class="txt">agent_playbook_query</span></div>
+          <div class="th"><span class="ts">11:39:56</span><span class="role tool">工具</span><span class="txt">memory_search</span></div>
+          <div class="th"><span class="ts">11:39:54</span><span class="role think">思考</span><span class="txt">巡检开始：先读心跳配置，确认<b>驻守</b>规则是否命中。</span></div>
+          <div class="th"><span class="ts">11:39:53</span><span class="role content">服务</span><span class="txt">heartbeat 调度器触发，任务 #1024 入队。</span></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ══════════ 规则 ══════════ -->
+    <section id="panel-rules" class="panel" hidden>
+      <div class="panel-bar">
+        <div>
+          <span class="panel-label">Rhythm Programs</span>
+          <h3 class="panel-title">节律程序 <span class="count">03</span></h3>
+          <p class="panel-hint">一条程序就是一段节律：多久跳一次、哪个时段不该跳、一天跳到几次为止。</p>
+        </div>
+        <button class="btn primary" data-modal="modalRule">
+          <svg width="12" height="12"><use href="#i-plus"/></svg>新建规则
+        </button>
+      </div>
+
+      <div class="rule-list">
+        <!-- 启用中的规则：完整展示节拍轨与行动序列 -->
+        <article class="rule-card">
+          <div class="rule-top">
+            <span class="rule-no">RULE 01</span>
+            <div class="rule-head-main">
+              <h3>日常巡检 <span class="stamp mute"><i></i>驻守</span></h3>
+              <p>定期检查待办 / 邮件 / 备忘，有变化时通知</p>
+            </div>
+            <label class="switch-wrap" title="启用 / 停用该规则">
+              <input type="checkbox" checked>
+              <span class="switch"></span>
+            </label>
+          </div>
+          <div class="rule-grid">
+            <div class="rule-rhythm">
+              <div class="rail">
+                <div class="rail-track" data-interval="10" data-max="10" data-quiet="23:00-07:00"></div>
+                <div class="rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+              </div>
+              <div class="rhythm-meta">
+                <span>间隔 <b>10 分钟</b></span>
+                <span>安静 <b>23:00–07:00</b></span>
+                <span>日上限 <b>10</b></span>
+                <span>预计 <b>10</b> 次/日</span>
+                <span>模型 <b>default</b></span>
+              </div>
+            </div>
+            <div class="rule-actions-list">
+              <div class="mini-label">行动序列</div>
+              <div class="act"><span class="act-type think">思考</span><span class="txt">检查所有待办和备忘的到期情况，以及是否有未读邮件</span></div>
+              <div class="act"><span class="act-type notify">通知</span><span class="txt">如果有到期事项或重要邮件，通知用户</span></div>
+            </div>
+          </div>
+          <div class="rule-foot perf-divider">
+            <span class="foot-note">上次 12:04 · 心智 v3 · 反馈已填</span>
+            <span class="foot-actions">
+              <button class="btn sm" data-modal="modalFeedback">效果反馈</button>
+              <button class="btn sm">立即执行</button>
+              <button class="icon-btn" title="编辑规则" data-modal="modalRule"><svg width="13" height="13"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除规则"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+            </span>
+          </div>
+        </article>
+
+        <article class="rule-card">
+          <div class="rule-top">
+            <span class="rule-no">RULE 02</span>
+            <div class="rule-head-main">
+              <h3>自我成长 <span class="stamp mute"><i></i>驻守</span> <span class="stamp info">心智 v2</span></h3>
+              <p>回顾近期执行结果，反思行为模式，规划改进方向</p>
+            </div>
+            <label class="switch-wrap" title="启用 / 停用该规则">
+              <input type="checkbox" checked>
+              <span class="switch"></span>
+            </label>
+          </div>
+          <div class="rule-grid">
+            <div class="rule-rhythm">
+              <div class="rail">
+                <div class="rail-track" data-interval="30" data-max="5" data-quiet="23:00-07:00"></div>
+                <div class="rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+              </div>
+              <div class="rhythm-meta">
+                <span>间隔 <b>30 分钟</b></span>
+                <span>安静 <b>23:00–07:00</b></span>
+                <span>日上限 <b>5</b></span>
+                <span>预计 <b>5</b> 次/日</span>
+                <span>模型 <b>gpt-4o</b></span>
+              </div>
+            </div>
+            <div class="rule-actions-list">
+              <div class="mini-label">行动序列</div>
+              <div class="act"><span class="act-type reflect">反思</span><span class="txt">回顾最近执行的心跳结果，分析哪些行动有效、哪些无效或重复</span></div>
+              <div class="act"><span class="act-type think">思考</span><span class="txt">基于反思结果，思考如何优化行为策略，避免重复无效操作</span></div>
+              <div class="act"><span class="act-type notify">通知</span><span class="txt">将反思结论和改进建议告知用户，征询是否采纳</span></div>
+            </div>
+          </div>
+          <div class="rule-foot perf-divider">
+            <span class="foot-note">上次 11:54 · 心智 v2 · 每 5 次迭代</span>
+            <span class="foot-actions">
+              <button class="btn sm" data-modal="modalFeedback">效果反馈</button>
+              <button class="btn sm">立即执行</button>
+              <button class="icon-btn" title="编辑规则" data-modal="modalRule"><svg width="13" height="13"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除规则"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+            </span>
+          </div>
+        </article>
+
+        <!-- 停用的规则：降一档底色 + 虚线章，仍可编辑启停 -->
+        <article class="rule-card off">
+          <div class="rule-top">
+            <span class="rule-no">RULE 03</span>
+            <div class="rule-head-main">
+              <h3>系统维护 <span class="stamp mute"><i></i>外出</span> <span class="stamp mute">已停用</span></h3>
+              <p>定期对记忆进行反思和归档维护</p>
+            </div>
+            <label class="switch-wrap" title="启用 / 停用该规则">
+              <input type="checkbox">
+              <span class="switch"></span>
+            </label>
+          </div>
+          <div class="rule-grid">
+            <div class="rule-rhythm">
+              <div class="rail">
+                <div class="rail-track" data-interval="60" data-max="5" data-quiet="23:00-07:00"></div>
+                <div class="rail-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+              </div>
+              <div class="rhythm-meta">
+                <span>间隔 <b>1 小时</b></span>
+                <span>安静 <b>23:00–07:00</b></span>
+                <span>日上限 <b>5</b></span>
+                <span>预计 <b>5</b> 次/日</span>
+                <span>模型 <b>default</b></span>
+              </div>
+            </div>
+            <div class="rule-actions-list">
+              <div class="mini-label">行动序列</div>
+              <div class="act"><span class="act-type reflect">反思</span><span class="txt">对活跃记忆进行反思，检查是否有需要归档或更新的记忆</span></div>
+              <div class="act"><span class="act-type execute">执行</span><span class="txt">执行必要的记忆归档操作</span></div>
+            </div>
+          </div>
+          <div class="rule-foot perf-divider">
+            <span class="foot-note">上次 11/28 22:10 · 心智未启用</span>
+            <span class="foot-actions">
+              <button class="btn sm">立即执行</button>
+              <button class="icon-btn" title="编辑规则" data-modal="modalRule"><svg width="13" height="13"><use href="#i-edit"/></svg></button>
+              <button class="icon-btn danger" title="删除规则"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+            </span>
+          </div>
+        </article>
+      </div>
+
+      <!-- 范式模板：新建时的起点，不做成「功能推荐」 -->
+      <div class="template-block">
+        <div class="mini-label">从范式开始</div>
+        <div class="template-grid">
+          <button class="tmpl" data-modal="modalRule">
+            <b>日常巡检</b>
+            <span>检查待办 / 邮件 / 备忘，有变化时通知</span>
+            <em>默认 10 分钟 · 外出</em>
+          </button>
+          <button class="tmpl" data-modal="modalRule">
+            <b>自我成长</b>
+            <span>回顾执行结果，反思行为模式，规划改进</span>
+            <em>默认 30 分钟 · 驻守</em>
+          </button>
+          <button class="tmpl" data-modal="modalRule">
+            <b>主动建议</b>
+            <span>分析当前状态，提出 1–3 条下一步建议</span>
+            <em>默认 10 分钟 · 驻守</em>
+          </button>
+          <button class="tmpl" data-modal="modalRule">
+            <b>系统维护</b>
+            <span>定期对记忆进行反思和归档维护</span>
+            <em>默认 1 小时 · 外出</em>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ 日志 ══════════ -->
+    <section id="panel-logs" class="panel" hidden>
+      <div class="panel-bar">
+        <div>
+          <span class="panel-label">Strip Records</span>
+          <h3 class="panel-title">记录纸 <span class="count">128</span></h3>
+          <p class="panel-hint">每次心跳都在纸卷上留一格：时刻、状态、耗时与 token，段尾可裁下归档。</p>
+        </div>
+        <div class="log-actions">
+          <button class="chip">归档旧日志</button>
+          <button class="chip danger">清理归档</button>
+        </div>
+      </div>
+
+      <div class="log-toolbar">
+        <select class="select" aria-label="按状态筛选">
+          <option>全部状态</option>
+          <option>成功</option>
+          <option>失败</option>
+          <option>跳过</option>
+          <option>空闲</option>
+        </select>
+        <select class="select" aria-label="按规则筛选">
+          <option>全部规则</option>
+          <option>日常巡检</option>
+          <option>自我成长</option>
+          <option>系统维护</option>
+        </select>
+        <input class="date-input" type="date" value="2026-11-04" aria-label="起始日期">
+        <span class="toolbar-sep">→</span>
+        <input class="date-input" type="date" value="2026-12-04" aria-label="结束日期">
+        <button class="chip">重置</button>
+        <span class="toolbar-note">成功 <b>118</b> · 跳过 <b>7</b> · 失败 <b>3</b></span>
+      </div>
+
+      <div class="roll">
+        <div class="roll-seg">
+          <span class="seg-day">12/04 周四</span>
+          <span class="seg-today">TODAY</span>
+          <span class="seg-rule"></span>
+          <span class="seg-meta">6 条</span>
+        </div>
+
+        <div class="log-row" data-log="1">
+          <span class="log-time">12:04:31</span><span class="log-mark ok">✓</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">日常巡检</span><span class="log-dur">4.2s</span><span class="log-tok">1280 → 412 tok</span></div>
+            <p class="log-txt">巡检完成：3 项待办今天到期，已提醒。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="log-row" data-log="2">
+          <span class="log-time">11:54:12</span><span class="log-mark ok">✓</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">自我成长</span><span class="log-dur">9.6s</span><span class="log-tok">2048 → 860 tok</span></div>
+            <p class="log-txt">第 3 次迭代完成：把「先读规则再行动」写入行为准则。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="log-row" data-log="3">
+          <span class="log-time">11:44:08</span><span class="log-mark ok">✓</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">日常巡检</span><span class="log-dur">3.1s</span><span class="log-tok">1024 → 168 tok</span></div>
+            <p class="log-txt">无到期事项，本次不发送通知。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="log-row skipped" data-log="4">
+          <span class="log-time">11:34:00</span><span class="log-mark skip">→</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">日常巡检</span><span class="log-dur">0ms</span><span class="log-tok">跳过原因 · 安静时段</span></div>
+            <p class="log-txt">安静时段内（23:00–07:00），本次不触发。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="log-row" data-log="5">
+          <span class="log-time">11:24:37</span><span class="log-mark fail">✕</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">日常巡检</span><span class="log-dur">30.0s</span><span class="log-tok">超时</span></div>
+            <p class="log-txt">模型请求超时，本次心跳失败。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="log-row" data-log="6">
+          <span class="log-time">11:14:06</span><span class="log-mark ok">✓</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">日常巡检</span><span class="log-dur">3.8s</span><span class="log-tok">1180 → 302 tok</span></div>
+            <p class="log-txt">巡检完成：1 封未读邮件标记为待处理。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="roll-cut">裁下本段</div>
+
+        <div class="roll-seg">
+          <span class="seg-day">12/03 周三</span>
+          <span class="seg-rule"></span>
+          <span class="seg-meta">2 条</span>
+        </div>
+
+        <div class="log-row" data-log="7">
+          <span class="log-time">23:04:11</span><span class="log-mark idle">—</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">系统维护</span><span class="log-dur">0ms</span><span class="log-tok">已达每日上限</span></div>
+            <p class="log-txt">今日已触发 5 次，达到上限。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="log-row" data-log="8">
+          <span class="log-time">22:10:44</span><span class="log-mark ok">✓</span>
+          <div class="log-main">
+            <div class="log-line"><span class="log-rule">自我成长</span><span class="log-dur">11.2s</span><span class="log-tok">2210 → 940 tok</span></div>
+            <p class="log-txt">心智迭代完成，生成 v3 画像与 3 条准则。</p>
+          </div>
+          <div class="log-ops">
+            <button class="icon-btn" title="归档此条"><svg width="13" height="13"><use href="#i-archive"/></svg></button>
+            <button class="icon-btn danger" title="删除此条"><svg width="13" height="13"><use href="#i-trash"/></svg></button>
+          </div>
+        </div>
+
+        <div class="roll-foot perf-divider">
+          <span>End of Strip · 已载入 8 / 共 128 条</span>
+          <button class="btn sm">加载更多</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ 心智 ══════════ -->
+    <section id="panel-mental" class="panel" hidden>
+      <div class="panel-bar">
+        <div>
+          <span class="panel-label">Mental Iterations</span>
+          <h3 class="panel-title">心智迭代 <span class="count">02</span></h3>
+          <p class="panel-hint">每跑够 N 次心跳迭代一次：把执行结果回灌成自我画像与行为准则。</p>
+        </div>
+      </div>
+
+      <div class="mental-list">
+        <article class="mc">
+          <div class="mc-head">
+            <span class="mc-label">MENTAL</span>
+            <div>
+              <h3>日常巡检</h3>
+              <p class="mc-sub">每 10 次心跳迭代一次 · 画像容量 5 条/维度</p>
+            </div>
+            <span class="stamp info">v3</span>
+            <span class="mc-exec">执行 128 次 · 上次迭代 12/03 22:10</span>
+          </div>
+          <div class="mc-body">
+            <div class="mc-col">
+              <div class="mini-label">自我画像</div>
+              <div class="dim-row"><span>擅长</span><b>3</b><span class="dim-first">到期检查 · 摘要生成 · 静默跳过</span></div>
+              <div class="dim-row"><span>不擅长</span><b>1</b><span class="dim-first">长邮件线程的意图判断</span></div>
+              <div class="dim-row"><span>用户偏好</span><b>3</b><span class="dim-first">只在有到期事项时提醒</span></div>
+              <div class="dim-row"><span>行为模式</span><b>2</b><span class="dim-first">先查待办，再查邮件</span></div>
+            </div>
+            <div class="mc-col">
+              <div class="mini-label">行为准则</div>
+              <div class="dim-row"><span>应该做</span><b>3</b><span class="dim-first">先读规则再行动，避免重复通知</span></div>
+              <div class="dim-row"><span>不应该做</span><b>2</b><span class="dim-first">同一事项一天内重复提醒</span></div>
+              <div class="dim-row"><span>注意</span><b>1</b><span class="dim-first">安静时段内一律静默</span></div>
+            </div>
+            <div class="mc-col">
+              <div class="mini-label">最近迭代</div>
+              <div class="gm"><span>v3 · 12/03</span><p>新增「结论先行、只提醒一次」两条准则；长邮件判断列入不擅长。</p></div>
+              <div class="gm"><span>v2 · 11/26</span><p>模型超时后先降级重试，而不是直接放弃本次心跳。</p></div>
+            </div>
+          </div>
+          <div class="mc-foot perf-divider">
+            <span>成长轨迹 3 条 · 上次迭代 12/03 22:10</span>
+            <span class="foot-actions">
+              <button class="btn sm" data-modal="modalMental"><svg width="12" height="12"><use href="#i-eye"/></svg>查看详情</button>
+              <button class="btn sm"><svg width="12" height="12"><use href="#i-iterate"/></svg>触发迭代</button>
+              <button class="btn sm danger"><svg width="12" height="12"><use href="#i-reset"/></svg>重置</button>
+            </span>
+          </div>
+        </article>
+
+        <article class="mc">
+          <div class="mc-head">
+            <span class="mc-label">MENTAL</span>
+            <div>
+              <h3>自我成长</h3>
+              <p class="mc-sub">每 5 次心跳迭代一次 · 画像容量 7 条/维度</p>
+            </div>
+            <span class="stamp info">v2</span>
+            <span class="mc-exec">执行 64 次 · 上次迭代 12/03 21:40</span>
+          </div>
+          <div class="mc-body">
+            <div class="mc-col">
+              <div class="mini-label">自我画像</div>
+              <div class="dim-row"><span>擅长</span><b>2</b><span class="dim-first">故障复盘 · 策略归纳</span></div>
+              <div class="dim-row"><span>不擅长</span><b>2</b><span class="dim-first">跨会话偏好迁移</span></div>
+              <div class="dim-row"><span>用户偏好</span><b>2</b><span class="dim-first">建议要具体到可执行</span></div>
+              <div class="dim-row"><span>行为模式</span><b>2</b><span class="dim-first">先反思再提建议</span></div>
+            </div>
+            <div class="mc-col">
+              <div class="mini-label">行为准则</div>
+              <div class="dim-row"><span>应该做</span><b>2</b><span class="dim-first">每次迭代只改一条准则</span></div>
+              <div class="dim-row"><span>不应该做</span><b>1</b><span class="dim-first">无依据地扩大自主执行范围</span></div>
+              <div class="dim-row"><span>注意</span><b>1</b><span class="dim-first">迭代后需用户确认才生效</span></div>
+            </div>
+            <div class="mc-col">
+              <div class="mini-label">最近迭代</div>
+              <div class="gm"><span>v2 · 11/30</span><p>把「每次迭代只改一条准则」写入准则，避免一次改动过多。</p></div>
+              <div class="gm"><span>v1 · 11/18</span><p>首次迭代：确认建议需要具体到可执行，否则不采纳。</p></div>
+            </div>
+          </div>
+          <div class="mc-foot perf-divider">
+            <span>成长轨迹 2 条 · 上次迭代 12/03 21:40</span>
+            <span class="foot-actions">
+              <button class="btn sm" data-modal="modalMental"><svg width="12" height="12"><use href="#i-eye"/></svg>查看详情</button>
+              <button class="btn sm"><svg width="12" height="12"><use href="#i-iterate"/></svg>触发迭代</button>
+              <button class="btn sm danger"><svg width="12" height="12"><use href="#i-reset"/></svg>重置</button>
+            </span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ══════════ 空态（原型演示） ══════════ -->
+    <section id="panel-empty" class="panel" hidden>
+      <article class="strip paused empty-strip">
+        <div class="strip-head">
+          <span class="rec-dot"></span>
+          <span class="strip-title">心跳曲线</span>
+          <span class="strip-id">Monitor · 24H</span>
+          <span class="strip-state">等待第一条节律</span>
+        </div>
+        <div class="strip-body">
+          <svg class="trace" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
+            <line class="trace-base" x1="0" y1="76" x2="1000" y2="76"/>
+            <path class="trace-line" d="M0,76 L1000,76"/>
+          </svg>
+          <div class="print">
+            <div class="pc"><span>心率 HR</span><b>0.0</b><em>次/时</em></div>
+            <div class="pc"><span>下一次 NEXT</span><b class="sm">—</b><em>无规则</em></div>
+            <div class="pc"><span>今日 TODAY</span><b>0</b><em>次</em></div>
+            <div class="pc"><span>模型 MODEL</span><b class="sm">—</b><em>未配置</em></div>
+          </div>
+        </div>
+        <div class="strip-foot perf-divider">
+          <span>没有启用中的规则，纸卷保持空白</span>
+          <span class="foot-side">上次心跳 —</span>
+        </div>
+      </article>
+
+      <div class="empty-box">
+        <span class="empty-plate">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2.5-7 1.5 2h5"/></svg>
+        </span>
+        <h3>还没有节律程序</h3>
+        <p>心跳靠规则驱动。先选一个范式，把间隔、安静时段和行动填好，监护仪才会开始走纸。</p>
+        <div class="empty-tmpl">
+          <button class="chip" data-modal="modalRule">日常巡检</button>
+          <button class="chip" data-modal="modalRule">自我成长</button>
+          <button class="chip" data-modal="modalRule">主动建议</button>
+          <button class="chip" data-modal="modalRule">系统维护</button>
+        </div>
+        <button class="btn primary" data-modal="modalRule">
+          <svg width="12" height="12"><use href="#i-plus"/></svg>新建第一条规则
+        </button>
+      </div>
+    </section>
+
+  <!-- ══════════ 规则编辑（模态） ══════════ -->
+  <div class="modal-overlay" id="modalRule" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="编辑规则">
+      <div class="modal-head">
+        <div>
+          <span class="panel-label">Rhythm · Edit</span>
+          <h3>编辑规则 · 日常巡检</h3>
+        </div>
+        <button class="modal-close" data-close aria-label="关闭"><svg width="13" height="13"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label>规则名称 *</label>
+          <input class="input" value="日常巡检">
+        </div>
+        <div class="form-row">
+          <label>描述</label>
+          <input class="input" value="定期检查待办 / 邮件 / 备忘，有变化时通知">
+        </div>
+
+        <div class="form-sec">触发条件</div>
+        <div class="form-grid-2">
+          <div class="form-row">
+            <label>心跳间隔</label>
+            <select class="input"><option>10 分钟</option><option>30 分钟</option><option>1 小时</option><option>6 小时</option><option>24 小时</option></select>
+          </div>
+          <div class="form-row">
+            <label>每日触发上限</label>
+            <input class="input" type="number" value="10">
+          </div>
+        </div>
+        <div class="form-row">
+          <label>安静时段</label>
+          <div class="range-row">
+            <input class="input" type="time" value="23:00">
+            <span>至</span>
+            <input class="input" type="time" value="07:00">
+            <span class="hint">此区间内不触发心跳</span>
+          </div>
+        </div>
+
+        <div class="form-sec">执行模式</div>
+        <div class="mode-cards">
+          <label class="mode-card"><input type="radio" name="execmode" checked><div><b>驻守</b><span>用户在线时运行，通过系统通知反馈</span></div></label>
+          <label class="mode-card"><input type="radio" name="execmode"><div><b>外出</b><span>用户不在时自主执行，仅通知反馈</span></div></label>
+        </div>
+
+        <div class="form-sec">模型</div>
+        <label class="check-line"><input type="checkbox"> 使用独立模型（不勾选则跟随系统默认）</label>
+        <p class="hint" style="margin-top:6px">当前模型：default（系统默认）。独立模型可选具体模型、Temperature 与 Max Tokens。</p>
+
+        <div class="form-sec">心智单元</div>
+        <label class="check-line"><input type="checkbox" checked> 启用心智模型（每 N 次心跳迭代一次自我画像）</label>
+        <div class="form-grid-3" style="margin-top:10px">
+          <div class="form-row">
+            <label>迭代间隔</label>
+            <input class="input" type="number" value="10">
+          </div>
+          <div class="form-row">
+            <label>画像容量（条/维度）</label>
+            <input class="input" type="number" value="5">
+          </div>
+          <div class="form-row">
+            <label>迭代后</label>
+            <select class="input"><option>通知用户</option><option>静默迭代</option></select>
+          </div>
+        </div>
+
+        <div class="form-sec">行动序列</div>
+        <div class="action-edit-row">
+          <select class="input"><option>思考</option><option>通知</option><option>执行</option><option>反思</option></select>
+          <input class="input" value="检查所有待办和备忘的到期情况，以及是否有未读邮件">
+          <button class="icon-btn danger" title="删除该行动"><svg width="12" height="12"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="action-edit-row">
+          <select class="input"><option>通知</option><option>思考</option><option>执行</option><option>反思</option></select>
+          <input class="input" value="如果有到期事项或重要邮件，通知用户">
+          <button class="icon-btn danger" title="删除该行动"><svg width="12" height="12"><use href="#i-close"/></svg></button>
+        </div>
+        <button class="btn sm"><svg width="11" height="11"><use href="#i-plus"/></svg>添加行动</button>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-note">建于 11/28 · 更新 12/04 09:12</span>
+        <button class="btn" data-close>取消</button>
+        <button class="btn primary" data-close>保存规则</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ 效果反馈（模态） ══════════ -->
+  <div class="modal-overlay" id="modalFeedback" hidden>
+    <div class="modal-card slim" role="dialog" aria-modal="true" aria-label="效果反馈">
+      <div class="modal-head">
+        <div>
+          <span class="panel-label">Rule Feedback</span>
+          <h3>效果反馈 · 日常巡检</h3>
+        </div>
+        <button class="modal-close" data-close aria-label="关闭"><svg width="13" height="13"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="hint" style="margin-bottom:10px">告诉 Agent 这条规则执行得怎么样，内容会注入下一次心智迭代；可随时更新。</p>
+        <div class="form-row">
+          <textarea class="input" rows="6" style="height:auto;padding:8px 9px;line-height:1.7;resize:vertical">通知太频繁了，希望只在有真正重要事项时才提醒。巡检结论可以短一点。</textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-note">保存后在下一次迭代时生效</span>
+        <button class="btn" data-close>取消</button>
+        <button class="btn primary" data-close>保存反馈</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ 日志详情（模态） ══════════ -->
+  <div class="modal-overlay" id="modalLog" hidden>
+    <div class="modal-card slim" role="dialog" aria-modal="true" aria-label="日志详情">
+      <div class="modal-head">
+        <div>
+          <span class="panel-label">Strip Record · 12/04</span>
+          <h3>日志详情 · 12:04:31</h3>
+        </div>
+        <button class="modal-close" data-close aria-label="关闭"><svg width="13" height="13"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="kv-grid">
+          <div class="kv"><span>规则</span><b>日常巡检</b></div>
+          <div class="kv"><span>状态</span><b class="ok">成功</b></div>
+          <div class="kv"><span>耗时</span><b class="mono">4.2s</b></div>
+          <div class="kv"><span>模型</span><b class="mono">default</b></div>
+          <div class="kv"><span>Token</span><b class="mono">1280 → 412</b></div>
+          <div class="kv"><span>触发方式</span><b>周期 · 10 分钟</b></div>
+        </div>
+
+        <div class="form-sec">Agent 输出</div>
+        <div class="md-box">
+          <p><b>巡检结论</b></p>
+          <p>今天有 3 项待办到期：季度复盘初稿、回供应商邮件、取快递。已按准则<strong>只提醒一次</strong>，并写入通知队列。</p>
+          <p>未读邮件 1 封，来自财务，已标记为待处理。</p>
+        </div>
+
+        <div class="form-sec">这次执行效果如何</div>
+        <div class="fb-row">
+          <button class="chip active">有帮助</button>
+          <button class="chip">无帮助</button>
+          <span class="hint">标记会参与下一次心智迭代</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-note">12/04 12:04:31 · 归档状态：未归档</span>
+        <button class="btn" data-close>关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ 心智详情（模态） ══════════ -->
+  <div class="modal-overlay" id="modalMental" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="心智模型详情">
+      <div class="modal-head">
+        <div>
+          <span class="panel-label">Mental · 日常巡检</span>
+          <h3>心智模型 v3</h3>
+        </div>
+        <button class="modal-close" data-close aria-label="关闭"><svg width="13" height="13"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="kv-grid">
+          <div class="kv"><span>累计执行</span><b class="mono">128 次</b></div>
+          <div class="kv"><span>上次迭代</span><b class="mono">12/03 22:10</b></div>
+          <div class="kv"><span>画像容量</span><b class="mono">5 条 / 维度</b></div>
+        </div>
+
+        <div class="form-sec">自我画像</div>
+        <div class="dim-grid">
+          <div class="dim-card">
+            <div class="dim-title"><span>擅长</span><b>3</b></div>
+            <div class="dim-tags"><span class="dim-tag">到期检查</span><span class="dim-tag">摘要生成</span><span class="dim-tag">静默跳过</span></div>
+          </div>
+          <div class="dim-card">
+            <div class="dim-title"><span>不擅长</span><b>1</b></div>
+            <div class="dim-tags"><span class="dim-tag neg">长邮件线程意图判断</span></div>
+          </div>
+          <div class="dim-card">
+            <div class="dim-title"><span>用户偏好</span><b>3</b></div>
+            <div class="dim-tags"><span class="dim-tag">有到期才提醒</span><span class="dim-tag">结论要短</span><span class="dim-tag">不重复打扰</span></div>
+          </div>
+          <div class="dim-card">
+            <div class="dim-title"><span>行为模式</span><b>2</b></div>
+            <div class="dim-tags"><span class="dim-tag">先待办后邮件</span><span class="dim-tag">超时后降级重试</span></div>
+          </div>
+        </div>
+
+        <div class="form-sec">行为准则</div>
+        <div class="dim-grid three">
+          <div class="dim-card">
+            <div class="dim-title"><span>应该做</span><b>3</b></div>
+            <div class="dim-tags"><span class="dim-tag">先读规则再行动</span><span class="dim-tag">只提醒一次</span><span class="dim-tag">结论先行</span></div>
+          </div>
+          <div class="dim-card">
+            <div class="dim-title"><span>不应该做</span><b>2</b></div>
+            <div class="dim-tags"><span class="dim-tag neg">同事项重复提醒</span><span class="dim-tag neg">安静时段发通知</span></div>
+          </div>
+          <div class="dim-card">
+            <div class="dim-title"><span>注意事项</span><b>1</b></div>
+            <div class="dim-tags"><span class="dim-tag warn">23:00–07:00 一律静默</span></div>
+          </div>
+        </div>
+
+        <div class="form-sec">成长轨迹</div>
+        <div class="growth">
+          <div class="growth-item">
+            <span class="growth-ver">v3</span>
+            <div><div class="gh">12/03 22:10</div><p>新增「结论先行、只提醒一次」两条准则；把长邮件判断列入不擅长。</p></div>
+          </div>
+          <div class="growth-item">
+            <span class="growth-ver">v2</span>
+            <div><div class="gh">11/26 21:04</div><p>从失败记录中归纳：模型超时后应先降级重试，而不是直接放弃本次心跳。</p></div>
+          </div>
+          <div class="growth-item">
+            <span class="growth-ver">v1</span>
+            <div><div class="gh">11/18 20:32</div><p>首次迭代：建立基础画像，确认用户不喜欢高频通知。</p></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="foot-note">迭代后需用户确认是否采纳新准则</span>
+        <button class="btn danger"><svg width="12" height="12"><use href="#i-reset"/></svg>重置</button>
+        <button class="btn" data-close>关闭</button>
+        <button class="btn primary"><svg width="12" height="12"><use href="#i-iterate"/></svg>手动迭代</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 原型工具条 ============ -->
+  <div class="proto-bar">
+    <button data-view="overview" class="active">概览</button>
+    <button data-view="rules">规则</button>
+    <button data-view="logs">日志</button>
+    <button data-view="mental">心智</button>
+    <button data-view="empty">空态</button>
+    <span class="divider"></span>
+    <button data-modal="modalRule">规则编辑</button>
+    <button data-modal="modalLog">日志详情</button>
+    <button data-modal="modalMental">心智详情</button>
+    <button data-modal="modalFeedback">反馈</button>
+    <span class="divider"></span>
+    <button id="btnTheme">切换深色</button>
+  </div>
+  </main>
+</div>
+
+<script>
+/* 原型交互（仅评审用，不进产品代码）：
+   1. 通道切换（概览 / 规则 / 日志 / 心智 / 空态）
+   2. 24 小时节拍轨：按真实 interval / quietHours / maxDailyTriggers 画节拍与安静带
+   3. 模态开合（规则编辑 / 日志详情 / 心智详情 / 反馈）
+   4. 主题切换、运行开关、执行模式、规则启停（纯视觉演示） */
+(function () {
+  'use strict';
+
+  var root = document.documentElement;
+
+  /* ---- 1. 视图切换 ---- */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var panels = {
+    overview: document.getElementById('panel-overview'),
+    rules: document.getElementById('panel-rules'),
+    logs: document.getElementById('panel-logs'),
+    mental: document.getElementById('panel-mental'),
+    empty: document.getElementById('panel-empty')
+  };
+  var protoViews = Array.prototype.slice.call(document.querySelectorAll('.proto-bar button[data-view]'));
+
+  var headerMeta = document.getElementById('headerMeta');
+  var headerMetaDefault = headerMeta ? headerMeta.innerHTML : '';
+
+  function showView(name) {
+    Object.keys(panels).forEach(function (key) {
+      if (panels[key]) panels[key].hidden = key !== name;
+    });
+    tabs.forEach(function (tab) {
+      tab.classList.toggle('active', tab.dataset.tab === name);
+    });
+    protoViews.forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.view === name);
+    });
+    // 空态演示时页头数据同步归零，避免与空态自相矛盾
+    if (headerMeta) {
+      headerMeta.innerHTML = name === 'empty'
+        ? '今日 <b>0</b> 次'
+        : headerMetaDefault;
+    }
+    window.scrollTo({ top: 0 });
+  }
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () { showView(tab.dataset.tab); });
+  });
+  protoViews.forEach(function (btn) {
+    btn.addEventListener('click', function () { showView(btn.dataset.view); });
+  });
+  // 页内的「全部规则 / 查看全部记录」也走同一套切换
+  Array.prototype.forEach.call(document.querySelectorAll('[data-view]'), function (el) {
+    if (el.closest('.proto-bar')) return;
+    el.addEventListener('click', function () { showView(el.dataset.view); });
+  });
+
+  /* ---- 2. 24 小时节拍轨 ---- */
+  function toMin(text) {
+    var parts = String(text).split(':');
+    return (Number(parts[0]) || 0) * 60 + (Number(parts[1]) || 0);
+  }
+  function toPct(minutes) { return (minutes / 1440) * 100; }
+  function fmtMin(minutes) {
+    var h = Math.floor(minutes / 60);
+    var m = Math.round(minutes % 60);
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.rail-track'), function (track) {
+    var interval = Number(track.dataset.interval) || 10;
+    var max = Number(track.dataset.max) || 0;
+    var quiet = (track.dataset.quiet || '').trim();
+    var activeStart = 0;
+    var activeEnd = 1440;
+
+    if (quiet) {
+      var parts = quiet.split('-');
+      var qStart = toMin(parts[0]);
+      var qEnd = toMin(parts[1]);
+      if (qStart !== qEnd) {
+        // 安静带：跨夜时拆成两段（00:00–结束 / 开始–24:00），活跃窗口随之收窄
+        var bands = [];
+        if (qEnd > qStart) {
+          bands.push([qStart, qEnd]);
+          activeStart = qEnd;
+        } else {
+          bands.push([0, qEnd]);
+          bands.push([qStart, 1440]);
+          activeStart = qEnd;
+          activeEnd = qStart;
+        }
+        bands.forEach(function (band) {
+          var el = document.createElement('div');
+          el.className = 'quiet';
+          el.style.left = toPct(band[0]) + '%';
+          el.style.width = toPct(band[1] - band[0]) + '%';
+          track.appendChild(el);
+        });
+        // 安静时段文案挂在活跃窗口中央，不压在两段安静带上
+        var label = document.createElement('span');
+        label.className = 'quiet-label';
+        label.textContent = '安静 ' + quiet.replace('-', '–');
+        label.style.left = toPct((activeStart + activeEnd) / 2) + '%';
+        track.appendChild(label);
+      }
+    }
+
+    // 节拍数 = 活跃窗口可容纳的间隔数，再受每日上限约束（与调度器口径一致）
+    var beats = Math.floor((activeEnd - activeStart) / interval);
+    if (max > 0) beats = Math.min(beats, max);
+    beats = Math.min(beats, 40);
+    var step = (activeEnd - activeStart) / Math.max(beats, 1);
+    for (var i = 0; i < beats; i++) {
+      var minute = activeStart + step * i + step / 2; // 落在每格中点，读起来像节拍
+      var tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.style.left = toPct(minute) + '%';
+      tick.title = '预计 ' + fmtMin(minute) + ' 触发';
+      track.appendChild(tick);
+    }
+  });
+
+  /* ---- 3. 模态开合 ---- */
+  function openModal(id) {
+    var modal = document.getElementById(id);
+    if (modal) modal.hidden = false;
+  }
+  function closeAllModals() {
+    Array.prototype.forEach.call(document.querySelectorAll('.modal-overlay'), function (ov) {
+      ov.hidden = true;
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-modal]'), function (btn) {
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      openModal(btn.dataset.modal);
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (btn) {
+    btn.addEventListener('click', function () {
+      var ov = btn.closest('.modal-overlay');
+      if (ov) ov.hidden = true;
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.modal-overlay'), function (ov) {
+    ov.addEventListener('click', function (e) {
+      if (e.target === ov) ov.hidden = true;
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeAllModals();
+  });
+
+  // 点日志 / 最近心跳行 → 日志详情；行内操作按钮不触发
+  Array.prototype.forEach.call(document.querySelectorAll('.log-row, .beat'), function (row) {
+    row.addEventListener('click', function (e) {
+      if (e.target.closest('.icon-btn')) return;
+      openModal('modalLog');
+    });
+  });
+
+  /* ---- 4. 视觉演示开关 ---- */
+  var runToggle = document.getElementById('runToggle');
+  var strip = document.getElementById('strip');
+  var runText = document.getElementById('runText');
+  var stripState = document.getElementById('stripState');
+  if (runToggle) {
+    runToggle.addEventListener('change', function () {
+      var on = runToggle.checked;
+      if (strip) strip.classList.toggle('paused', !on);
+      runText.textContent = on ? '运行中' : '已暂停';
+      stripState.textContent = on ? '走纸中' : '已暂停';
+    });
+  }
+
+  var modeChip = document.getElementById('modeChip');
+  var modeText = document.getElementById('modeText');
+  var stationed = true;
+  if (modeChip) {
+    modeChip.addEventListener('click', function () {
+      stationed = !stationed;
+      modeText.textContent = stationed ? '驻守' : '外出';
+      var use = modeChip.querySelector('use');
+      if (use) use.setAttribute('href', stationed ? '#i-house' : '#i-moon');
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.rule-card .switch-wrap input'), function (input) {
+    input.addEventListener('change', function () {
+      var card = input.closest('.rule-card');
+      if (card) card.classList.toggle('off', !input.checked);
+    });
+  });
+
+  var btnTheme = document.getElementById('btnTheme');
+  btnTheme.addEventListener('click', function () {
+    var isDark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    btnTheme.textContent = isDark ? '切换深色' : '切换浅色';
+  });
+})();
+</script>
+
+</body>
+</html>

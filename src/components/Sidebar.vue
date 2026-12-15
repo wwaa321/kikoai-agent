@@ -14,7 +14,8 @@ import {
   User,
   Crown,
   Moon,
-  MoreHorizontal
+  MoreHorizontal,
+  LayoutDashboard
 } from 'lucide-vue-next';
 
 const userStore = useUserStore();
@@ -25,8 +26,11 @@ const showActivationModal = ref(false);
 
 const props = withDefaults(defineProps<{
   expanded?: boolean;
+  /** 当前激活页面 id（由 App 持有，用于启动落点/外部跳转时同步侧栏高亮） */
+  activePage?: string;
 }>(), {
   expanded: false,
+  activePage: 'chat',
 });
 
 interface MenuItem {
@@ -71,7 +75,11 @@ const toolboxExtItems = computed<MenuItem[]>(() =>
 
 /** 底部 foot 区：低频项沉底（demo sidebar-foot 语言），与导航区隔开 */
 const footItems = computed<MenuItem[]>(() => {
-  const items: MenuItem[] = [{ id: 'settings', icon: Settings, label: '设置' }];
+  // 仪表盘属于入口页，放在设置之上
+  const items: MenuItem[] = [
+    { id: 'dashboard', icon: LayoutDashboard, label: '仪表盘' },
+    { id: 'settings', icon: Settings, label: '设置' },
+  ];
 
   // 免费模式：产品不再暴露付费身份与激活入口，直接隐藏用户项
   if (!userStore.isFreeMode) {
@@ -108,7 +116,11 @@ const heartbeatStatus = computed<'off' | 'idle' | 'active'>(() => {
   return heartbeatStore.isExecuting ? 'active' : 'idle';
 });
 
-const activeItem = ref('chat');
+const activeItem = ref(props.activePage || 'chat');
+// 外部跳转（仪表盘入口、设置页等）时同步高亮，避免侧栏与实际页面错位
+watch(() => props.activePage, (page) => {
+  if (page) activeItem.value = page;
+});
 // 阶段0（D-1）：亮色暖纸底为默认主题；真实值由 onMounted 从 kiko-theme 键同步
 const isDark = ref(false);
 
@@ -193,13 +205,10 @@ function startFrameAnimation(expressionId: string) {
       if (currentExpr && currentExpr.loop) {
         frameIndex = 0;
       } else {
-        // 非循环表情播放完毕，回到系统状态
-        const systemExprId = expressionStore.systemState.value;
-        const systemExpr = EXPRESSIONS[systemExprId];
-        if (systemExpr) {
-          expressionAnimation.value = `anim-${systemExpr.animation}`;
-          startFrameAnimation(systemExprId);
-        }
+        // 非循环表情播完：保持最后一帧，不主动回落系统状态。
+        // 情绪由 store 的 5s 计时器统一清除，清除后 activeExpression 变化会触发 watch，
+        // 再由 watch 切回系统状态；这样帧时长（如 shocked 的 3s）短于情绪时长时，
+        // 不会出现「脸已回 idle、铭牌仍写惊讶」的错位。
         return;
       }
     }

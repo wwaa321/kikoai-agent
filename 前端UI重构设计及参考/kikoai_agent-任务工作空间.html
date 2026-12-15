@@ -1,0 +1,2333 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<title>任务工作空间 · 设计原型</title>
+<style>
+/* ============================================================
+   设计原型（仅评审用）：令牌取自 src/style.css，写法对齐 docs/design-system.md
+   隐喻：工单台 / 图纸（Work Order & Drawing）
+   - 一条任务 = 一张工单（WO-xxxx），左侧是工单夹：状态章 / 已出几版 / 时间
+   - 一次 Agent 输出 = 一张图纸（REV 03 / 07）：图纸头印版次，图身是图块网格，
+     图注是 Agent 说明，图签是「标记完成 / 重新生成」
+   - 任务状态（TaskState）= 工序卡：已完成 / 当前阶段 / 待完成 + 上下文摘要
+   - Agent 实时工作流 = 作业日志（右侧滑出，带轮次、耗时、工具调用）
+   - 帧翻页 = 版次条（上一版 / 第 3/7 版 / 下一版 / 跳到最新），底部是一条指令行
+   ------------------------------------------------------------
+   真实数据边界（electron/db.ts task_ws_* 三表）：
+   task_ws_tasks：id / title / description / status(active|completed|archived)
+                  / current_frame_id / frame_count / created_at / updated_at
+   task_ws_states：task_id / completed_items / current_phase / pending_items
+                  / context_summary / frame_summaries / updated_at
+   task_ws_frames：id / task_id / index / title / subtitle / icon / widgets
+                  / actions / trigger_message / trigger_type(task_init|button|
+                  text_input|rebuild) / agent_note / is_rebuilt / created_at
+   → 工单号用 id 前 4 位拼成 WO-xxxx（库里没有人类可读编号，不编新字段）
+   → 每一帧的图块来自 widgets[]（type + title + data + colSpan 1-12），
+     原型里只画占位内容，真实渲染由现有 12 种 widget 组件负责
+   → 工序卡的「3/6」= 已完成 + 当前阶段 + 待完成 的条数推导，不改库
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-rgb: 217, 115, 79;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --ok: #3E9B6E;
+  --ok-soft: #EAF4EE;
+  --warn: #B07A1F;
+  --warn-bg: #FDF3E3;
+  --danger: #C94F3D;
+  --danger-soft: #F9ECEA;
+  --hover: rgba(28, 27, 24, .06);
+  --chip-bg: #F6F5F2;
+  --neutral-soft: #F1EFE9;
+  --track-off: #DDD9D2;
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --shadow-modal: 0 12px 40px rgba(28, 27, 24, .18);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+}
+
+:root[data-theme='dark'] {
+  --bg: #191817;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-rgb: 224, 120, 82;
+  --accent-soft: #3B2A20;
+  --accent-hover: #EC8A66;
+  --ok: #5FAE86;
+  --ok-soft: #1F2E27;
+  --warn: #D9A648;
+  --warn-bg: #3A3020;
+  --danger: #E0685A;
+  --danger-soft: #3A2723;
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;
+  --neutral-soft: #302F29;
+  --track-off: #4A483F;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+  --shadow-modal: 0 12px 40px rgba(0, 0, 0, .45);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  /* 底部留出原型工具条的位置，免得它压住指令行 */
+  padding: 24px 28px 86px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono { font-family: var(--mono); }
+
+/* ============ 应用外壳（本模块是全高双栏） ============ */
+.shell {
+  display: flex;
+  height: calc(100vh - 110px);
+  min-height: 600px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+/* ============ 左栏：工单夹 ============ */
+.rail {
+  display: flex;
+  flex-direction: column;
+  width: 288px;
+  flex: none;
+  border-right: 1px solid var(--border);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.rail-head {
+  flex: none;
+  padding: 16px 14px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+.rail-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rail-title-row h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s;
+}
+
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* 工单夹的「新建」：描边强调，不抢本屏唯一的实心强调（发送 / 创建） */
+.btn-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid rgba(var(--accent-rgb), .5);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s;
+}
+
+.btn-new:hover { background: var(--accent-soft); border-color: var(--accent); }
+
+.rail-sub {
+  margin-top: 6px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/* 搜索与筛选 */
+.rail-tools {
+  flex: none;
+  padding: 10px 14px 0;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-box > svg {
+  position: absolute;
+  left: 8px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.search-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px 0 26px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  outline: none;
+  transition: border-color .12s;
+}
+
+.search-input::placeholder { color: var(--text-3); }
+.search-input:focus { border-color: var(--text-3); }
+
+/* 状态筛选：mono 计数标签，不做胶囊堆 */
+.rail-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: background .12s, color .12s, border-color .12s;
+}
+
+.filter-btn b {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-btn:hover { color: var(--text); background: var(--hover); }
+.filter-btn.active { color: var(--accent); background: var(--accent-soft); border-color: rgba(var(--accent-rgb), .3); }
+
+/* 工单列表 */
+.rail-list {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ============ 工单卡 ============ */
+.wo {
+  position: relative;
+  padding: 9px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  cursor: pointer;
+  transition: border-color .12s, background .12s;
+}
+
+.wo:hover { border-color: var(--text-3); }
+
+/* 选中：浅底 + 描边转强调，不做实心块（本屏唯一的实心强调留给「新建任务」） */
+.wo.is-active {
+  border-color: rgba(var(--accent-rgb), .45);
+  background: var(--accent-soft);
+}
+
+.wo-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.wo-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .06em;
+  color: var(--text-3);
+}
+
+.wo.is-active .wo-no { color: var(--accent); }
+
+/* 状态章：在办 / 已结 / 归档 */
+.wo-state {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+  background: var(--panel-2);
+}
+
+.wo-state.st-active { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-soft); }
+.wo-state.st-done { color: var(--text-2); border-color: var(--border); }
+.wo-state.st-archived { color: var(--text-3); border-style: dashed; background: transparent; }
+
+.wo-rev {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.wo-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wo.is-archived .wo-title { color: var(--text-2); }
+
+.wo-desc {
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wo-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  min-height: 18px;
+}
+
+.wo-time {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.wo-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity .12s;
+}
+
+.wo:hover .wo-actions, .wo:focus-within .wo-actions { opacity: 1; }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .12s, color .12s;
+}
+
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+.icon-btn.ok:hover { background: var(--ok-soft); color: var(--ok); }
+
+/* 工单夹页脚：mono 台账 */
+.rail-foot {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+
+.rail-foot b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 右栏：图纸台 ============ */
+.bench {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+/* 工单条 */
+.bench-head {
+  flex: none;
+  padding: 14px 20px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bench-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bench-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+  flex: none;
+}
+
+.bench-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.bench-badges { display: flex; align-items: center; gap: 5px; flex: none; }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: var(--ok-soft); }
+.badge.live { color: var(--accent); border-color: rgba(var(--accent-rgb), .35); background: var(--accent-soft); }
+
+.bench-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .12s, color .12s, background .12s;
+}
+
+.chip:hover { border-color: var(--text-3); color: var(--text); }
+.chip.accent { border-color: rgba(var(--accent-rgb), .45); color: var(--accent); background: var(--accent-soft); }
+
+/* 任务描述：两行截断 */
+.bench-desc {
+  margin-top: 7px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ============ 工序卡（TaskState） ============ */
+.proc {
+  flex: none;
+  margin: 10px 20px 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.proc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.proc-head:hover { background: var(--hover); }
+
+.proc-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.proc-phase {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proc-phase b { color: var(--accent); font-weight: 500; }
+
+.proc-ratio {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  flex: none;
+}
+
+.proc-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 0 10px 9px;
+}
+
+.pgroup { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+
+.pkey {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+  flex: none;
+}
+
+.pchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  font-size: 10.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.pchip.done { color: var(--text-3); text-decoration: line-through; text-decoration-thickness: 1px; }
+.pchip.current { color: var(--accent); border-color: rgba(var(--accent-rgb), .4); background: var(--accent-soft); }
+.pchip.todo { border-style: dashed; background: transparent; }
+
+.proc-summary {
+  flex-basis: 100%;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+  padding-top: 2px;
+}
+
+.proc-summary b {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .06em;
+  font-weight: 500;
+  color: var(--text-3);
+  margin-right: 4px;
+}
+
+/* ============ 图纸滚动区 ============ */
+.bench-body {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 12px 20px 20px;
+}
+
+/* ============ 图纸 ============ */
+.sheet-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+
+/* 图纸头 */
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px dashed var(--border-soft);
+}
+
+.sheet-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.sheet-head-main { min-width: 0; flex: 1; }
+
+.sheet-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.sheet-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.sheet-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.rev-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+}
+
+.rev-tag.rebuilt {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-bg);
+}
+
+.sheet-time {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+/* 图块网格（12 栅格） */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.cell { min-width: 0; }
+.cell.span-4 { grid-column: span 4; }
+.cell.span-6 { grid-column: span 6; }
+.cell.span-8 { grid-column: span 8; }
+.cell.span-12 { grid-column: span 12; }
+
+/* 图块内部只用中性排版，真实样式由各 widget 组件自己决定 */
+.metrics { display: flex; flex-direction: column; }
+
+.metric { padding: 2px 0 8px; border-bottom: 1px dashed var(--border-soft); }
+.metric:last-child { border-bottom: 0; padding-bottom: 0; }
+
+.metric-key {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+}
+
+.metric-val {
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+  color: var(--text);
+}
+
+.metric-val small { font-size: 10.5px; color: var(--text-3); margin-left: 3px; }
+/* 百分号贴住数字，别被小字号间距推开 */
+.metric-val small.tight { margin-left: 0; }
+.metric-note { margin-top: 2px; font-size: 10px; color: var(--text-3); }
+
+/* 表格 */
+.table { width: 100%; border-collapse: collapse; }
+
+.table th {
+  padding: 0 0 5px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .06em;
+  font-weight: 500;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.table th:not(:first-child), .table td:not(:first-child) { text-align: right; }
+
+/* 区域是文字列，跟着数字列右对齐会散架，单独改回左对齐 */
+.table th:nth-child(2), .table td:nth-child(2) { text-align: left; padding-left: 10px; }
+
+.table td {
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border-soft);
+  font-size: 11.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.table tr:last-child td { border-bottom: 0; }
+.table td.name { color: var(--text); font-weight: 500; }
+.table td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.table .best { color: var(--ok); }
+
+/* 时间轴（7 天骨架） */
+.timeline { display: flex; align-items: flex-end; gap: 0; padding-top: 2px; }
+
+.tl-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  padding-top: 9px;
+}
+
+.tl-day::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--border-soft);
+}
+
+.tl-day:first-child::before { left: 50%; }
+.tl-day:last-child::before { right: 50%; }
+
+.tl-dot {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  margin-top: -8px;
+  z-index: 1;
+}
+
+.tl-day.is-done .tl-dot { border-color: var(--text-3); background: var(--text-3); }
+.tl-day.is-current .tl-dot { border-color: var(--accent); background: var(--accent); }
+
+.tl-key {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-day.is-current .tl-key { color: var(--accent); }
+
+.tl-text {
+  font-size: 10px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.tl-day.is-current .tl-text { color: var(--text-2); }
+
+/* 文字块 */
+.md h4 { font-size: 11.5px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
+.md p { font-size: 11px; line-height: 1.75; color: var(--text-2); }
+.md ul { margin: 4px 0 0 14px; }
+.md li { font-size: 11px; line-height: 1.75; color: var(--text-2); }
+.md b { font-weight: 600; color: var(--text); }
+
+/* 提示块 */
+.note-card {
+  display: flex;
+  gap: 7px;
+  padding: 8px 9px;
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+}
+
+.note-card .nc-key {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .06em;
+  color: var(--warn);
+  flex: none;
+  padding-top: 1px;
+}
+
+.note-card p { font-size: 10.5px; line-height: 1.7; color: var(--text-2); }
+
+/* Agent 说明 = 图注 */
+.agent-note {
+  display: flex;
+  gap: 7px;
+  margin: 0 14px;
+  padding: 9px 0 10px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.agent-note .an-key {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .1em;
+  color: var(--text-3);
+  padding-top: 1px;
+}
+
+.agent-note p { font-size: 11px; line-height: 1.7; color: var(--text-2); }
+
+/* 图签：本帧可点的动作 + 完成 / 重绘 */
+.sign {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 9px 14px 11px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.sign-key {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .1em;
+  color: var(--text-3);
+  margin-right: 2px;
+}
+
+.act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+
+.act:hover { border-color: var(--text-3); color: var(--text); }
+.act.primary { border-color: rgba(var(--accent-rgb), .45); color: var(--accent); background: var(--accent-soft); }
+.act.danger { color: var(--danger); border-color: var(--danger-border, color-mix(in srgb, var(--danger) 35%, transparent)); }
+
+.sign-sep { flex: 1; }
+
+.sign-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s;
+}
+
+.sign-tool:hover { border-color: var(--text-3); color: var(--text-2); }
+
+/* ============ 版次条 ============ */
+.reel {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.reel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color .12s, color .12s;
+}
+
+.reel-btn:hover { border-color: var(--text-3); color: var(--text); }
+.reel-btn:disabled { color: var(--text-3); cursor: default; opacity: .5; }
+
+/* 版次刻度：一格一版，当前版实心，越界不可点 */
+.reel-track {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.reel-tick {
+  height: 18px;
+  min-width: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+
+.reel-tick:hover { border-color: var(--text-3); color: var(--text-2); }
+
+.reel-tick.is-current {
+  border-color: rgba(var(--accent-rgb), .5);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.reel-tick.is-rebuilt { border-style: dashed; }
+
+.reel-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .04em;
+  color: var(--text-3);
+  flex: none;
+}
+
+.reel-label b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 指令行 ============ */
+.cmdbar {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 20px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.cmd-input {
+  flex: 1;
+  min-height: 34px;
+  max-height: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+  transition: border-color .12s;
+}
+
+.cmd-input::placeholder { color: var(--text-3); }
+.cmd-input:focus { border-color: var(--text-3); }
+
+.cmd-send {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: none;
+  transition: background .12s, border-color .12s;
+}
+
+.cmd-send:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+.cmd-hint {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+  padding-bottom: 9px;
+  white-space: nowrap;
+}
+
+/* ============ 作业日志（右侧滑出） ============ */
+.log-panel {
+  flex: none;
+  width: 320px;
+  border-left: 1px solid var(--border);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.log-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.log-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.log-round {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.log-state {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.log-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+.log-body {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.entry { display: flex; gap: 7px; font-size: 11px; line-height: 1.6; color: var(--text-2); }
+
+.entry-time {
+  flex: none;
+  width: 36px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  padding-top: 2px;
+}
+
+.entry-body { min-width: 0; flex: 1; }
+
+.entry-round {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: var(--text-3);
+  padding: 3px 0 3px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.entry-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.entry-tool b { font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--text); }
+
+.entry-args {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-3);
+  word-break: break-all;
+}
+
+.entry-result {
+  font-size: 10.5px;
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+.entry-result.ok::before { content: '✓ '; color: var(--ok); }
+.entry-result.err::before { content: '✗ '; color: var(--danger); }
+
+.entry-frame {
+  font-size: 10.5px;
+  color: var(--text-2);
+  padding: 4px 6px;
+  border: 1px solid rgba(var(--accent-rgb), .3);
+  border-radius: 4px;
+  background: var(--accent-soft);
+}
+
+.entry-frame b { font-family: var(--mono); color: var(--accent); font-weight: 500; }
+
+.entry-elapsed {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-3);
+  margin-left: auto;
+}
+
+/* ============ 新建工单（右栏表单） ============ */
+.creator {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 18px 22px 22px;
+}
+
+/* 表单不铺满整行，右侧留白让人一眼看出「这是一张要填的单」 */
+.creator > * { max-width: 760px; }
+
+/* 开单流程：三段说明，填满右侧空位并解释「工单 → 图纸」的模型 */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--border);
+}
+
+.step-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .16em;
+  color: var(--text-3);
+}
+
+.step b { display: block; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--text); }
+.step p { margin-top: 3px; font-size: 10.5px; line-height: 1.7; color: var(--text-3); }
+
+.creator-head { margin-bottom: 14px; }
+
+.creator-title { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+
+.creator-sub { margin-top: 4px; font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+
+.field { margin-bottom: 14px; }
+
+.field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+}
+
+.field-label .count { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.field-label .req { color: var(--danger); }
+
+.input, .textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color .12s;
+}
+
+.input { height: 34px; padding: 0 11px; }
+.textarea { min-height: 132px; padding: 9px 11px; line-height: 1.75; resize: vertical; }
+.input::placeholder, .textarea::placeholder { color: var(--text-3); }
+.input:focus, .textarea:focus { border-color: var(--text-3); }
+
+.hint { margin-top: 6px; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+
+.creator-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+  margin-top: 4px;
+}
+
+.btn-cancel {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.btn-cancel:hover { border-color: var(--text-3); color: var(--text); }
+
+.btn-create {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-create:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+/* ============ 生成中（0 帧） ============ */
+.generating {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 30px;
+  text-align: center;
+}
+
+.gen-face {
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: .1em;
+  color: var(--text-3);
+}
+
+.gen-title { font-size: 13px; color: var(--text-2); }
+.gen-hint { font-size: 11.5px; color: var(--text-3); }
+
+.gen-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.gen-steps b { color: var(--text-2); font-weight: 500; }
+
+/* ============ 空态 ============ */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--text-2);
+}
+
+.empty-face { font-family: var(--mono); font-size: 15px; letter-spacing: .1em; color: var(--text-3); }
+.empty-title { font-size: 13px; color: var(--text-2); }
+.empty-hint { font-size: 11.5px; color: var(--text-3); max-width: 380px; line-height: 1.7; }
+.empty-action { margin-top: 10px; }
+
+/* ============ 原型工具条 ============ */
+.proto-bar {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  z-index: 90;
+}
+
+.proto-bar button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+.proto-bar button:hover { background: var(--hover); color: var(--text); }
+.proto-bar button.active { background: var(--accent-soft); color: var(--accent); }
+
+/* ============ 窄屏 ============ */
+@media (max-width: 1120px) {
+  .rail { width: 250px; }
+  .log-panel { width: 280px; }
+}
+
+@media (max-width: 980px) {
+  body { padding: 14px 12px 86px; }
+  .shell { height: calc(100vh - 100px); }
+  .bench-desc { display: none; }
+  .rail { width: 216px; }
+  .wo-desc { display: none; }
+  .log-panel { display: none; }
+  /* 筛选行在窄栏里挤成一行，别折出第二排 */
+  .rail-filters { gap: 1px; }
+  .filter-btn { padding: 0 4px; font-size: 10px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ============================================================
+     视图 A：工单台（默认）
+     ============================================================ -->
+<div class="shell" id="viewBench">
+
+  <!-- 左：工单夹 -->
+  <aside class="rail">
+    <header class="rail-head">
+      <span class="brand-label">Work Orders</span>
+      <div class="rail-title-row">
+        <h2>任务工作空间</h2>
+        <button class="btn-new">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建
+        </button>
+      </div>
+      <p class="rail-sub">一条工单交一件事，每次产出是一版图纸。</p>
+    </header>
+
+    <div class="rail-tools">
+      <div class="search-box">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+        <input class="search-input" type="text" placeholder="搜索工单标题或描述" autocomplete="off" />
+      </div>
+      <div class="rail-filters">
+        <button class="filter-btn active">全部 <b>08</b></button>
+        <button class="filter-btn">在办 <b>03</b></button>
+        <button class="filter-btn">已结 <b>02</b></button>
+        <button class="filter-btn">归档 <b>03</b></button>
+      </div>
+    </div>
+
+    <div class="rail-list">
+      <article class="wo is-active">
+        <div class="wo-top">
+          <span class="wo-no">WO-2F7C</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">07 版</span>
+        </div>
+        <h3 class="wo-title">青岛七日旅行攻略</h3>
+        <p class="wo-desc">七月份去青岛，含天气、景点、美食、交通和住宿，最后给一版可照着走的行程。</p>
+        <div class="wo-foot">
+          <span class="wo-time">12 分钟前</span>
+          <span class="wo-actions">
+            <button class="icon-btn" title="归档">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M2 4h20v3H2z"/><path d="M10 12h4"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-9A31</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">04 版</span>
+        </div>
+        <h3 class="wo-title">三家云厂商定价对比</h3>
+        <p class="wo-desc">按 2C4G / 4C8G 两档算三年总价，标出隐藏费用与折扣门槛。</p>
+        <div class="wo-foot">
+          <span class="wo-time">2 小时前</span>
+          <span class="wo-actions">
+            <button class="icon-btn" title="归档">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M2 4h20v3H2z"/><path d="M10 12h4"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-4D08</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">02 版</span>
+        </div>
+        <h3 class="wo-title">12 月订阅扣费盘点</h3>
+        <p class="wo-desc">把订阅号、金额、续费日列清楚，挑出可以退订的。</p>
+        <div class="wo-foot">
+          <span class="wo-time">昨天</span>
+          <span class="wo-actions">
+            <button class="icon-btn" title="归档">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M2 4h20v3H2z"/><path d="M10 12h4"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-7B12</span>
+          <span class="wo-state st-done">已结</span>
+          <span class="wo-rev">05 版</span>
+        </div>
+        <h3 class="wo-title">家庭网络改造方案</h3>
+        <p class="wo-desc">三室一厅做全屋覆盖，给出设备清单与走线建议。</p>
+        <div class="wo-foot">
+          <span class="wo-time">3 天前</span>
+          <span class="wo-actions">
+            <button class="icon-btn" title="归档">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M2 4h20v3H2z"/><path d="M10 12h4"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-1C55</span>
+          <span class="wo-state st-done">已结</span>
+          <span class="wo-rev">03 版</span>
+        </div>
+        <h3 class="wo-title">2027 年度阅读计划</h3>
+        <p class="wo-desc">按主题分四组，每组给 6 本，排进季度。</p>
+        <div class="wo-foot">
+          <span class="wo-time">上周</span>
+          <span class="wo-actions">
+            <button class="icon-btn" title="归档">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v13H3z"/><path d="M2 4h20v3H2z"/><path d="M10 12h4"/></svg>
+            </button>
+            <button class="icon-btn danger" title="删除">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+
+      <article class="wo is-archived">
+        <div class="wo-top">
+          <span class="wo-no">WO-6E20</span>
+          <span class="wo-state st-archived">归档</span>
+          <span class="wo-rev">09 版</span>
+        </div>
+        <h3 class="wo-title">旧项目文档归档</h3>
+        <p class="wo-desc">把 2024 年的设计稿与会议记录收进归档目录。</p>
+        <div class="wo-foot">
+          <span class="wo-time">11/20</span>
+          <span class="wo-actions">
+            <button class="icon-btn danger" title="删除">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+            </button>
+          </span>
+        </div>
+      </article>
+    </div>
+
+    <footer class="rail-foot">共 <b>06</b> 张工单 · 在办 <b>03</b></footer>
+  </aside>
+
+  <!-- 右：图纸台 -->
+  <section class="bench">
+    <header class="bench-head">
+      <div class="bench-head-row">
+        <span class="bench-no">WO-2F7C</span>
+        <h2 class="bench-title">青岛七日旅行攻略</h2>
+        <span class="bench-badges">
+          <span class="badge ok">在办</span>
+          <span class="badge">REV 03 / 07</span>
+        </span>
+        <div class="bench-head-actions">
+          <button class="chip">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+            作业日志
+          </button>
+          <button class="chip">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
+            导出 PDF
+          </button>
+        </div>
+      </div>
+      <p class="bench-desc">帮我整理一份七月份青岛的旅行攻略：包含天气、景点、美食、交通和住宿建议，最后给一版能照着走的七日行程。预算控制在人均 5000 以内，尽量少打车。</p>
+    </header>
+
+    <!-- 工序卡 -->
+    <section class="proc">
+      <button class="proc-head">
+        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-3)"><polyline points="6 9 12 15 18 9"/></svg>
+        <span class="proc-label">Process</span>
+        <span class="proc-phase">当前阶段 <b>住宿筛选</b></span>
+        <span class="proc-ratio">完成 3 / 6</span>
+      </button>
+      <div class="proc-body">
+        <div class="pgroup">
+          <span class="pkey">已完成</span>
+          <span class="pchip done">天气与季节</span>
+          <span class="pchip done">景点清单</span>
+          <span class="pchip done">交通骨架</span>
+        </div>
+        <div class="pgroup">
+          <span class="pkey">待完成</span>
+          <span class="pchip todo">美食清单</span>
+          <span class="pchip todo">住宿下单</span>
+          <span class="pchip todo">行程串联</span>
+        </div>
+        <div class="proc-summary"><b>摘要</b>已完成季节与景点筛选，交通以地铁 + 步行为主；当前在比价市南与崂山的住宿，下一版需要把 7 晚拆成 4 + 3。</div>
+      </div>
+    </section>
+
+    <div class="bench-body">
+      <!-- 一张图纸（一帧） -->
+      <article class="sheet-frame">
+        <header class="sheet-head">
+          <span class="sheet-icon">🏨</span>
+          <div class="sheet-head-main">
+            <div class="sheet-title-row">
+              <h3 class="sheet-title">住宿：市南 vs 崂山</h3>
+              <span class="rev-tag">REV 03</span>
+              <span class="rev-tag rebuilt">重构</span>
+              <span class="sheet-time">12/04 10:20</span>
+            </div>
+            <p class="sheet-sub">7 晚拆成 4 + 3：前四晚住市南（栈桥 / 八大关步行圈），后三晚挪到崂山（第二天早起看日出）。</p>
+          </div>
+        </header>
+
+        <div class="grid">
+          <!-- MetricCard -->
+          <div class="cell span-4">
+            <div class="metrics">
+              <div class="metric">
+                <div class="metric-key">7 晚住宿均价</div>
+                <div class="metric-val">¥612 <small>/ 晚</small></div>
+                <div class="metric-note">含税，双床房，可免费取消</div>
+              </div>
+              <div class="metric">
+                <div class="metric-key">占预算比例</div>
+                <div class="metric-val">43<small class="tight">%</small></div>
+                <div class="metric-note">人均 5000 中的 2142 元</div>
+              </div>
+              <div class="metric">
+                <div class="metric-key">距地铁 500m 内</div>
+                <div class="metric-val">5 <small>/ 8 家</small></div>
+                <div class="metric-note">优先看这 5 家</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- DataTable -->
+          <div class="cell span-8">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>酒店</th>
+                  <th>区域</th>
+                  <th>均价</th>
+                  <th>地铁</th>
+                  <th>评分</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="name">海角七号客栈</td>
+                  <td>市南 · 八大关</td>
+                  <td class="num best">¥486</td>
+                  <td class="num">320m</td>
+                  <td class="num">4.7</td>
+                </tr>
+                <tr>
+                  <td class="name">栈桥湾公寓</td>
+                  <td>市南 · 栈桥</td>
+                  <td class="num">¥538</td>
+                  <td class="num">180m</td>
+                  <td class="num">4.6</td>
+                </tr>
+                <tr>
+                  <td class="name">仰口海景酒店</td>
+                  <td>崂山 · 仰口</td>
+                  <td class="num">¥724</td>
+                  <td class="num">1.2km</td>
+                  <td class="num">4.8</td>
+                </tr>
+                <tr>
+                  <td class="name">石老人轻居</td>
+                  <td>崂山 · 石老人</td>
+                  <td class="num best">¥598</td>
+                  <td class="num">240m</td>
+                  <td class="num">4.5</td>
+                </tr>
+                <tr>
+                  <td class="name">老城青年旅舍</td>
+                  <td>市南 · 中山路</td>
+                  <td class="num">¥268</td>
+                  <td class="num">90m</td>
+                  <td class="num">4.3</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- TimelineView：7 天骨架 -->
+          <div class="cell span-12">
+            <div class="timeline">
+              <div class="tl-day is-done">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D1</span>
+                <span class="tl-text">栈桥</span>
+              </div>
+              <div class="tl-day is-done">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D2</span>
+                <span class="tl-text">八大关</span>
+              </div>
+              <div class="tl-day is-current">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D3</span>
+                <span class="tl-text">市南</span>
+              </div>
+              <div class="tl-day">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D4</span>
+                <span class="tl-text">市南</span>
+              </div>
+              <div class="tl-day">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D5</span>
+                <span class="tl-text">崂山</span>
+              </div>
+              <div class="tl-day">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D6</span>
+                <span class="tl-text">崂山</span>
+              </div>
+              <div class="tl-day">
+                <span class="tl-dot"></span>
+                <span class="tl-key">D7</span>
+                <span class="tl-text">返程</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- MarkdownText -->
+          <div class="cell span-6">
+            <div class="md">
+              <h4>为什么是 4 + 3</h4>
+              <p>市南四个晚上够把老城走完，不用来回过隧道；崂山留三晚，<b>第二天早起去仰口看日出</b>，不用凌晨打车。</p>
+              <ul>
+                <li>前段住八大关，步行到海边 6 分钟</li>
+                <li>后段住石老人，地铁 2 号线直达北站</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- InfoCard -->
+          <div class="cell span-6">
+            <div class="note-card">
+              <span class="nc-key">注意</span>
+              <p>七月中旬是旺季，崂山民宿周末价会涨 30% 左右；海景房要提前 20 天订，免费取消的房型优先。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 图注：Agent 说明 -->
+        <div class="agent-note">
+          <span class="an-key">NOTE</span>
+          <p>这版把住宿按 4 + 3 拆开，价格按七月中旬工作日算；如果实际日期落在周末，第二段预算要上调约 600 元。下一步可以定具体日期，我再按日期抓一次实时房价。</p>
+        </div>
+
+        <!-- 图签 -->
+        <div class="sign">
+          <span class="sign-key">SIGN</span>
+          <button class="act">换一批酒店</button>
+          <button class="act primary">只留地铁 500m 内</button>
+          <button class="act">把 D5–D6 改成崂山</button>
+          <span class="sign-sep"></span>
+          <button class="sign-tool" title="标记此工单完成">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 12.5 9.5 18 20 6.5"/></svg>
+            标记完成
+          </button>
+          <button class="sign-tool" title="基于当前工序重绘这一版">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M3.5 13a9 9 0 1 0 2.6-8"/></svg>
+            重新生成
+          </button>
+        </div>
+      </article>
+    </div>
+
+    <!-- 版次条 -->
+    <footer class="reel">
+      <button class="reel-btn">← 上一版</button>
+      <div class="reel-track">
+        <button class="reel-tick">01</button>
+        <button class="reel-tick">02</button>
+        <button class="reel-tick is-current">03</button>
+        <button class="reel-tick">04</button>
+        <button class="reel-tick is-rebuilt" title="重构帧">05</button>
+        <button class="reel-tick">06</button>
+        <button class="reel-tick">07</button>
+      </div>
+      <span class="reel-label">第 <b>3</b> / <b>7</b> 版</span>
+      <button class="reel-btn">跳到最新</button>
+      <button class="reel-btn">下一版 →</button>
+    </footer>
+
+    <!-- 指令行 -->
+    <div class="cmdbar">
+      <textarea class="cmd-input" rows="1" placeholder="输入追加要求，Agent 会据此生成下一版（Enter 发送 · Shift+Enter 换行）"></textarea>
+      <span class="cmd-hint">下一版 = REV 04</span>
+      <button class="cmd-send">发送</button>
+    </div>
+  </section>
+</div>
+
+<!-- ============================================================
+     视图 B：作业日志（右侧滑出）
+     ============================================================ -->
+<div class="shell" id="viewLog" hidden>
+  <aside class="rail">
+    <header class="rail-head">
+      <span class="brand-label">Work Orders</span>
+      <div class="rail-title-row">
+        <h2>任务工作空间</h2>
+        <button class="btn-new">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建
+        </button>
+      </div>
+      <p class="rail-sub">一条工单交一件事，每次产出是一版图纸。</p>
+    </header>
+    <div class="rail-tools">
+      <div class="search-box">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+        <input class="search-input" type="text" placeholder="搜索工单标题或描述" autocomplete="off" />
+      </div>
+      <div class="rail-filters">
+        <button class="filter-btn active">全部 <b>08</b></button>
+        <button class="filter-btn">在办 <b>03</b></button>
+        <button class="filter-btn">已结 <b>02</b></button>
+        <button class="filter-btn">归档 <b>03</b></button>
+      </div>
+    </div>
+    <div class="rail-list">
+      <article class="wo is-active">
+        <div class="wo-top">
+          <span class="wo-no">WO-2F7C</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">07 版</span>
+        </div>
+        <h3 class="wo-title">青岛七日旅行攻略</h3>
+        <p class="wo-desc">七月份去青岛，含天气、景点、美食、交通和住宿，最后给一版可照着走的行程。</p>
+        <div class="wo-foot">
+          <span class="wo-time">12 分钟前</span>
+        </div>
+      </article>
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-9A31</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">04 版</span>
+        </div>
+        <h3 class="wo-title">三家云厂商定价对比</h3>
+        <p class="wo-desc">按 2C4G / 4C8G 两档算三年总价，标出隐藏费用与折扣门槛。</p>
+        <div class="wo-foot">
+          <span class="wo-time">2 小时前</span>
+        </div>
+      </article>
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-4D08</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">02 版</span>
+        </div>
+        <h3 class="wo-title">12 月订阅扣费盘点</h3>
+        <p class="wo-desc">把订阅号、金额、续费日列清楚，挑出可以退订的。</p>
+        <div class="wo-foot">
+          <span class="wo-time">昨天</span>
+        </div>
+      </article>
+    </div>
+    <footer class="rail-foot">共 <b>06</b> 张工单 · 在办 <b>03</b></footer>
+  </aside>
+
+  <section class="bench">
+    <header class="bench-head">
+      <div class="bench-head-row">
+        <span class="bench-no">WO-2F7C</span>
+        <h2 class="bench-title">青岛七日旅行攻略</h2>
+        <span class="bench-badges">
+          <span class="badge ok">在办</span>
+          <span class="badge">REV 03 / 07</span>
+          <span class="badge live">第 2 / 6 轮</span>
+        </span>
+        <div class="bench-head-actions">
+          <button class="chip accent">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+            作业日志
+          </button>
+          <button class="chip">导出 PDF</button>
+        </div>
+      </div>
+      <p class="bench-desc">帮我整理一份七月份青岛的旅行攻略：包含天气、景点、美食、交通和住宿建议，最后给一版能照着走的七日行程。</p>
+    </header>
+
+    <section class="proc">
+      <button class="proc-head">
+        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-3)"><polyline points="6 9 12 15 18 9"/></svg>
+        <span class="proc-label">Process</span>
+        <span class="proc-phase">当前阶段 <b>住宿筛选</b></span>
+        <span class="proc-ratio">完成 3 / 6</span>
+      </button>
+    </section>
+
+    <div class="bench-body">
+      <article class="sheet-frame">
+        <header class="sheet-head">
+          <span class="sheet-icon">🏨</span>
+          <div class="sheet-head-main">
+            <div class="sheet-title-row">
+              <h3 class="sheet-title">住宿：市南 vs 崂山</h3>
+              <span class="rev-tag">REV 03</span>
+              <span class="sheet-time">12/04 10:20</span>
+            </div>
+            <p class="sheet-sub">7 晚拆成 4 + 3：前四晚住市南，后三晚挪到崂山。</p>
+          </div>
+        </header>
+        <div class="grid">
+          <div class="cell span-4">
+            <div class="metrics">
+              <div class="metric">
+                <div class="metric-key">7 晚住宿均价</div>
+                <div class="metric-val">¥612 <small>/ 晚</small></div>
+              </div>
+              <div class="metric">
+                <div class="metric-key">占预算比例</div>
+                <div class="metric-val">43<small class="tight">%</small></div>
+              </div>
+            </div>
+          </div>
+          <div class="cell span-8">
+            <table class="table">
+              <thead>
+                <tr><th>酒店</th><th>区域</th><th>均价</th><th>地铁</th></tr>
+              </thead>
+              <tbody>
+                <tr><td class="name">海角七号客栈</td><td>市南 · 八大关</td><td class="num best">¥486</td><td class="num">320m</td></tr>
+                <tr><td class="name">栈桥湾公寓</td><td>市南 · 栈桥</td><td class="num">¥538</td><td class="num">180m</td></tr>
+                <tr><td class="name">仰口海景酒店</td><td>崂山 · 仰口</td><td class="num">¥724</td><td class="num">1.2km</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="sign">
+          <span class="sign-key">SIGN</span>
+          <button class="act">换一批酒店</button>
+          <span class="sign-sep"></span>
+          <button class="sign-tool">标记完成</button>
+          <button class="sign-tool">重新生成</button>
+        </div>
+      </article>
+    </div>
+
+    <footer class="reel">
+      <button class="reel-btn">← 上一版</button>
+      <div class="reel-track">
+        <button class="reel-tick">01</button>
+        <button class="reel-tick">02</button>
+        <button class="reel-tick is-current">03</button>
+        <button class="reel-tick">04</button>
+        <button class="reel-tick">05</button>
+        <button class="reel-tick">06</button>
+        <button class="reel-tick">07</button>
+      </div>
+      <span class="reel-label">第 <b>3</b> / <b>7</b> 版</span>
+      <button class="reel-btn">下一版 →</button>
+    </footer>
+
+    <div class="cmdbar">
+      <textarea class="cmd-input" rows="1" placeholder="Agent 正在生成，稍后可继续追加要求"></textarea>
+      <span class="cmd-hint">生成中</span>
+      <button class="cmd-send" disabled style="opacity:.5; cursor:default;">发送</button>
+    </div>
+  </section>
+
+  <!-- 作业日志 -->
+  <aside class="log-panel">
+    <header class="log-head">
+      <span class="log-title">Agent Log</span>
+      <span class="log-round">2 / 6 轮</span>
+      <span class="log-state"><span class="log-dot"></span>推理中 00:07</span>
+      <button class="icon-btn" title="收起">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </header>
+    <div class="log-body">
+      <div class="entry-round"><span>⟳</span><span>第 1 轮开始</span><span class="entry-elapsed">00:00</span></div>
+
+      <div class="entry">
+        <span class="entry-time">10:18</span>
+        <div class="entry-body">
+          <div class="entry-tool"><b>search_hotels</b><span class="entry-args">{ city: "青岛", nights: 7 }</span></div>
+          <div class="entry-result ok">返回 42 家，可用 31 家</div>
+        </div>
+      </div>
+
+      <div class="entry">
+        <span class="entry-time">10:19</span>
+        <div class="entry-body">
+          <div class="entry-tool"><b>query_price</b><span class="entry-args">{ ids: [8, 12, 27] }</span></div>
+          <div class="entry-result ok">三档均价已取回（含周末加价）</div>
+        </div>
+      </div>
+
+      <div class="entry">
+        <span class="entry-time">10:19</span>
+        <div class="entry-body">
+          <div class="entry-tool"><b>get_metro_distance</b><span class="entry-args">{ points: 8 }</span></div>
+          <div class="entry-result err">2 个坐标解析失败，已跳过</div>
+        </div>
+      </div>
+
+      <div class="entry">
+        <span class="entry-time">10:20</span>
+        <div class="entry-body">
+          <div class="entry-frame">🏨 第 <b>03</b> 版图纸已生成 · 住宿：市南 vs 崂山</div>
+        </div>
+      </div>
+
+      <div class="entry-round"><span>⟳</span><span>第 2 轮开始</span><span class="entry-elapsed">02:41</span></div>
+
+      <div class="entry">
+        <span class="entry-time">10:21</span>
+        <div class="entry-body">
+          <div class="entry-tool"><b>plan_days</b><span class="entry-args">{ days: 7 }</span></div>
+        </div>
+      </div>
+
+      <div class="entry">
+        <span class="entry-time">10:21</span>
+        <div class="entry-body">
+          <span class="entry-result" style="color: var(--text-3)">LLM 推理中，等待下一批工具调用…</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ============================================================
+     视图 C：生成中（0 帧）
+     ============================================================ -->
+<div class="shell" id="viewGenerating" hidden>
+  <aside class="rail">
+    <header class="rail-head">
+      <span class="brand-label">Work Orders</span>
+      <div class="rail-title-row">
+        <h2>任务工作空间</h2>
+        <button class="btn-new">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建
+        </button>
+      </div>
+      <p class="rail-sub">一条工单交一件事，每次产出是一版图纸。</p>
+    </header>
+    <div class="rail-list" style="padding-top: 14px;">
+      <article class="wo is-active">
+        <div class="wo-top">
+          <span class="wo-no">WO-B3E7</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">00 版</span>
+        </div>
+        <h3 class="wo-title">搬家物品清单与打包顺序</h3>
+        <p class="wo-desc">两室一厅搬到同城另一区，按房间列清单并排出打包顺序。</p>
+        <div class="wo-foot"><span class="wo-time">刚刚</span></div>
+      </article>
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-2F7C</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">07 版</span>
+        </div>
+        <h3 class="wo-title">青岛七日旅行攻略</h3>
+        <div class="wo-foot"><span class="wo-time">12 分钟前</span></div>
+      </article>
+    </div>
+    <footer class="rail-foot">共 <b>07</b> 张工单 · 在办 <b>04</b></footer>
+  </aside>
+
+  <section class="bench">
+    <header class="bench-head">
+      <div class="bench-head-row">
+        <span class="bench-no">WO-B3E7</span>
+        <h2 class="bench-title">搬家物品清单与打包顺序</h2>
+        <span class="bench-badges">
+          <span class="badge live">REV 01 生成中</span>
+        </span>
+        <div class="bench-head-actions">
+          <button class="chip accent">作业日志</button>
+          <button class="chip" disabled style="opacity:.5">导出 PDF</button>
+        </div>
+      </div>
+      <p class="bench-desc">两室一厅搬到同城另一区，按房间列清单并排出打包顺序；易碎品单独标出来，最后给一个搬家当天的动线。</p>
+    </header>
+
+    <div class="generating">
+      <span class="gen-face">[ ⟳ ]</span>
+      <span class="gen-title">正在出第一版图纸</span>
+      <span class="gen-hint">Agent 正在读取任务描述并规划要查什么；右侧「作业日志」可实时看它每一步。</span>
+      <div class="gen-steps">第 <b>1</b> / <b>6</b> 轮 · 已调用 <b>2</b> 个工具 · <b>00:23</b></div>
+    </div>
+
+    <div class="cmdbar">
+      <textarea class="cmd-input" rows="1" placeholder="生成中，暂不可追加要求"></textarea>
+      <span class="cmd-hint">首版生成后即可继续</span>
+      <button class="cmd-send" disabled style="opacity:.5; cursor:default;">发送</button>
+    </div>
+  </section>
+</div>
+
+<!-- ============================================================
+     视图 D：新建工单
+     ============================================================ -->
+<div class="shell" id="viewCreator" hidden>
+  <aside class="rail">
+    <header class="rail-head">
+      <span class="brand-label">Work Orders</span>
+      <div class="rail-title-row">
+        <h2>任务工作空间</h2>
+        <button class="btn-new">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建
+        </button>
+      </div>
+      <p class="rail-sub">一条工单交一件事，每次产出是一版图纸。</p>
+    </header>
+    <div class="rail-list" style="padding-top: 14px;">
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-2F7C</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">07 版</span>
+        </div>
+        <h3 class="wo-title">青岛七日旅行攻略</h3>
+        <div class="wo-foot"><span class="wo-time">12 分钟前</span></div>
+      </article>
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-9A31</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">04 版</span>
+        </div>
+        <h3 class="wo-title">三家云厂商定价对比</h3>
+        <div class="wo-foot"><span class="wo-time">2 小时前</span></div>
+      </article>
+      <article class="wo">
+        <div class="wo-top">
+          <span class="wo-no">WO-4D08</span>
+          <span class="wo-state st-active">在办</span>
+          <span class="wo-rev">02 版</span>
+        </div>
+        <h3 class="wo-title">12 月订阅扣费盘点</h3>
+        <div class="wo-foot"><span class="wo-time">昨天</span></div>
+      </article>
+    </div>
+    <footer class="rail-foot">共 <b>06</b> 张工单 · 在办 <b>03</b></footer>
+  </aside>
+
+  <section class="bench">
+    <div class="creator">
+      <header class="creator-head">
+        <span class="brand-label">Work Order · New</span>
+        <h2 class="creator-title">开一张新工单</h2>
+        <p class="creator-sub">写清要交什么、达到什么算完成；描述越具体，Agent 出的第一版越接近你要的。</p>
+      </header>
+
+      <div class="field">
+        <div class="field-label"><span>任务标题 <span class="req">*</span></span><span class="count">0 / 100</span></div>
+        <input class="input" type="text" placeholder="例如：青岛七日旅行攻略" maxlength="100" />
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>任务描述</span><span class="count">0 / 1000</span></div>
+        <textarea class="textarea" placeholder="详细描述任务目标，例如：帮我整理一份七月份青岛的旅行攻略，包含天气、景点、美食、交通和住宿建议，最后给一版能照着走的七日行程。"></textarea>
+        <p class="hint">Ctrl / ⌘ + Enter 直接创建；创建后 Agent 会立刻开始出第一版图纸。</p>
+      </div>
+
+      <div class="creator-foot">
+        <button class="btn-cancel">取消</button>
+        <button class="btn-create">创建并开工</button>
+      </div>
+
+      <section class="steps">
+        <div class="step">
+          <span class="step-no">01</span>
+          <b>写清交付物</b>
+          <p>标题一句话；描述里写目标、范围、验收标准，越具体第一版越准。</p>
+        </div>
+        <div class="step">
+          <span class="step-no">02</span>
+          <b>看第一版图纸</b>
+          <p>Agent 边查边排版，过程中可以随时打开「作业日志」看它做了什么。</p>
+        </div>
+        <div class="step">
+          <span class="step-no">03</span>
+          <b>追加要求出新版</b>
+          <p>把差异说清楚就行；旧版仍留在版次条里，随时回看对比。</p>
+        </div>
+      </section>
+    </div>
+  </section>
+</div>
+
+<!-- ============================================================
+     视图 E：空态
+     ============================================================ -->
+<div class="shell" id="viewEmpty" hidden>
+  <aside class="rail">
+    <header class="rail-head">
+      <span class="brand-label">Work Orders</span>
+      <div class="rail-title-row">
+        <h2>任务工作空间</h2>
+        <button class="btn-new">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          新建
+        </button>
+      </div>
+      <p class="rail-sub">一条工单交一件事，每次产出是一版图纸。</p>
+    </header>
+    <div class="rail-list">
+      <div class="empty-state" style="padding: 54px 8px; flex: none;">
+        <span class="empty-face">[ &nbsp;]</span>
+        <span class="empty-title">还没有工单</span>
+        <span class="empty-hint">点右上角「新建」开第一张</span>
+      </div>
+    </div>
+    <footer class="rail-foot">共 <b>00</b> 张工单 · 在办 <b>00</b></footer>
+  </aside>
+
+  <section class="bench">
+    <div class="empty-state">
+      <span class="empty-face">[ ⌗ ]</span>
+      <span class="empty-title">图纸台还空着</span>
+      <span class="empty-hint">一条工单交一件事：描述目标后，Agent 会一版一版地出图纸——每版都是可点的界面，不是一段聊天。</span>
+      <button class="btn-primary empty-action">+ 开第一张工单</button>
+    </div>
+  </section>
+</div>
+
+<!-- ============ 原型工具条 ============ -->
+<div class="proto-bar">
+  <button id="btnTheme">切换深色</button>
+  <button data-view="bench" class="active">工单台</button>
+  <button data-view="log">作业日志</button>
+  <button data-view="generating">生成中</button>
+  <button data-view="creator">新建工单</button>
+  <button data-view="empty">空态</button>
+</div>
+
+<script>
+/* 原型交互：视图切换 + 主题切换（评审用，不进产品代码） */
+(function () {
+  var root = document.documentElement;
+  var views = {
+    bench: document.getElementById('viewBench'),
+    log: document.getElementById('viewLog'),
+    generating: document.getElementById('viewGenerating'),
+    creator: document.getElementById('viewCreator'),
+    empty: document.getElementById('viewEmpty')
+  };
+  var buttons = document.querySelectorAll('.proto-bar button[data-view]');
+  var btnTheme = document.getElementById('btnTheme');
+
+  window.showView = function (name) {
+    Object.keys(views).forEach(function (key) {
+      views[key].hidden = key !== name;
+    });
+    buttons.forEach(function (btn) {
+      btn.classList.toggle('active', btn.dataset.view === name);
+    });
+    window.scrollTo({ top: 0 });
+  };
+
+  buttons.forEach(function (btn) {
+    btn.addEventListener('click', function () { showView(btn.dataset.view); });
+  });
+
+  btnTheme.addEventListener('click', function () {
+    var isDark = root.getAttribute('data-theme') === 'dark';
+    root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+    btnTheme.textContent = isDark ? '切换深色' : '切换浅色';
+  });
+})();
+</script>
+</body>
+</html>

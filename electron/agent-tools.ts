@@ -1020,8 +1020,8 @@ const expressEmotionTool: AgentTool = {
 - confused: 疑惑、不解、困惑时使用
 - embarrassed: 尴尬、不好意思、出错时使用
 - sad: 忧伤、遗憾、抱歉时使用
-- angry: 严肃、不满时使用（注意：应表达为严肃而非攻击性）
-- serious: 认真、严谨时使用
+- angry: 生气、不满时使用（克制表达，不表现攻击性，更接近「不高兴」而非「发火」）
+- serious: 认真、严谨、郑重时使用（不含不满情绪）
 - shocked: 震惊、意外、惊讶时使用
 - sleepy: 困倦、慵懒时使用
 
@@ -1032,9 +1032,11 @@ const expressEmotionTool: AgentTool = {
 4. 当遇到无法理解的问题时，可以表达 confused
 5. 当犯错或无法满足用户需求时，可以表达 embarrassed
 6. 当传达坏消息时，可以表达 sad
-7. 当需要强调重要性或表达不满时，可以表达 serious
-8. 当遇到意外情况时，可以表达 shocked
-9. 当预设情绪不足以表达时（如庆祝、无奈、得意等），使用 custom_text 自定义表情
+7. 当需要强调重要性、表达郑重态度时，可以表达 serious
+8. 当需要克制地表达不满或「不高兴」时，可以表达 angry
+9. 当遇到意外情况时，可以表达 shocked
+10. 当用户显得疲惫、话题收尾或气氛慵懒时，可以表达 sleepy
+11. 当预设情绪不足以表达时（如庆祝、无奈、得意等），使用 custom_text 自定义表情
 不要过度使用，仅在情绪表达能增强交互体验时调用。`,
       parameters: {
         type: 'object',

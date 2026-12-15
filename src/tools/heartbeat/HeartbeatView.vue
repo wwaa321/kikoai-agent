@@ -1501,7 +1501,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="perf-divider hb-mc-foot">
-              <span>成长轨迹 {{ growthOf(rule.id).length }} 条 · 上次迭代 {{ formatShort(store.mentalModels[rule.id]?.lastIterationAt) }}</span>
+              <span class="hb-foot-note">成长轨迹 {{ growthOf(rule.id).length }} 条 · 上次迭代 {{ formatShort(store.mentalModels[rule.id]?.lastIterationAt) }}</span>
               <span class="hb-foot-actions">
                 <button class="hb-btn sm" @click="openMentalDetail(rule.id)">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.6"/></svg>

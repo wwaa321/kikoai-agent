@@ -899,6 +899,11 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.removeAllListeners('handoff:new');
     },
   },
+  dashboard: {
+    /** 仪表盘聚合数据（11 张卡的只读概览） */
+    getOverview: () =>
+      ipcRenderer.invoke('dashboard:overview'),
+  },
   aaa: {
     // ── 应用管理 ──
     /** 列出所有 AAA 应用 */

@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KikoAI Agent — 模型服务商卡片设计升级版</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root {
+      --accent: #D96B43;
+      --accent-hover: #C55B34;
+      --accent-tint: #FDF4F0;
+      --accent-border: #E39577;
+      --surface: #FFFFFF;
+      --surface-muted: #F7F6F3;
+      --border: #E8E6E0;
+      --text-primary: #1F2329;
+      --text-secondary: #6B7280;
+      --text-muted: #9CA3AF;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Inter", sans-serif;
+      background-color: #FFFFFF;
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .dot-matrix {
+      background-image: radial-gradient(rgba(31, 35, 41, 0.08) 1px, transparent 1px);
+      background-size: 7px 7px;
+    }
+    .is-active .dot-matrix {
+      background-image: radial-gradient(rgba(217, 107, 67, 0.14) 1px, transparent 1px);
+    }
+
+    .provider-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: 0 1px 2px rgba(31, 35, 41, 0.03), 0 6px 16px -6px rgba(31, 35, 41, 0.06);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+
+    .provider-card:hover {
+      transform: translateY(-2px);
+      border-color: #D2CFC7;
+      box-shadow: 0 4px 8px rgba(31, 35, 41, 0.04), 0 14px 28px -10px rgba(31, 35, 41, 0.1);
+    }
+
+    .provider-card.is-active {
+      background: linear-gradient(180deg, #FFFDFC 0%, #FDF4F0 100%);
+      border-color: var(--accent-border);
+      box-shadow: 0 2px 6px rgba(217, 107, 67, 0.08), 0 12px 26px -8px rgba(217, 107, 67, 0.16);
+    }
+
+    /* Perforated divider matching persona badge DNA */
+    .card-divider {
+      position: relative;
+      border-top: 1px dashed #E5E2DA;
+    }
+    .is-active .card-divider {
+      border-top-color: #ECC2B2;
+    }
+    .card-divider::before,
+    .card-divider::after {
+      content: "";
+      position: absolute;
+      top: -6px;
+      width: 11px;
+      height: 11px;
+      border-radius: 9999px;
+      background-color: #FFFFFF;
+      border: 1px solid var(--border);
+    }
+    .card-divider::before { left: -6px; }
+    .card-divider::after { right: -6px; }
+    .is-active .card-divider::before,
+    .is-active .card-divider::after {
+      border-color: var(--accent-border);
+    }
+
+    /* Toggle switch */
+    .switch-track {
+      width: 36px;
+      height: 20px;
+      border-radius: 9999px;
+      background-color: #D5D2CA;
+      position: relative;
+      transition: background-color 0.2s ease;
+      cursor: pointer;
+    }
+    .switch-track.on {
+      background-color: #D96B43;
+    }
+    .switch-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background-color: #FFFFFF;
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .switch-track.on .switch-thumb {
+      transform: translateX(16px);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-white text-[#1F2329]">
+
+  <!-- Top App Bar -->
+  <header class="border-b border-[#EAE8E3] bg-white sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between h-12 gap-4">
+      <div class="flex items-center gap-6 overflow-x-auto">
+        <div class="hidden sm:flex items-center gap-2 shrink-0 pr-3 border-r border-[#EAE8E3]">
+          <span class="px-2.5 py-1 rounded-full bg-[#EFECE6] text-xs font-medium text-[#5A534A] tracking-wide">( - ᴗ • )</span>
+        </div>
+        <nav class="flex items-center gap-5 text-[13px] whitespace-nowrap">
+          <button type="button" data-toast="当前预览聚焦「模型服务商」页" class="h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">人格配置</button>
+          <button type="button" class="h-12 border-b-2 border-[#D96B43] text-[#D96B43] font-medium">模型服务商</button>
+          <button type="button" data-toast="当前预览聚焦「模型服务商」页" class="h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">笔记仓库</button>
+          <button type="button" data-toast="当前预览聚焦「模型服务商」页" class="h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">工作空间</button>
+          <button type="button" data-toast="当前预览聚焦「模型服务商」页" class="hidden md:inline-flex items-center h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">知识库配置</button>
+          <button type="button" data-toast="当前预览聚焦「模型服务商」页" class="hidden lg:inline-flex items-center h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">MCP 服务</button>
+        </nav>
+      </div>
+
+      <!-- Mode Switcher -->
+      <div class="flex items-center gap-1 bg-[#F5F4F1] p-0.5 rounded-lg border border-[#EAE8E3] shrink-0">
+        <button id="view-pass-btn" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md bg-white text-[#D96B43] shadow-sm transition">
+          网关通行卡
+        </button>
+        <button id="view-original-btn" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md text-[#6B7280] hover:text-[#1F2329] transition">
+          原版对比
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7">
+    <!-- Page Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+      <div>
+        <h1 class="text-[20px] font-semibold text-[#1F2329] tracking-tight">模型服务商管理</h1>
+        <p class="text-[13px] text-[#6B7280] mt-1">
+          配置并管理大语言模型 API 接入网关，支持多服务商并行启用与模型列表管理。
+        </p>
+      </div>
+      <div class="flex items-center gap-3 self-start sm:self-auto">
+        <button id="add-provider-btn" type="button"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#D96B43] hover:bg-[#C55B34] text-white text-[13px] font-medium shadow-sm transition cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+          添加服务商
+        </button>
+      </div>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <div class="inline-flex items-center gap-1.5 bg-[#F7F6F3] p-1 rounded-lg border border-[#EAE8E3]">
+        <button type="button" data-filter="all" class="filter-btn px-3 py-1 rounded-md text-xs font-medium bg-white text-[#1F2329] shadow-sm transition">
+          全部 (<span id="count-all">4</span>)
+        </button>
+        <button type="button" data-filter="enabled" class="filter-btn px-3 py-1 rounded-md text-xs font-medium text-[#6B7280] hover:text-[#1F2329] transition">
+          已启用 (<span id="count-enabled">1</span>)
+        </button>
+        <button type="button" data-filter="disabled" class="filter-btn px-3 py-1 rounded-md text-xs font-medium text-[#6B7280] hover:text-[#1F2329] transition">
+          未启用 (<span id="count-disabled">3</span>)
+        </button>
+      </div>
+
+      <p id="view-hint" class="text-xs text-[#9CA3AF]">
+        提示：卡片等高对齐；点击「测速」可模拟连通性检测，点击卡片可编辑模型列表
+      </p>
+    </div>
+
+    <!-- Cards Grid -->
+    <div id="cards-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+
+    <!-- Footer -->
+    <footer class="mt-12 pt-5 border-t border-[#EAE8E3] text-center">
+      <p class="text-xs font-medium text-[#6B7280]">KikoAI Agent v2.5.13</p>
+      <p class="text-[11px] text-[#9CA3AF] mt-1">© 2025-2026 Moaono.com All rights reserved.</p>
+    </footer>
+  </main>
+
+  <!-- Edit / Create Modal -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-black/25 backdrop-blur-[1px] z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl border border-[#EAE8E3] shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-[#EAE8E3] flex items-center justify-between bg-[#FCFCFB]">
+        <div class="flex items-center gap-2.5">
+          <span id="modal-code" class="text-[11px] font-mono px-2 py-0.5 rounded bg-[#F5F4F1] text-[#6B7280] border border-[#EAE8E3]">GW-01</span>
+          <h2 id="modal-title" class="text-[15px] font-semibold text-[#1F2329]">配置服务商</h2>
+        </div>
+        <button id="modal-close-btn" type="button" class="p-1 rounded-md text-[#9CA3AF] hover:text-[#1F2329] hover:bg-[#F5F4F1]">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="provider-form" class="p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">服务商名称</label>
+            <input id="input-name" type="text" required maxlength="28" placeholder="例如：OpenRouter"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-[#EAE8E3] focus:outline-none focus:border-[#D96B43]" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">协议规范</label>
+            <select id="input-protocol" class="w-full px-2.5 py-2 text-sm rounded-lg border border-[#EAE8E3] bg-white focus:outline-none focus:border-[#D96B43]">
+              <option value="openai">OpenAI 兼容</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="gemini">Gemini API</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-[#4B5563] mb-1">API Endpoint URL</label>
+          <input id="input-url" type="url" required placeholder="https://api.example.com/v1"
+            class="w-full px-3 py-2 text-[13px] font-mono rounded-lg border border-[#EAE8E3] focus:outline-none focus:border-[#D96B43]" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-[#4B5563] mb-1">API Key（本地加密存储）</label>
+          <input id="input-key" type="password" placeholder="sk-••••••••••••••••••••"
+            class="w-full px-3 py-2 text-[13px] font-mono rounded-lg border border-[#EAE8E3] focus:outline-none focus:border-[#D96B43]" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-[#4B5563] mb-1">可用模型列表（逗号分隔）</label>
+          <textarea id="input-models" rows="2" required placeholder="例如：gpt-4o, claude-3-5-sonnet, deepseek-chat"
+            class="w-full px-3 py-2 text-[12.5px] font-mono rounded-lg border border-[#EAE8E3] bg-[#FCFCFB] focus:outline-none focus:border-[#D96B43] resize-none"></textarea>
+        </div>
+
+        <div class="pt-3 border-t border-[#EAE8E3] flex items-center justify-between gap-2">
+          <button id="modal-delete-btn" type="button" class="hidden px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg transition">
+            移除服务商
+          </button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button id="modal-cancel-btn" type="button" class="px-3.5 py-1.5 text-xs font-medium text-[#6B7280] hover:bg-[#F5F4F1] rounded-lg transition">
+              取消
+            </button>
+            <button id="modal-save-btn" type="submit" class="px-4 py-1.5 text-xs font-medium text-white bg-[#D96B43] hover:bg-[#C55B34] rounded-lg shadow-sm transition">
+              保存配置
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg bg-[#1F2329] text-white text-xs shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50"></div>
+
+  <script>
+    const VENDOR_ICONS = {
+      qwen: `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>`,
+      zhipu: `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M9 9h6l-6 6h6"/></svg>`,
+      dashscope: `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a4 4 0 0 1 4-4h1a5 5 0 0 1 9.7 1.2A3.5 3.5 0 0 1 18.5 18H8a4 4 0 0 1-4-4z"/></svg>`,
+      deepseek: `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/><path d="M8.5 11h5M11 8.5v5"/></svg>`,
+      default: `<svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h4M7 14h10"/></svg>`
+    };
+
+    let providers = [
+      {
+        id: 'prov1',
+        code: 'GW-01',
+        name: '千问Token Plan',
+        icon: 'qwen',
+        protocol: 'openai',
+        url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        key: 'sk-qwen-demo-8812',
+        models: ['qwen3.8-flash', 'qwen3.8-max', 'deepseek-v4-flash-0731', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-1017'],
+        enabled: true,
+        latency: '38ms'
+      },
+      {
+        id: 'prov2',
+        code: 'GW-02',
+        name: 'Zhipu',
+        icon: 'zhipu',
+        protocol: 'openai',
+        url: 'https://open.bigmodel.cn/api/paas/v4/',
+        key: 'sk-zhipu-demo-2049',
+        models: ['glm-4', 'glm-5'],
+        enabled: false,
+        latency: null
+      },
+      {
+        id: 'prov3',
+        code: 'GW-03',
+        name: 'DashScope',
+        icon: 'dashscope',
+        protocol: 'openai',
+        url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        key: 'sk-dash-demo-3310',
+        models: ['qwen3.8-flash', 'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash'],
+        enabled: false,
+        latency: null
+      },
+      {
+        id: 'prov4',
+        code: 'GW-04',
+        name: 'DeepSeek',
+        icon: 'deepseek',
+        protocol: 'openai',
+        url: 'https://api.deepseek.com',
+        key: 'sk-ds-demo-9941',
+        models: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+        enabled: false,
+        latency: null
+      }
+    ];
+
+    let currentFilter = 'all';
+    let viewMode = 'pass'; // 'pass' | 'original'
+    let editingId = null;
+
+    const gridEl = document.getElementById('cards-grid');
+    const modalBackdrop = document.getElementById('modal-backdrop');
+    const form = document.getElementById('provider-form');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add('opacity-0'), 2200);
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+
+    function updateCounts() {
+      const enabledCount = providers.filter(p => p.enabled).length;
+      document.getElementById('count-all').textContent = providers.length;
+      document.getElementById('count-enabled').textContent = enabledCount;
+      document.getElementById('count-disabled').textContent = providers.length - enabledCount;
+    }
+
+    function renderModelChips(models, isActive) {
+      const maxVisible = 3;
+      const shown = models.slice(0, maxVisible);
+      const rest = models.length - maxVisible;
+      const chipCls = isActive
+        ? 'bg-white/90 border-[#F0C8B8] text-[#4B5563]'
+        : 'bg-[#F7F6F3] border-[#EAE8E3] text-[#4B5563]';
+
+      let html = shown.map(m => `
+        <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono border ${chipCls} max-w-[140px] truncate" title="${m}">
+          ${m}
+        </span>
+      `).join('');
+
+      if (rest > 0) {
+        html += `
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-medium ${isActive ? 'bg-[#D96B43]/12 text-[#C55B34]' : 'bg-[#EFECE6] text-[#6B7280]'}" title="${models.slice(maxVisible).join(', ')}">
+            +${rest}
+          </span>
+        `;
+      }
+      return html;
+    }
+
+    function renderPassCard(p) {
+      const isActive = p.enabled;
+      const iconSvg = VENDOR_ICONS[p.icon] || VENDOR_ICONS.default;
+      const protoLabel = p.protocol.toUpperCase();
+
+      return `
+        <div class="provider-card ${isActive ? 'is-active' : ''} rounded-2xl flex flex-col cursor-pointer overflow-hidden" data-card-id="${p.id}">
+          <!-- Architectural Header Strip -->
+          <div class="px-4 py-2 flex items-center justify-between ${isActive ? 'bg-[#D96B43] text-white' : 'bg-[#F7F6F3] text-[#6B7280] border-b border-[#EAE8E3]'}">
+            <div class="flex items-center gap-2">
+              <span class="text-[9.5px] font-mono tracking-[0.14em] uppercase font-medium ${isActive ? 'text-white/95' : 'text-[#8C887F]'}">
+                ${protoLabel} GATEWAY
+              </span>
+              <span class="text-[9.5px] font-mono ${isActive ? 'text-white/70' : 'text-[#B4B0A8]'}">·</span>
+              <span class="text-[10px] font-mono ${isActive ? 'text-white/90' : 'text-[#9CA3AF]'}">${p.code}</span>
+            </div>
+            <span class="inline-flex items-center gap-1 text-[10.5px] font-medium ${isActive ? 'text-white' : 'text-[#8C887F]'}">
+              <span class="w-1.5 h-1.5 rounded-full ${isActive ? 'bg-white' : 'bg-[#C4C0B8]'}"></span>
+              ${isActive ? '已启用' : '未启用'}
+            </span>
+          </div>
+
+          <!-- Card Body -->
+          <div class="p-4 flex-1 flex flex-col justify-between gap-3.5">
+            <!-- Row 1: Vendor Identity + Switch -->
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-11 h-11 rounded-xl dot-matrix border shrink-0 flex items-center justify-center ${isActive ? 'bg-[#FBECE6]/75 border-[#EBB8A5] text-[#D96B43]' : 'bg-[#FAF9F6] border-[#E5E2DA] text-[#5A534A]'}">
+                  ${iconSvg}
+                </div>
+                <div class="min-w-0">
+                  <h3 class="text-[15.5px] font-bold text-[#1F2329] truncate">${p.name}</h3>
+                  <div class="flex items-center gap-1.5 mt-0.5">
+                    <span class="text-[10.5px] font-mono text-[#8C887F]">${p.models.length} 个模型</span>
+                    ${p.latency ? `<span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">${p.latency}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Unified Top-Right Toggle -->
+              <button type="button" data-toggle-id="${p.id}" aria-label="切换启用状态"
+                class="switch-track ${isActive ? 'on' : ''} shrink-0">
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
+
+            <!-- Row 2: Clean Single-Line Endpoint Strip -->
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${isActive ? 'bg-white/85 border-[#F0D3C7]' : 'bg-[#FAF9F6] border-[#EAE8E3]'}">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-[10px] font-mono uppercase tracking-wider text-[#9CA3AF] shrink-0">URL</span>
+                <span class="text-[11.5px] font-mono text-[#4B5563] truncate" title="${p.url}">${p.url}</span>
+              </div>
+              <button type="button" data-copy-url="${p.url}" title="复制接口地址"
+                class="shrink-0 p-1 rounded hover:bg-black/5 text-[#8C887F] hover:text-[#1F2329] transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+
+            <!-- Row 3: Fixed-Height Model Chips Matrix -->
+            <div class="min-h-[50px] flex flex-wrap content-start gap-1.5">
+              ${renderModelChips(p.models, isActive)}
+            </div>
+          </div>
+
+          <!-- Perforated Footer -->
+          <div class="card-divider px-4 py-2.5 flex items-center justify-between gap-2 ${isActive ? 'bg-[#FBECE6]/45' : 'bg-[#FCFCFA]'}">
+            <button type="button" data-test-id="${p.id}"
+              class="inline-flex items-center gap-1.5 text-[11.5px] font-medium ${isActive ? 'text-[#C55B34] hover:text-[#A84825]' : 'text-[#6B7280] hover:text-[#1F2329]'} transition">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+              测速连通性
+            </button>
+
+            <div class="flex items-center gap-1">
+              <button type="button" data-edit-id="${p.id}" title="配置服务商"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] text-[#6B7280] hover:bg-black/5 hover:text-[#1F2329] transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                编辑
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOriginalCard(p) {
+      const isActive = p.enabled;
+      return `
+        <div class="rounded-xl p-4 border transition flex flex-col justify-between ${isActive ? 'bg-[#FDF4F0] border-[#D96B43]' : 'bg-white border-[#EAE8E3]'}" data-card-id="${p.id}">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded bg-[#F5F4F1] text-[#D96B43] text-[11px] font-medium">${p.protocol}</span>
+              <h3 class="text-[15px] font-semibold text-[#1F2329]">${p.name}</h3>
+            </div>
+            <p class="text-[12px] text-[#6B7280] mt-2.5 break-all leading-relaxed">URL: ${p.url}</p>
+            <p class="text-[12px] text-[#6B7280] mt-1.5 break-all leading-relaxed">Models: ${JSON.stringify(p.models)}</p>
+          </div>
+          <div class="mt-4 pt-3 border-t border-[#EAE8E3]/70 flex items-center gap-2">
+            <button type="button" data-toggle-id="${p.id}" class="switch-track ${isActive ? 'on' : ''}"></button>
+            <span class="text-xs text-[#6B7280]">${isActive ? '已启用' : '未启用'}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderGrid() {
+      updateCounts();
+      const filtered = providers.filter(p => {
+        if (currentFilter === 'enabled') return p.enabled;
+        if (currentFilter === 'disabled') return !p.enabled;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        gridEl.innerHTML = `
+          <div class="col-span-full py-12 text-center border border-dashed border-[#EAE8E3] rounded-xl bg-[#FCFCFB]">
+            <p class="text-sm text-[#6B7280]">暂无符合条件的服务商</p>
+          </div>
+        `;
+        return;
+      }
+
+      gridEl.innerHTML = filtered.map(p =>
+        viewMode === 'pass' ? renderPassCard(p) : renderOriginalCard(p)
+      ).join('');
+    }
+
+    function openModal(prov) {
+      editingId = prov ? prov.id : null;
+      document.getElementById('modal-title').textContent = prov ? `配置 · ${prov.name}` : '添加模型服务商';
+      const nextCode = `GW-${String(providers.length + 1).padStart(2, '0')}`;
+      document.getElementById('modal-code').textContent = prov ? prov.code : nextCode;
+
+      document.getElementById('input-name').value = prov ? prov.name : '';
+      document.getElementById('input-protocol').value = prov ? prov.protocol : 'openai';
+      document.getElementById('input-url').value = prov ? prov.url : '';
+      document.getElementById('input-key').value = prov ? prov.key : '';
+      document.getElementById('input-models').value = prov ? prov.models.join(', ') : '';
+
+      const deleteBtn = document.getElementById('modal-delete-btn');
+      if (prov) deleteBtn.classList.remove('hidden');
+      else deleteBtn.classList.add('hidden');
+
+      modalBackdrop.classList.remove('hidden');
+      modalBackdrop.classList.add('flex');
+    }
+
+    function closeModal() {
+      modalBackdrop.classList.add('hidden');
+      modalBackdrop.classList.remove('flex');
+      editingId = null;
+    }
+
+    gridEl.addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-toggle-id]');
+      if (toggleBtn) {
+        e.stopPropagation();
+        const p = providers.find(x => x.id === toggleBtn.dataset.toggleId);
+        if (p) {
+          p.enabled = !p.enabled;
+          renderGrid();
+          showToast(p.enabled ? `已启用「${p.name}」` : `已停用「${p.name}」`);
+        }
+        return;
+      }
+
+      const copyBtn = e.target.closest('[data-copy-url]');
+      if (copyBtn) {
+        e.stopPropagation();
+        copyText(copyBtn.dataset.copyUrl);
+        showToast('已复制 API Endpoint');
+        return;
+      }
+
+      const testBtn = e.target.closest('[data-test-id]');
+      if (testBtn) {
+        e.stopPropagation();
+        const p = providers.find(x => x.id === testBtn.dataset.testId);
+        if (p) {
+          const ms = Math.floor(28 + Math.random() * 65);
+          p.latency = `${ms}ms`;
+          renderGrid();
+          showToast(`「${p.name}」连通正常 · 延迟 ${ms}ms`);
+        }
+        return;
+      }
+
+      const editBtn = e.target.closest('[data-edit-id]');
+      if (editBtn) {
+        e.stopPropagation();
+        const p = providers.find(x => x.id === editBtn.dataset.editId);
+        if (p) openModal(p);
+        return;
+      }
+
+      const card = e.target.closest('[data-card-id]');
+      if (card && viewMode === 'pass') {
+        const p = providers.find(x => x.id === card.dataset.cardId);
+        if (p) openModal(p);
+      }
+    });
+
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentFilter = btn.dataset.filter;
+        document.querySelectorAll('.filter-btn').forEach(b => {
+          b.classList.remove('bg-white', 'text-[#1F2329]', 'shadow-sm');
+          b.classList.add('text-[#6B7280]');
+        });
+        btn.classList.add('bg-white', 'text-[#1F2329]', 'shadow-sm');
+        btn.classList.remove('text-[#6B7280]');
+        renderGrid();
+      });
+    });
+
+    const viewPassBtn = document.getElementById('view-pass-btn');
+    const viewOrigBtn = document.getElementById('view-original-btn');
+    const viewHint = document.getElementById('view-hint');
+
+    viewPassBtn.addEventListener('click', () => {
+      viewMode = 'pass';
+      viewPassBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md bg-white text-[#D96B43] shadow-sm transition';
+      viewOrigBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md text-[#6B7280] hover:text-[#1F2329] transition';
+      viewHint.textContent = '提示：卡片等高对齐；点击「测速」可模拟连通性检测，点击卡片可编辑模型列表';
+      renderGrid();
+    });
+
+    viewOrigBtn.addEventListener('click', () => {
+      viewMode = 'original';
+      viewOrigBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md bg-white text-[#D96B43] shadow-sm transition';
+      viewPassBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md text-[#6B7280] hover:text-[#1F2329] transition';
+      viewHint.textContent = '原版对比：URL 断行、Models 裸露 JSON 字符串且卡片高度参差不齐';
+      renderGrid();
+    });
+
+    document.getElementById('add-provider-btn').addEventListener('click', () => openModal(null));
+    document.getElementById('modal-close-btn').addEventListener('click', closeModal);
+    document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+    modalBackdrop.addEventListener('click', (e) => {
+      if (e.target === modalBackdrop) closeModal();
+    });
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('input-name').value.trim();
+      const protocol = document.getElementById('input-protocol').value;
+      const url = document.getElementById('input-url').value.trim();
+      const key = document.getElementById('input-key').value.trim();
+      const models = document.getElementById('input-models').value
+        .split(/[,，\n]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (!name || !url || models.length === 0) return;
+
+      if (editingId) {
+        const target = providers.find(p => p.id === editingId);
+        if (target) {
+          target.name = name;
+          target.protocol = protocol;
+          target.url = url;
+          target.key = key;
+          target.models = models;
+          showToast(`已保存「${name}」配置`);
+        }
+      } else {
+        providers.push({
+          id: 'prov' + Date.now(),
+          code: `GW-${String(providers.length + 1).padStart(2, '0')}`,
+          name,
+          icon: 'default',
+          protocol,
+          url,
+          key,
+          models,
+          enabled: true,
+          latency: null
+        });
+        showToast(`已添加并启用「${name}」`);
+      }
+
+      closeModal();
+      renderGrid();
+    });
+
+    document.getElementById('modal-delete-btn').addEventListener('click', () => {
+      if (!editingId) return;
+      const target = providers.find(p => p.id === editingId);
+      providers = providers.filter(p => p.id !== editingId);
+      closeModal();
+      renderGrid();
+      if (target) showToast(`已移除「${target.name}」`);
+    });
+
+    document.querySelectorAll('[data-toast]').forEach(el => {
+      el.addEventListener('click', () => showToast(el.dataset.toast));
+    });
+
+    renderGrid();
+  </script>
+</body>
+</html>

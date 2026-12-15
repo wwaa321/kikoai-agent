@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>视觉识别 · 设计原型</title>
+<style>
+/* ============================================================
+   设计原型（仅评审用）：令牌取自 src/style.css，写法对齐 docs/design-system.md
+   隐喻：取景通道卡 / 试拍回执（Vision Channel）
+   - 内容本质：给 Agent 配一只专用「眼睛」——一条 OpenAI 兼容的视觉通道，
+     填地址、密钥、模型，能试拍，能落档；整页只有这一条通道。
+   - 签名单元 = 通道卡（Channel Card）：卡头回答「这是哪条通道、通没通」，
+     卡身是五行参数，卡脚是「试拍 / 落档」，页脚撕线收尾。
+   - 试拍结果不塞进表单：单独出一张回执（邮戳章 + 模型原话），因为它是
+     「一次验证的结果」，不是表单字段。
+   - 配置页保持朴素：装饰只允许出现在卡头（点阵铭牌 / 编号 / 状态点）
+     与卡脚（撕线），表单区一律干净，避免拟物压过输入。
+   ------------------------------------------------------------
+   四步法自检：
+   1. 现实原型：取景通道卡——一条通道有地址、凭据、镜头规格、取样精度、单张上限，
+      试拍一次出回执。
+   2. 用户动作：选模板 → 填三项 → 试拍 → 落档。关键动作在卡脚右侧，紧贴表单。
+   3. 直达线索：OPENAI COMPATIBLE 协议字标、VC-01 编号、状态点、mono 端点/密钥/模型、
+      detail 三档取样刻度、体积换算 mono、试拍回执邮戳、END OF CHANNEL 撕线。
+   4. 不误导：单卡单通道，页头与规则区两处明写「独立于主对话模型」；
+      不出现「多通道 / 优先级 / 备用通道」这类不存在的概念；不做角色权限分级。
+   ------------------------------------------------------------
+   真实数据边界（src/tools/vision/VisionConfigView.vue + electron/extension-tools/vision-agent-tools.ts）：
+   配置  : service_url / api_key(存库加密，读取返回 ••••••••) / model_id
+           / detail('low'|'auto'|'high') / max_image_size(字节，UI 以 MB 换算) / updated_at
+   预设  : OpenAI GPT-4o / 通义千问 qwen3-vl-plus / 智谱 glm-4.6v-flash（只填端点 + 模型）
+   试拍  : vision:test-connection 用一张 32×32 PNG 请求，成功返回 reply，失败返回 error
+   状态点: 由「端点 + 密钥 + 模型」是否齐全推导，不是新字段
+   注意  : 页面无保存前校验、无必填星号；密钥留空或为占位符时保存会保留原值
+   ============================================================ */
+:root {
+  --bg: #FBFAF8;
+  --sidebar: #F4F3F0;
+  --panel: #FFFFFF;
+  --panel-2: #FBFAF7;
+  --border: #E8E6E1;
+  --border-soft: #EFEDE8;
+  --text: #1C1B18;
+  --text-2: #6F6C64;
+  --text-3: #A3A099;
+  --accent: #D9734F;
+  --accent-rgb: 217, 115, 79;
+  --accent-soft: #FAEEE8;
+  --accent-hover: #C4623F;
+  --ok: #3E9B6E;
+  --ok-soft: #EAF4EE;
+  --warn: #B07A1F;
+  --warn-bg: #FDF3E3;
+  --danger: #C94F3D;
+  --danger-soft: #F9ECEA;
+  --neutral-soft: #F1EFE9;
+  --hover: rgba(28, 27, 24, .06);
+  --chip-bg: #F6F5F2;
+  --track-off: #DDD9D2;
+  --sans: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --shadow-1: 0 1px 2px rgba(28, 27, 24, .04), 0 1px 6px rgba(28, 27, 24, .04);
+  --shadow-2: 0 2px 10px rgba(28, 27, 24, .08);
+  --shadow-modal: 0 12px 40px rgba(28, 27, 24, .18);
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 12px;
+}
+
+:root[data-theme='dark'] {
+  --bg: #191817;
+  --sidebar: #1F1E1B;
+  --panel: #25241F;
+  --panel-2: #2A2924;
+  --border: #3B3933;
+  --border-soft: #2C2B26;
+  --text: #EAE7E0;
+  --text-2: #A8A49A;
+  --text-3: #6E6A61;
+  --accent: #E07852;
+  --accent-rgb: 224, 120, 82;
+  --accent-soft: #3B2A20;
+  --accent-hover: #EC8A66;
+  --ok: #5FAE86;
+  --ok-soft: #1F2E27;
+  --warn: #D9A648;
+  --warn-bg: #3A3020;
+  --danger: #E0685A;
+  --danger-soft: #3A2723;
+  --neutral-soft: #302F29;
+  --hover: rgba(255, 255, 255, .06);
+  --chip-bg: #302F29;
+  --track-off: #4A483F;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .25), 0 1px 6px rgba(0, 0, 0, .25);
+  --shadow-2: 0 2px 10px rgba(0, 0, 0, .35);
+  --shadow-modal: 0 12px 40px rgba(0, 0, 0, .45);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  /* 模块页顶 38px 让位浮层标题栏；左右 32px 模拟 App main-content 的 28px 边距 */
+  padding: 38px 32px 96px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.page { max-width: 760px; margin: 0 auto; }
+
+/* ============ 页头 ============ */
+.vc-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.brand-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+.vc-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vc-title-row h2 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.vc-head-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  letter-spacing: .04em;
+  white-space: nowrap;
+}
+.vc-head-meta b { color: var(--text-2); font-weight: 500; }
+.page-sub {
+  margin: 10px 0 0;
+  max-width: 640px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-3);
+}
+.page-sub b {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+}
+
+/* ============ 全局基元（取自 components.css） ============ */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 1px 3px rgba(var(--accent-rgb), .3);
+  transition: background .12s;
+  white-space: nowrap;
+}
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-primary:disabled { opacity: .5; cursor: default; }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  transition: border-color .12s, color .12s;
+}
+.chip:hover { border-color: var(--text-3); color: var(--text); }
+
+.icon-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, color .12s;
+}
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+
+/* 表单件（全局 .form-input 同款） */
+.form-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--chip-bg);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  outline: none;
+  transition: border-color .12s;
+}
+.form-input:focus { border-color: var(--accent); }
+.form-input::placeholder { color: var(--text-3); font-family: var(--sans); }
+
+/* 打孔撕线页脚（缺口底色必须是页面底色） */
+.perf-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px dashed var(--border);
+}
+.perf-divider::before,
+.perf-divider::after {
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 10px; height: 10px;
+  border-radius: 99px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.perf-divider::before { left: -5px; }
+.perf-divider::after { right: -5px; }
+
+/* ============ 预设模板 ============ */
+.vc-presets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 16px 0 14px;
+}
+.vc-presets-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  flex: none;
+}
+.vc-preset-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.vc-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 6px 11px 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: left;
+  transition: border-color .12s, background .12s;
+}
+.vc-preset b { font-size: 12px; font-weight: 500; color: var(--text); }
+.vc-preset span {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .02em;
+  color: var(--text-3);
+}
+.vc-preset:hover { border-color: var(--text-3); }
+.vc-preset.active {
+  border-color: color-mix(in srgb, var(--text) 26%, var(--border));
+  background: var(--panel-2);
+}
+.vc-preset.active span { color: var(--text-2); }
+
+/* ============ 空态提示（首次接入） ============ */
+.vc-empty-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-3);
+}
+.vc-empty-note i {
+  flex: none;
+  width: 6px; height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--text-3);
+}
+
+/* ============ 通道卡 ============ */
+.vc-card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.vc-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+/* 点阵图标牌（材质基元：点阵底纹 + 顶部内高光） */
+.vc-plate {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--text-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55);
+}
+:root[data-theme='dark'] .vc-plate { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
+.vc-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 4px 4px;
+  opacity: .18;
+  pointer-events: none;
+}
+.vc-plate svg { position: relative; }
+.vc-head-text { flex: 1; min-width: 0; }
+.vc-kicker {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vc-head-text h3 { margin-top: 3px; font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+.vc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .04em;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.vc-state i { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+.vc-state.off i { background: var(--text-3); }
+
+/* 表单区：左标签列 + 右控件列 */
+.vc-form { padding: 4px 16px 14px; }
+.vc-row { display: flex; gap: 16px; padding: 10px 0; }
+.vc-row + .vc-row { border-top: 1px dashed var(--border-soft); }
+.vc-row-label {
+  flex: 0 0 132px;
+  padding-top: 7px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+.vc-row-label em {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.vc-row-ctrl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.vc-hint { font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+
+/* 密钥行：右侧可点显隐 */
+.vc-input-wrap { position: relative; display: flex; align-items: center; }
+.vc-input-wrap .form-input { padding-right: 34px; }
+.vc-input-wrap .icon-btn { position: absolute; right: 4px; }
+
+/* detail 三档取样刻度 */
+.vc-detail { display: flex; gap: 6px; }
+.vc-detail button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 10px 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: left;
+  transition: border-color .12s, background .12s;
+}
+.vc-detail b {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: .04em;
+  color: var(--text-2);
+}
+.vc-detail span { font-size: 10.5px; line-height: 1.4; color: var(--text-3); }
+.vc-detail button:hover { border-color: var(--text-3); }
+.vc-detail button.active {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  background: var(--accent-soft);
+}
+.vc-detail button.active b { color: var(--accent); }
+
+/* 体积上限：数字 + 单位 + 字节换算 */
+.vc-size { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vc-size .form-input { width: 78px; text-align: right; }
+.vc-size .vc-unit { font-size: 12px; color: var(--text-2); }
+.vc-size .vc-conv {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  letter-spacing: .02em;
+}
+
+/* 卡脚：左侧说明 + 右侧动作 */
+.vc-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.vc-save-note { font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.vc-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* 撕线页脚：左右 14px 内边距保证缺口圆压在卡片描边上（不要用 margin 缩进） */
+.vc-card-foot {
+  padding: 9px 14px 11px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ============ 试拍回执 ============ */
+.vc-receipt {
+  margin-top: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.vc-receipt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px dashed var(--border);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.vc-receipt-body { padding: 12px 14px 13px; display: flex; flex-direction: column; gap: 10px; }
+
+/* 邮戳章：实线 = 定论，语义色 = 结果（与通信 / 远程会话同族） */
+.vc-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10px;
+  letter-spacing: .04em;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.vc-stamp i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.vc-stamp.ok { border-color: var(--ok); color: var(--ok); }
+.vc-stamp.fail { border-color: var(--danger); color: var(--danger); }
+
+/* 模型原话：2px 竖线摘抄，不做气泡 */
+.vc-reply {
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid var(--accent);
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-2);
+}
+.vc-meta-row { display: flex; gap: 18px; flex-wrap: wrap; }
+.vc-meta-row div { display: flex; gap: 6px; align-items: baseline; }
+.vc-meta-row dt {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.vc-meta-row dd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.vc-err-block {
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, var(--border));
+  border-radius: 6px;
+  background: var(--danger-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--danger);
+  word-break: break-all;
+}
+.vc-receipt-note { font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
+
+/* ============ 使用规则 ============ */
+.vc-rules { margin-top: 20px; }
+.vc-rules-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.vc-rules-head::after { content: ''; flex: 1; height: 1px; background: var(--border-soft); }
+.vc-rule {
+  display: flex;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--border-soft);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-3);
+}
+.vc-rule:first-of-type { border-top: 1px dashed var(--border-soft); }
+.vc-rule b { flex: 0 0 66px; font-weight: 500; color: var(--text-2); }
+.vc-rule code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--chip-bg);
+  color: var(--text-2);
+}
+
+/* ============ 保存提示（右下角 toast） ============ */
+.vc-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 80;
+  padding: 9px 14px;
+  border-radius: 8px;
+  background: var(--ok);
+  color: #fff;
+  font-size: 12.5px;
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+}
+.vc-toast.show { opacity: 1; transform: none; }
+
+/* ============ 原型工具条 ============ */
+.proto-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--panel);
+  box-shadow: var(--shadow-modal);
+}
+.proto-bar button {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.proto-bar button:hover { border-color: var(--border); color: var(--text); }
+.proto-bar button.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  color: var(--accent);
+}
+.proto-bar .divider { width: 1px; height: 16px; background: var(--border-soft); margin: 0 2px; flex: none; }
+
+/* ============ 响应式 ============ */
+@media (max-width: 1024px) {
+  .page { max-width: 100%; }
+}
+@media (max-width: 860px) {
+  .vc-header { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .vc-row { flex-direction: column; gap: 6px; }
+  .vc-row-label { flex: none; padding-top: 0; }
+  .vc-row-label em { display: inline; margin-left: 6px; }
+}
+@media (max-width: 760px) {
+  body { padding: 28px 18px 92px; }
+  .vc-presets { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .vc-preset-list { width: 100%; }
+  .vc-preset { flex: 1 1 140px; }
+  .vc-card-head { flex-wrap: wrap; }
+  .vc-state { margin-left: 50px; }
+  .vc-detail { flex-direction: column; }
+  .vc-detail button { flex-direction: row; align-items: baseline; gap: 8px; }
+  .vc-card-actions { flex-direction: column; align-items: stretch; gap: 9px; }
+  .vc-save-note { order: 2; }
+  .vc-actions { order: 1; }
+  .vc-actions .chip, .vc-actions .btn-primary { flex: 1; height: 32px; }
+  .vc-size .form-input { width: 84px; }
+  .vc-rule { flex-direction: column; gap: 2px; }
+  .vc-rule b { flex: none; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ============ 页头 ============ -->
+  <header class="vc-header">
+    <div>
+      <span class="brand-label">Vision Channel</span>
+      <div class="vc-title-row">
+        <h2>视觉识别</h2>
+      </div>
+    </div>
+    <span class="vc-head-meta">CHANNEL <b>VC-01</b> · 单通道</span>
+  </header>
+
+  <p class="page-sub">
+    Agent 在对话里收到图片时，把图交给这条通道识别。它<b>独立于主对话模型</b>——换对话模型，也不会换掉这只「眼睛」。
+  </p>
+
+  <main>
+    <!-- ============ 预设模板 ============ -->
+    <div class="vc-presets">
+      <span class="vc-presets-label">预设模板</span>
+      <div class="vc-preset-list">
+        <button class="vc-preset active" data-preset="gpt-4o">
+          <b>OpenAI GPT-4o</b>
+          <span>gpt-4o</span>
+        </button>
+        <button class="vc-preset" data-preset="qwen">
+          <b>通义千问 DashScope</b>
+          <span>qwen3-vl-plus</span>
+        </button>
+        <button class="vc-preset" data-preset="glm">
+          <b>智谱 GLM-4.6V</b>
+          <span>glm-4.6v-flash</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ============ 空态提示 ============ -->
+    <div class="vc-empty-note" id="emptyNote" hidden>
+      <i></i>
+      <span>还没有保存过配置。选一个预设模板、填入 API Key，再点「测试连接」确认这条通道真的通。</span>
+    </div>
+
+    <!-- ============ 通道卡 ============ -->
+    <section class="vc-card">
+      <div class="vc-card-head">
+        <div class="vc-plate">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/>
+            <circle cx="12" cy="12" r="2.6"/>
+          </svg>
+        </div>
+        <div class="vc-head-text">
+          <span class="vc-kicker">OpenAI Compatible · Vision</span>
+          <h3>专用视觉通道</h3>
+        </div>
+        <span class="vc-state" id="statePill"><i></i><span>已配置</span></span>
+      </div>
+
+      <div class="vc-form">
+        <!-- 服务端点 -->
+        <div class="vc-row">
+          <label class="vc-row-label">服务端点<em>Base url</em></label>
+          <div class="vc-row-ctrl">
+            <input class="form-input" id="inpUrl" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1">
+            <p class="vc-hint">OpenAI 兼容端点</p>
+          </div>
+        </div>
+
+        <!-- API Key -->
+        <div class="vc-row">
+          <label class="vc-row-label">API Key<em>Secret</em></label>
+          <div class="vc-row-ctrl">
+            <div class="vc-input-wrap">
+              <input class="form-input" id="inpKey" type="password" value="••••••••" placeholder="sk-...">
+              <button class="icon-btn" id="btnEye" title="显示 / 隐藏" aria-label="显示或隐藏密钥">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/>
+                  <circle cx="12" cy="12" r="2.6"/>
+                </svg>
+              </button>
+            </div>
+            <p class="vc-hint">已加密存储；留空或保持掩码，保存时保留原值</p>
+          </div>
+        </div>
+
+        <!-- 视觉模型 ID -->
+        <div class="vc-row">
+          <label class="vc-row-label">视觉模型 ID<em>Model</em></label>
+          <div class="vc-row-ctrl">
+            <input class="form-input" id="inpModel" value="gpt-4o" placeholder="gpt-4o / qwen3-vl-plus / glm-4.6v-flash">
+            <p class="vc-hint">必须选服务商支持图片输入（image_url）的视觉模型</p>
+          </div>
+        </div>
+
+        <!-- detail 三档 -->
+        <div class="vc-row">
+          <label class="vc-row-label">Detail 参数<em>Sampling</em></label>
+          <div class="vc-row-ctrl">
+            <div class="vc-detail" id="detailGroup">
+              <button data-detail="low"><b>low</b><span>低分辨率 · 更快更省</span></button>
+              <button data-detail="auto" class="active"><b>auto</b><span>由服务商默认决定</span></button>
+              <button data-detail="high"><b>high</b><span>高分辨率 · 更细更贵</span></button>
+            </div>
+            <p class="vc-hint">珍惜上下文时用 low；读小字、看细节用 high</p>
+          </div>
+        </div>
+
+        <!-- 体积上限 -->
+        <div class="vc-row">
+          <label class="vc-row-label">单张体积上限<em>Max size</em></label>
+          <div class="vc-row-ctrl">
+            <div class="vc-size">
+              <input class="form-input" id="inpSize" type="number" min="1" max="20" value="5">
+              <span class="vc-unit">MB</span>
+              <span class="vc-conv" id="sizeConv">= 5,242,880 B</span>
+            </div>
+            <p class="vc-hint">默认 5 MB，可填 1–20</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="vc-card-actions">
+        <span class="vc-save-note">保存后立即生效，无需重启 Agent</span>
+        <div class="vc-actions">
+          <button class="chip" id="btnTest">测试连接</button>
+          <button class="btn-primary" id="btnSave">保存配置</button>
+        </div>
+      </div>
+
+      <div class="perf-divider vc-card-foot">
+        <span>End of channel</span>
+        <span id="footUpdated">Updated · 2026/12/03 22:14</span>
+      </div>
+    </section>
+
+    <!-- ============ 试拍回执：成功 ============ -->
+    <section class="vc-receipt" id="receiptOk" hidden>
+      <div class="vc-receipt-head">
+        <span>试拍回执 · Test shot</span>
+        <span id="okTime">12/04 10:26:41</span>
+      </div>
+      <div class="vc-receipt-body">
+        <span class="vc-stamp ok"><i></i>通道连通</span>
+        <p class="vc-reply">这张图片是一个纯红色的正方形，背景透明，没有其他内容。</p>
+        <div class="vc-meta-row">
+          <div><dt>测试图</dt><dd>32 × 32 PNG</dd></div>
+          <div><dt>模型</dt><dd>gpt-4o</dd></div>
+          <div><dt>端点</dt><dd>api.openai.com</dd></div>
+        </div>
+        <p class="vc-receipt-note">回执只是验证通道可用，不会写入配置；识别结果会随 Agent 的回答一起出现。</p>
+      </div>
+    </section>
+
+    <!-- ============ 试拍回执：失败 ============ -->
+    <section class="vc-receipt" id="receiptFail" hidden>
+      <div class="vc-receipt-head">
+        <span>试拍回执 · Test shot</span>
+        <span>12/04 10:28:03</span>
+      </div>
+      <div class="vc-receipt-body">
+        <span class="vc-stamp fail"><i></i>未能连通</span>
+        <div class="vc-err-block">401 Incorrect API key provided: sk-••••••••. You can find your API key at https://platform.openai.com/account/api-keys.</div>
+        <p class="vc-receipt-note">常见原因：密钥不对或已过期、端点少了 <code style="font-family:var(--mono);font-size:10.5px">/v1</code>、模型名不是视觉模型。改完可再试一次。</p>
+      </div>
+    </section>
+
+    <!-- ============ 使用规则 ============ -->
+    <section class="vc-rules">
+      <div class="vc-rules-head">使用规则 · How it works</div>
+      <div class="vc-rule">
+        <b>触发时机</b>
+        <span>消息里出现 <code>[Image: image_id, 文件名]</code> 占位符时，Agent 才会调用 <code>vision_analyze</code> 识别，不会主动扫描本地图片。</span>
+      </div>
+      <div class="vc-rule">
+        <b>与主模型无关</b>
+        <span>识别固定走本页配置的模型；主对话模型怎么换，这条通道都不受影响。</span>
+      </div>
+      <div class="vc-rule">
+        <b>图片不落盘</b>
+        <span>图片发送前进入主进程内存缓存，该轮流式回答结束后即清理。</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ 保存提示 ============ -->
+  <div class="vc-toast" id="toast">配置保存成功</div>
+
+  <!-- ============ 原型工具条 ============ -->
+  <div class="proto-bar">
+    <button data-view="filled" class="active">已配置</button>
+    <button data-view="empty">首次接入</button>
+    <button data-view="ok">试拍成功</button>
+    <button data-view="fail">试拍失败</button>
+    <span class="divider"></span>
+    <button id="btnToast">保存提示</button>
+    <span class="divider"></span>
+    <button id="btnTheme">切换深色</button>
+  </div>
+</div>
+
+<script>
+// 原型交互：只做状态切换，不含业务逻辑
+const S = {
+  url: document.getElementById('inpUrl'),
+  key: document.getElementById('inpKey'),
+  model: document.getElementById('inpModel'),
+  size: document.getElementById('inpSize'),
+  sizeConv: document.getElementById('sizeConv'),
+  statePill: document.getElementById('statePill'),
+  emptyNote: document.getElementById('emptyNote'),
+  receiptOk: document.getElementById('receiptOk'),
+  receiptFail: document.getElementById('receiptFail'),
+  footUpdated: document.getElementById('footUpdated'),
+  toast: document.getElementById('toast'),
+};
+
+const PRESETS = {
+  'gpt-4o': { url: 'https://api.openai.com/v1', model: 'gpt-4o' },
+  qwen: { url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3-vl-plus' },
+  glm: { url: 'https://open.bigmodel.cn/api/paas/v4/', model: 'glm-4.6v-flash' },
+};
+
+// 体积换算：MB → 字节（带千分位），与真实字段 max_image_size 对齐
+function refreshSize() {
+  const mb = Number(S.size.value) || 0;
+  const bytes = Math.round(mb * 1024 * 1024);
+  S.sizeConv.textContent = '= ' + bytes.toLocaleString('en-US') + ' B';
+}
+S.size.addEventListener('input', refreshSize);
+refreshSize();
+
+// 预设：只填端点与模型（与真实 applyPreset 行为一致）
+document.querySelectorAll('.vc-preset').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    document.querySelectorAll('.vc-preset').forEach(function (b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+    const p = PRESETS[btn.dataset.preset];
+    if (p) { S.url.value = p.url; S.model.value = p.model; }
+    refreshState();
+  });
+});
+
+// detail 三档互斥
+document.querySelectorAll('#detailGroup button').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    document.querySelectorAll('#detailGroup button').forEach(function (b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+  });
+});
+
+// 密钥显隐
+document.getElementById('btnEye').addEventListener('click', function () {
+  S.key.type = S.key.type === 'password' ? 'text' : 'password';
+});
+
+// 状态点：由三项是否齐全推导（不是新字段）
+function refreshState() {
+  const ready = S.url.value.trim() && S.key.value.trim() && S.model.value.trim();
+  S.statePill.classList.toggle('off', !ready);
+  S.statePill.querySelector('span').textContent = ready ? '已配置' : '未配置';
+}
+[S.url, S.key, S.model].forEach(function (el) { el.addEventListener('input', refreshState); });
+
+// 试拍：缺项直接出失败回执，齐全出成功回执
+document.getElementById('btnTest').addEventListener('click', function () {
+  const ready = S.url.value.trim() && S.key.value.trim() && S.model.value.trim();
+  S.receiptOk.hidden = ready ? false : true;
+  S.receiptFail.hidden = ready ? true : false;
+  if (ready) {
+    document.getElementById('okTime').textContent = new Date().toLocaleString('zh-CN', { hour12: false });
+    document.getElementById('receiptOk').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+});
+
+// 保存：出 toast
+let toastTimer = null;
+function showToast() {
+  S.toast.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { S.toast.classList.remove('show'); }, 2200);
+}
+
+// 原型工具条：状态切换
+const VIEWS = {
+  filled: { empty: false, ok: false, fail: false, values: true },
+  empty: { empty: true, ok: false, fail: false, values: false },
+  ok: { empty: false, ok: true, fail: false, values: true },
+  fail: { empty: false, ok: false, fail: true, values: true },
+};
+function setView(name) {
+  const v = VIEWS[name];
+  S.emptyNote.hidden = !v.empty;
+  S.receiptOk.hidden = !v.ok;
+  S.receiptFail.hidden = !v.fail;
+  if (v.values) {
+    S.url.value = 'https://api.openai.com/v1';
+    S.key.value = '••••••••';
+    S.model.value = 'gpt-4o';
+    S.size.value = 5;
+    refreshSize();
+    S.footUpdated.textContent = 'Updated · 2026/12/03 22:14';
+  } else {
+    S.url.value = '';
+    S.key.value = '';
+    S.model.value = '';
+    S.size.value = 5;
+    refreshSize();
+    S.footUpdated.textContent = 'Updated · —';
+    document.querySelectorAll('.vc-preset').forEach(function (b) { b.classList.remove('active'); });
+  }
+  refreshState();
+  document.querySelectorAll('.proto-bar [data-view]').forEach(function (b) {
+    b.classList.toggle('active', b.dataset.view === name);
+  });
+}
+document.querySelectorAll('.proto-bar [data-view]').forEach(function (btn) {
+  btn.addEventListener('click', function () { setView(btn.dataset.view); });
+});
+document.getElementById('btnSave').addEventListener('click', showToast);
+document.getElementById('btnToast').addEventListener('click', showToast);
+
+// 主题切换
+document.getElementById('btnTheme').addEventListener('click', function () {
+  const root = document.documentElement;
+  const dark = root.getAttribute('data-theme') === 'dark';
+  if (dark) { root.removeAttribute('data-theme'); } else { root.setAttribute('data-theme', 'dark'); }
+  this.textContent = dark ? '切换深色' : '切换亮色';
+});
+</script>
+</body>
+</html>

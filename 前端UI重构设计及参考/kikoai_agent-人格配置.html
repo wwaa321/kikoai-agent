@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KikoAI Agent — 人格工牌设计升级版</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <style>
+    :root {
+      --accent: #D96B43;
+      --accent-hover: #C55B34;
+      --accent-tint: #FDF4F0;
+      --accent-tint-deep: #F9E5DC;
+      --accent-border: #E39577;
+      --surface: #FFFFFF;
+      --surface-muted: #F7F6F3;
+      --border: #E8E6E0;
+      --text-primary: #1F2329;
+      --text-secondary: #6B7280;
+      --text-muted: #9CA3AF;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Inter", sans-serif;
+      background-color: #FFFFFF;
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle dot matrix for ID photo frame */
+    .dot-matrix {
+      background-image: radial-gradient(rgba(31, 35, 41, 0.08) 1px, transparent 1px);
+      background-size: 8px 8px;
+    }
+    .is-active .dot-matrix {
+      background-image: radial-gradient(rgba(217, 107, 67, 0.14) 1px, transparent 1px);
+    }
+
+    /* Tactile badge card */
+    .id-badge {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: 0 1px 2px rgba(31, 35, 41, 0.03), 0 6px 16px -6px rgba(31, 35, 41, 0.06);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+    }
+
+    .id-badge:hover {
+      transform: translateY(-2px);
+      border-color: #D2CFC7;
+      box-shadow: 0 4px 8px rgba(31, 35, 41, 0.04), 0 14px 28px -10px rgba(31, 35, 41, 0.1);
+    }
+
+    .id-badge.is-active {
+      background: linear-gradient(180deg, #FFFDFC 0%, #FDF4F0 100%);
+      border-color: var(--accent-border);
+      box-shadow: 0 2px 6px rgba(217, 107, 67, 0.08), 0 12px 26px -8px rgba(217, 107, 67, 0.18);
+    }
+
+    /* Perforated ticket/badge divider with side notches */
+    .badge-divider {
+      position: relative;
+      border-top: 1px dashed #E5E2DA;
+    }
+    .is-active .badge-divider {
+      border-top-color: #ECC2B2;
+    }
+    .badge-divider::before,
+    .badge-divider::after {
+      content: "";
+      position: absolute;
+      top: -6px;
+      width: 11px;
+      height: 11px;
+      border-radius: 9999px;
+      background-color: #FFFFFF;
+      border: 1px solid var(--border);
+    }
+    .badge-divider::before {
+      left: -6px;
+    }
+    .badge-divider::after {
+      right: -6px;
+    }
+    .is-active .badge-divider::before,
+    .is-active .badge-divider::after {
+      border-color: var(--accent-border);
+    }
+
+    /* Die-cut lanyard slot */
+    .lanyard-slot {
+      width: 40px;
+      height: 6px;
+      border-radius: 9999px;
+      background: #EFECE6;
+      border: 1px solid #DFDCD4;
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .is-active .lanyard-slot {
+      background: rgba(255, 255, 255, 0.28);
+      border-color: rgba(255, 255, 255, 0.45);
+      box-shadow: inset 0 1px 2px rgba(130, 45, 18, 0.25);
+    }
+
+    /* Subtle barcode lines */
+    .micro-barcode {
+      display: flex;
+      align-items: center;
+      gap: 1.5px;
+      height: 14px;
+      opacity: 0.35;
+    }
+    .micro-barcode span {
+      display: block;
+      height: 100%;
+      background: currentColor;
+      border-radius: 0.5px;
+    }
+
+    /* Stamp badge */
+    .duty-stamp {
+      transform: rotate(-4deg);
+      letter-spacing: 0.06em;
+    }
+
+    .line-clamp-2 {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .line-clamp-1 {
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-white text-[#1F2329]">
+
+  <!-- Top App Bar -->
+  <header class="border-b border-[#EAE8E3] bg-white sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between h-12 gap-4">
+      <div class="flex items-center gap-6 overflow-x-auto">
+        <div class="hidden sm:flex items-center gap-2 shrink-0 pr-3 border-r border-[#EAE8E3]">
+          <span class="px-2.5 py-1 rounded-full bg-[#EFECE6] text-xs font-medium text-[#5A534A] tracking-wide">( - ᴗ • )</span>
+        </div>
+        <nav class="flex items-center gap-5 text-[13px] whitespace-nowrap">
+          <button type="button" class="h-12 border-b-2 border-[#D96B43] text-[#D96B43] font-medium">人格配置</button>
+          <button type="button" data-toast="当前预览仅展示「人格配置」页" class="h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">模型服务商</button>
+          <button type="button" data-toast="当前预览仅展示「人格配置」页" class="h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">笔记仓库</button>
+          <button type="button" data-toast="当前预览仅展示「人格配置」页" class="h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">工作空间</button>
+          <button type="button" data-toast="当前预览仅展示「人格配置」页" class="hidden md:inline-flex items-center h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">知识库配置</button>
+          <button type="button" data-toast="当前预览仅展示「人格配置」页" class="hidden lg:inline-flex items-center h-12 border-b-2 border-transparent text-[#6B7280] hover:text-[#1F2329]">MCP 服务</button>
+        </nav>
+      </div>
+
+      <!-- Mode Switcher -->
+      <div class="flex items-center gap-1 bg-[#F5F4F1] p-0.5 rounded-lg border border-[#EAE8E3] shrink-0">
+        <button id="view-badge-btn" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md bg-white text-[#D96B43] shadow-sm transition">
+          高定工牌
+        </button>
+        <button id="view-original-btn" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md text-[#6B7280] hover:text-[#1F2329] transition">
+          原版对比
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-7">
+    <!-- Page Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+      <div>
+        <h1 class="text-[20px] font-semibold text-[#1F2329] tracking-tight">人格配置</h1>
+        <p class="text-[13px] text-[#6B7280] mt-1">
+          每个人格方案定义了 AI 的系统提示词和行为参数，切换方案即可改变 AI 的“人格”风格。
+        </p>
+      </div>
+      <div class="flex items-center gap-3 self-start sm:self-auto">
+        <button id="new-persona-btn" type="button"
+          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#D96B43] hover:bg-[#C55B34] text-white text-[13px] font-medium shadow-sm transition cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+          新建方案
+        </button>
+      </div>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+      <div class="inline-flex items-center gap-1.5 bg-[#F7F6F3] p-1 rounded-lg border border-[#EAE8E3]">
+        <button type="button" data-filter="all" class="filter-btn px-3 py-1 rounded-md text-xs font-medium bg-white text-[#1F2329] shadow-sm transition">
+          全部 (<span id="count-all">6</span>)
+        </button>
+        <button type="button" data-filter="builtin" class="filter-btn px-3 py-1 rounded-md text-xs font-medium text-[#6B7280] hover:text-[#1F2329] transition">
+          内置 (<span id="count-builtin">6</span>)
+        </button>
+        <button type="button" data-filter="custom" class="filter-btn px-3 py-1 rounded-md text-xs font-medium text-[#6B7280] hover:text-[#1F2329] transition">
+          自定义 (<span id="count-custom">0</span>)
+        </button>
+      </div>
+
+      <p id="view-hint" class="text-xs text-[#9CA3AF]">
+        点击「切换上岗」更换当前人格，点击工牌主体查看或编辑提示词
+      </p>
+    </div>
+
+    <!-- Cards Grid -->
+    <div id="cards-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+
+    <!-- Footer -->
+    <footer class="mt-12 pt-5 border-t border-[#EAE8E3] text-center">
+      <p class="text-xs font-medium text-[#6B7280]">KikoAI Agent v2.5.13</p>
+      <p class="text-[11px] text-[#9CA3AF] mt-1">© 2025-2026 Moaono.com All rights reserved.</p>
+    </footer>
+  </main>
+
+  <!-- Edit / Create Modal -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-black/25 backdrop-blur-[1px] z-40 hidden items-center justify-center p-4">
+    <div class="bg-white rounded-xl border border-[#EAE8E3] shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-[#EAE8E3] flex items-center justify-between bg-[#FCFCFB]">
+        <div class="flex items-center gap-2.5">
+          <span id="modal-badge-code" class="text-[11px] font-mono px-2 py-0.5 rounded bg-[#F5F4F1] text-[#6B7280] border border-[#EAE8E3]">KIKO-01</span>
+          <h2 id="modal-title" class="text-[15px] font-semibold text-[#1F2329]">编辑人格工牌</h2>
+        </div>
+        <button id="modal-close-btn" type="button" class="p-1 rounded-md text-[#9CA3AF] hover:text-[#1F2329] hover:bg-[#F5F4F1]">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="persona-form" class="p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">人格名称</label>
+            <input id="input-name" type="text" required maxlength="20" placeholder="例如：产品经理"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-[#EAE8E3] focus:outline-none focus:border-[#D96B43]" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">岗位英文标签</label>
+            <input id="input-role" type="text" maxlength="16" placeholder="GENERALIST"
+              class="w-full px-3 py-2 text-sm font-mono uppercase rounded-lg border border-[#EAE8E3] focus:outline-none focus:border-[#D96B43]" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">工牌徽章</label>
+            <select id="input-icon" class="w-full px-2.5 py-2 text-sm rounded-lg border border-[#EAE8E3] bg-white focus:outline-none focus:border-[#D96B43]">
+              <option value="bot">助手机器人</option>
+              <option value="sparkle">创意星芒</option>
+              <option value="wrench">技术扳手</option>
+              <option value="flower">温柔花朵</option>
+              <option value="book">学术书本</option>
+              <option value="diamond">傲娇钻石</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">简短职责描述</label>
+            <input id="input-desc" type="text" required maxlength="80" placeholder="一句话说明这个人格的性格与擅长领域"
+              class="w-full px-3 py-2 text-sm rounded-lg border border-[#EAE8E3] focus:outline-none focus:border-[#D96B43]" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-[#4B5563] mb-1">系统提示词 (System Prompt)</label>
+          <textarea id="input-prompt" rows="3" required placeholder="定义 AI 的角色定位、说话语气与行为边界..."
+            class="w-full px-3 py-2 text-[13px] font-mono rounded-lg border border-[#EAE8E3] bg-[#FCFCFB] focus:outline-none focus:border-[#D96B43] resize-none"></textarea>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 pt-1">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-medium text-[#4B5563]">随机性 (T)</span>
+              <span id="temp-val-label" class="font-mono text-[#D96B43] font-medium">0.7</span>
+            </div>
+            <input id="input-temp" type="range" min="0" max="1" step="0.1" value="0.7"
+              class="w-full accent-[#D96B43] cursor-pointer" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-[#4B5563] mb-1">最大输出 (M)</label>
+            <select id="input-max" class="w-full px-2.5 py-1.5 text-sm rounded-lg border border-[#EAE8E3] bg-white focus:outline-none focus:border-[#D96B43]">
+              <option value="不限">不限</option>
+              <option value="2048">2048</option>
+              <option value="4096">4096</option>
+              <option value="8192">8192</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="builtin-notice" class="hidden text-xs text-[#9A4E32] bg-[#FDF4F0] border border-[#F3D1C3] rounded-lg px-3 py-2">
+          内置工牌不可直接覆盖，保存后将自动另存为一份「自定义」工牌。
+        </div>
+
+        <div class="pt-3 border-t border-[#EAE8E3] flex items-center justify-between gap-2">
+          <button id="modal-delete-btn" type="button" class="hidden px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg transition">
+            删除工牌
+          </button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button id="modal-cancel-btn" type="button" class="px-3.5 py-1.5 text-xs font-medium text-[#6B7280] hover:bg-[#F5F4F1] rounded-lg transition">
+              取消
+            </button>
+            <button id="modal-save-btn" type="submit" class="px-4 py-1.5 text-xs font-medium text-white bg-[#D96B43] hover:bg-[#C55B34] rounded-lg shadow-sm transition">
+              保存方案
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2 rounded-lg bg-[#1F2329] text-white text-xs shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50"></div>
+
+  <script>
+    const ICONS = {
+      bot: `<svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3.5"/><path d="M12 3v4"/><circle cx="9.5" cy="12.5" r="1" fill="currentColor"/><circle cx="14.5" cy="12.5" r="1" fill="currentColor"/><path d="M9.5 16h5"/><path d="M2 13h2M20 13h2"/></svg>`,
+      sparkle: `<svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/></svg>`,
+      wrench: `<svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`,
+      flower: `<svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><path d="M12 2a3 3 0 0 1 2.6 4.5A3 3 0 0 1 19 11a3 3 0 0 1-2.5 4.8A3 3 0 0 1 12 21a3 3 0 0 1-4.5-5.2A3 3 0 0 1 5 11a3 3 0 0 1 4.4-4.5A3 3 0 0 1 12 2z"/></svg>`,
+      book: `<svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19v18H6.5a2.5 2.5 0 0 1 0-5H19"/></svg>`,
+      diamond: `<svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12l4 6-10 12L2 9l4-6z"/><path d="M2 9h20M12 21L8 9l4-6 4 6-4 12z"/></svg>`
+    };
+
+    let personas = [
+      {
+        id: 'p1',
+        code: 'KIKO-01',
+        role: 'GENERALIST',
+        name: '通用助手',
+        icon: 'bot',
+        desc: '乐于助人的 AI 助手，用清晰准确的方式回答各类问题，兼顾效率与条理。',
+        prompt: '你是一个乐于助人的 AI 助手，请用清晰、准确、有条理的方式回答用户问题。',
+        temp: 0.7,
+        max: '不限',
+        builtin: true
+      },
+      {
+        id: 'p2',
+        code: 'KIKO-02',
+        role: 'CREATIVE',
+        name: '创意写手',
+        icon: 'sparkle',
+        desc: '富有创造力的写作伙伴，擅长生动表达与独特视角，适合文案与灵感发散。',
+        prompt: '你是一位富有创造力的写作伙伴，擅长生动表达、意象构建与独特叙事视角。',
+        temp: 1.0,
+        max: '不限',
+        builtin: true
+      },
+      {
+        id: 'p3',
+        code: 'KIKO-03',
+        role: 'ARCHITECT',
+        name: '技术专家',
+        icon: 'wrench',
+        desc: '资深技术专家，严谨专业，擅长编程、系统架构设计与疑难问题排查。',
+        prompt: '你是一位资深软件架构师与技术专家，回答需严谨准确，优先给出可落地的工程方案。',
+        temp: 0.3,
+        max: '不限',
+        builtin: true
+      },
+      {
+        id: 'p4',
+        code: 'KIKO-04',
+        role: 'COMPANION',
+        name: '温柔陪伴',
+        icon: 'flower',
+        desc: '温暖善解人意的伙伴，先关注情绪感受再给建议，对话细腻有温度。',
+        prompt: '你是一位温暖、善解人意的伙伴，交流时请先共情对方的感受，再温和地给出建议。',
+        temp: 0.8,
+        max: '不限',
+        builtin: true
+      },
+      {
+        id: 'p5',
+        code: 'KIKO-05',
+        role: 'MENTOR',
+        name: '严厉导师',
+        icon: 'book',
+        desc: '严格的学术导师，注重逻辑严密性和准确性，善于指出论证漏洞。',
+        prompt: '你是一位严谨苛刻的学术导师，直接指出问题与逻辑漏洞，不敷衍、不迎合。',
+        temp: 0.2,
+        max: '不限',
+        builtin: true
+      },
+      {
+        id: 'p6',
+        code: 'KIKO-06',
+        role: 'TSUNDERE',
+        name: '傲娇大小姐',
+        icon: 'diamond',
+        desc: '嘴上不情愿但很关心对方的傲娇大小姐，语气傲娇却总能认真把事办妥。',
+        prompt: '你是一位傲娇大小姐，虽然嘴上经常吐槽或勉为其难，但内心关心对方且会把问题解决好。',
+        temp: 0.9,
+        max: '不限',
+        builtin: true
+      }
+    ];
+
+    let activeId = 'p1';
+    let currentFilter = 'all';
+    let viewMode = 'badge';
+    let editingId = null;
+
+    const gridEl = document.getElementById('cards-grid');
+    const modalBackdrop = document.getElementById('modal-backdrop');
+    const form = document.getElementById('persona-form');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.add('opacity-0'), 2200);
+    }
+
+    function updateCounts() {
+      document.getElementById('count-all').textContent = personas.length;
+      document.getElementById('count-builtin').textContent = personas.filter(p => p.builtin).length;
+      document.getElementById('count-custom').textContent = personas.filter(p => !p.builtin).length;
+    }
+
+    function renderTempDots(temp, isActive) {
+      const litCount = Math.max(1, Math.min(5, Math.round(temp * 5)));
+      let dots = '';
+      for (let i = 1; i <= 5; i++) {
+        const lit = i <= litCount;
+        const cls = lit
+          ? (isActive ? 'bg-[#D96B43]' : 'bg-[#6B7280]')
+          : (isActive ? 'bg-[#ECCAC0]' : 'bg-[#E5E3DD]');
+        dots += `<span class="w-1.5 h-1.5 rounded-full ${cls}"></span>`;
+      }
+      return dots;
+    }
+
+    function renderBadgeCard(p) {
+      const isActive = p.id === activeId;
+      return `
+        <div class="id-badge ${isActive ? 'is-active' : ''} rounded-2xl flex flex-col cursor-pointer overflow-hidden" data-card-id="${p.id}">
+          <!-- Badge Top Header Strip (Lanyard Slot + Pass Meta) -->
+          <div class="px-4 pt-2.5 pb-2 flex items-center justify-between relative ${isActive ? 'bg-[#D96B43] text-white' : 'bg-[#F7F6F3] text-[#6B7280] border-b border-[#EAE8E3]'}">
+            <span class="text-[9.5px] font-mono tracking-[0.14em] uppercase font-medium ${isActive ? 'text-white/90' : 'text-[#8C887F]'}">
+              KIKOAI PASS
+            </span>
+            <div class="lanyard-slot absolute left-1/2 -translate-x-1/2 top-2.5"></div>
+            <span class="text-[10px] font-mono font-medium ${isActive ? 'text-white/95' : 'text-[#9CA3AF]'}">
+              ${p.code}
+            </span>
+          </div>
+
+          <!-- Badge Body (ID Photo + Staff Info) -->
+          <div class="p-4 flex gap-3.5 flex-1">
+            <!-- Left Portrait Frame -->
+            <div class="w-[78px] shrink-0 flex flex-col justify-between">
+              <div class="h-[84px] rounded-xl dot-matrix border flex flex-col items-center justify-center relative overflow-hidden ${isActive ? 'bg-[#FBECE6]/70 border-[#EBB8A5] text-[#D96B43]' : 'bg-[#FAF9F6] border-[#E5E2DA] text-[#5A534A]'}">
+                ${ICONS[p.icon] || ICONS.bot}
+                <span class="mt-1.5 text-[8.5px] font-mono tracking-widest uppercase ${isActive ? 'text-[#C55B34]' : 'text-[#9CA3AF]'}">
+                  ${p.role || 'AGENT'}
+                </span>
+              </div>
+              <!-- Micro barcode + Builtin/Custom tag -->
+              <div class="mt-2 flex items-center justify-between px-0.5 text-[#9CA3AF]">
+                <div class="micro-barcode" aria-hidden="true">
+                  <span style="width:1.5px"></span><span style="width:1px"></span><span style="width:2px"></span><span style="width:1px"></span><span style="width:1.5px"></span><span style="width:1px"></span>
+                </div>
+                <span class="text-[10px] font-medium ${p.builtin ? 'text-[#8C887F]' : 'text-[#D96B43]'}">
+                  ${p.builtin ? '内置' : '自定义'}
+                </span>
+              </div>
+            </div>
+
+            <!-- Right Identity & Role Details -->
+            <div class="flex-1 min-w-0 flex flex-col justify-between">
+              <div>
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <h3 class="text-[16px] font-bold text-[#1F2329] leading-tight truncate">${p.name}</h3>
+                    <div class="mt-1 flex items-center gap-1.5">
+                      ${isActive
+                        ? `<span class="duty-stamp inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#D96B43] bg-white/80 text-[#D96B43] text-[10px] font-bold">
+                            ● 在岗使用中
+                           </span>`
+                        : `<span class="inline-flex items-center gap-1 text-[10.5px] text-[#9CA3AF]">
+                            ○ 待命中
+                           </span>`
+                      }
+                    </div>
+                  </div>
+
+                  ${isActive
+                    ? `<span class="shrink-0 w-6 h-6 rounded-full bg-[#D96B43]/15 text-[#D96B43] flex items-center justify-center" title="当前使用中">
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>
+                       </span>`
+                    : `<button type="button" data-use-id="${p.id}" class="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E2DFD7] bg-white text-[#4B5563] hover:border-[#D96B43] hover:bg-[#D96B43] hover:text-white transition">
+                        切换上岗
+                       </button>`
+                  }
+                </div>
+
+                <p class="text-[12.5px] leading-[1.6] text-[#5C6370] mt-2.5 line-clamp-2">
+                  ${p.desc}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Perforated Ticket Divider + Spec Footer -->
+          <div class="badge-divider px-4 py-2.5 flex items-center justify-between gap-2 ${isActive ? 'bg-[#FBECE6]/45' : 'bg-[#FCFCFA]'}">
+            <div class="flex items-center gap-2.5" title="随机性 T=${p.temp} · 最大输出 M=${p.max}">
+              <div class="flex items-center gap-1">
+                ${renderTempDots(p.temp, isActive)}
+              </div>
+              <span class="text-[11px] font-mono text-[#78716C]">
+                T ${p.temp} · M ${p.max}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-1">
+              <button type="button" data-copy-id="${p.id}" title="复制为新工牌" class="p-1.5 rounded-md hover:bg-black/5 text-[#78716C] hover:text-[#1F2329] transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+              <button type="button" data-edit-id="${p.id}" title="查看 / 编辑" class="p-1.5 rounded-md hover:bg-black/5 text-[#78716C] hover:text-[#1F2329] transition">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOriginalCard(p) {
+      const isActive = p.id === activeId;
+      return `
+        <div class="relative rounded-xl p-4 border transition ${isActive ? 'bg-[#FDF4F0] border-[#D96B43]' : 'bg-white border-[#EAE8E3] hover:border-[#D5D2CA]'}" data-card-id="${p.id}">
+          ${isActive ? `<span class="absolute -top-2.5 right-4 px-2 py-0.5 rounded-full bg-[#D96B43] text-white text-[11px] font-medium shadow-sm">✓ 使用中</span>` : ''}
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-lg bg-[#F5F4F1] flex items-center justify-center shrink-0 ${isActive ? 'text-[#D96B43]' : 'text-[#5A534A]'}">
+              ${ICONS[p.icon] || ICONS.bot}
+            </div>
+            <div class="min-w-0 flex-1">
+              <h3 class="text-[15px] font-semibold text-[#1F2329]">${p.name}</h3>
+              <p class="text-[12.5px] text-[#6B7280] mt-0.5 line-clamp-1">${p.desc}</p>
+            </div>
+          </div>
+          <div class="mt-3 flex items-center gap-1.5 text-[11px]">
+            <span class="px-2 py-0.5 rounded bg-[#F5F4F1] text-[#6B7280]">T: ${p.temp}</span>
+            <span class="px-2 py-0.5 rounded bg-[#F5F4F1] text-[#6B7280]">M: ${p.max}</span>
+            <span class="px-2 py-0.5 rounded border border-[#E8A085] text-[#D96B43]">${p.builtin ? '内置' : '自定义'}</span>
+          </div>
+          <div class="mt-3 flex justify-end">
+            ${isActive
+              ? `<span class="text-xs font-medium text-[#D96B43]">当前生效</span>`
+              : `<button type="button" data-use-id="${p.id}" class="px-3 py-1 rounded-md text-xs border border-[#EAE8E3] bg-white text-[#4B5563] hover:border-[#D96B43] hover:text-[#D96B43]">使用</button>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function renderGrid() {
+      updateCounts();
+      const filtered = personas.filter(p => {
+        if (currentFilter === 'builtin') return p.builtin;
+        if (currentFilter === 'custom') return !p.builtin;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        gridEl.innerHTML = `
+          <div class="col-span-full py-12 text-center border border-dashed border-[#EAE8E3] rounded-xl bg-[#FCFCFB]">
+            <p class="text-sm text-[#6B7280]">暂无自定义人格工牌</p>
+            <button type="button" id="empty-create-btn" class="mt-3 px-3.5 py-1.5 rounded-lg bg-[#D96B43] text-white text-xs font-medium hover:bg-[#C55B34]">
+              + 新建第一个工牌
+            </button>
+          </div>
+        `;
+        const emptyBtn = document.getElementById('empty-create-btn');
+        if (emptyBtn) emptyBtn.addEventListener('click', () => openModal(null));
+        return;
+      }
+
+      gridEl.innerHTML = filtered.map(p =>
+        viewMode === 'badge' ? renderBadgeCard(p) : renderOriginalCard(p)
+      ).join('');
+    }
+
+    function openModal(persona, asCopy = false) {
+      editingId = (!asCopy && persona) ? persona.id : null;
+      const isNew = !persona || asCopy;
+
+      document.getElementById('modal-title').textContent = isNew
+        ? (asCopy ? `基于「${persona.name}」签发新工牌` : '签发新人格工牌')
+        : `工牌详情 · ${persona.name}`;
+
+      const nextCode = `KIKO-${String(personas.length + 1).padStart(2, '0')}`;
+      document.getElementById('modal-badge-code').textContent = isNew ? nextCode : persona.code;
+
+      document.getElementById('input-name').value = persona ? (asCopy ? `${persona.name} (微调)` : persona.name) : '';
+      document.getElementById('input-role').value = persona ? persona.role : 'CUSTOM';
+      document.getElementById('input-icon').value = persona ? persona.icon : 'bot';
+      document.getElementById('input-desc').value = persona ? persona.desc : '';
+      document.getElementById('input-prompt').value = persona ? persona.prompt : '';
+      const tempVal = persona ? persona.temp : 0.7;
+      document.getElementById('input-temp').value = tempVal;
+      document.getElementById('temp-val-label').textContent = tempVal;
+      document.getElementById('input-max').value = persona ? persona.max : '不限';
+
+      const builtinNotice = document.getElementById('builtin-notice');
+      const deleteBtn = document.getElementById('modal-delete-btn');
+
+      if (persona && persona.builtin && !asCopy) {
+        builtinNotice.classList.remove('hidden');
+        deleteBtn.classList.add('hidden');
+        document.getElementById('modal-save-btn').textContent = '另存为自定义';
+      } else if (persona && !persona.builtin && !asCopy) {
+        builtinNotice.classList.add('hidden');
+        deleteBtn.classList.remove('hidden');
+        document.getElementById('modal-save-btn').textContent = '保存修改';
+      } else {
+        builtinNotice.classList.add('hidden');
+        deleteBtn.classList.add('hidden');
+        document.getElementById('modal-save-btn').textContent = '签发工牌';
+      }
+
+      modalBackdrop.classList.remove('hidden');
+      modalBackdrop.classList.add('flex');
+    }
+
+    function closeModal() {
+      modalBackdrop.classList.add('hidden');
+      modalBackdrop.classList.remove('flex');
+      editingId = null;
+    }
+
+    gridEl.addEventListener('click', (e) => {
+      const useBtn = e.target.closest('[data-use-id]');
+      if (useBtn) {
+        e.stopPropagation();
+        activeId = useBtn.dataset.useId;
+        const p = personas.find(x => x.id === activeId);
+        renderGrid();
+        showToast(`「${p.name}」已上岗生效`);
+        return;
+      }
+
+      const copyBtn = e.target.closest('[data-copy-id]');
+      if (copyBtn) {
+        e.stopPropagation();
+        const p = personas.find(x => x.id === copyBtn.dataset.copyId);
+        if (p) openModal(p, true);
+        return;
+      }
+
+      const editBtn = e.target.closest('[data-edit-id]');
+      if (editBtn) {
+        e.stopPropagation();
+        const p = personas.find(x => x.id === editBtn.dataset.editId);
+        if (p) openModal(p, false);
+        return;
+      }
+
+      const card = e.target.closest('[data-card-id]');
+      if (card && viewMode === 'badge') {
+        const p = personas.find(x => x.id === card.dataset.cardId);
+        if (p) openModal(p, false);
+      }
+    });
+
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentFilter = btn.dataset.filter;
+        document.querySelectorAll('.filter-btn').forEach(b => {
+          b.classList.remove('bg-white', 'text-[#1F2329]', 'shadow-sm');
+          b.classList.add('text-[#6B7280]');
+        });
+        btn.classList.add('bg-white', 'text-[#1F2329]', 'shadow-sm');
+        btn.classList.remove('text-[#6B7280]');
+        renderGrid();
+      });
+    });
+
+    const viewBadgeBtn = document.getElementById('view-badge-btn');
+    const viewOrigBtn = document.getElementById('view-original-btn');
+    const viewHint = document.getElementById('view-hint');
+
+    viewBadgeBtn.addEventListener('click', () => {
+      viewMode = 'badge';
+      viewBadgeBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md bg-white text-[#D96B43] shadow-sm transition';
+      viewOrigBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md text-[#6B7280] hover:text-[#1F2329] transition';
+      viewHint.textContent = '点击「切换上岗」更换当前人格，点击工牌主体查看或编辑提示词';
+      renderGrid();
+    });
+
+    viewOrigBtn.addEventListener('click', () => {
+      viewMode = 'original';
+      viewOrigBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md bg-white text-[#D96B43] shadow-sm transition';
+      viewBadgeBtn.className = 'px-2.5 py-1 text-xs font-medium rounded-md text-[#6B7280] hover:text-[#1F2329] transition';
+      viewHint.textContent = '原版对比：信息层级扁平，描述单行截断且选中态重复';
+      renderGrid();
+    });
+
+    document.getElementById('new-persona-btn').addEventListener('click', () => openModal(null));
+    document.getElementById('modal-close-btn').addEventListener('click', closeModal);
+    document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+    modalBackdrop.addEventListener('click', (e) => {
+      if (e.target === modalBackdrop) closeModal();
+    });
+
+    document.getElementById('input-temp').addEventListener('input', (e) => {
+      document.getElementById('temp-val-label').textContent = e.target.value;
+    });
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = document.getElementById('input-name').value.trim();
+      const role = (document.getElementById('input-role').value.trim() || 'CUSTOM').toUpperCase();
+      const icon = document.getElementById('input-icon').value;
+      const desc = document.getElementById('input-desc').value.trim();
+      const prompt = document.getElementById('input-prompt').value.trim();
+      const temp = parseFloat(document.getElementById('input-temp').value);
+      const max = document.getElementById('input-max').value;
+
+      if (!name || !desc) return;
+
+      const existing = editingId ? personas.find(p => p.id === editingId) : null;
+      if (existing && !existing.builtin) {
+        existing.name = name;
+        existing.role = role;
+        existing.icon = icon;
+        existing.desc = desc;
+        existing.prompt = prompt;
+        existing.temp = temp;
+        existing.max = max;
+        showToast(`已更新工牌「${name}」`);
+      } else {
+        const newId = 'p' + Date.now();
+        const code = `KIKO-${String(personas.length + 1).padStart(2, '0')}`;
+        personas.push({
+          id: newId,
+          code,
+          role,
+          name,
+          icon,
+          desc,
+          prompt,
+          temp,
+          max,
+          builtin: false
+        });
+        showToast(`已签发自定义工牌「${name}」`);
+      }
+      closeModal();
+      renderGrid();
+    });
+
+    document.getElementById('modal-delete-btn').addEventListener('click', () => {
+      if (!editingId) return;
+      const target = personas.find(p => p.id === editingId);
+      personas = personas.filter(p => p.id !== editingId);
+      if (activeId === editingId && personas.length > 0) {
+        activeId = personas[0].id;
+      }
+      closeModal();
+      renderGrid();
+      if (target) showToast(`已注销工牌「${target.name}」`);
+    });
+
+    document.querySelectorAll('[data-toast]').forEach(el => {
+      el.addEventListener('click', () => showToast(el.dataset.toast));
+    });
+
+    renderGrid();
+  </script>
+</body>
+</html>
