@@ -171,7 +171,8 @@ interface DeckCard {
 
 /** 来源标：高级优先于预置/自定义，因为它决定了这张卡能不能用 */
 function resolveSource(cmd: QuickCommand): { label: string; cls: string } {
-  if (cmd.isPremium) return { label: '高级', cls: 'premium' };
+  // 免费形态不存在付费分层：不渲染「高级」标，避免把商业分层暴露给用户
+  if (cmd.isPremium && !userStore.isFreeMode) return { label: '高级', cls: 'premium' };
   if (cmd.isBuiltin) return { label: '预置', cls: '' };
   return { label: '自定义', cls: 'custom' };
 }

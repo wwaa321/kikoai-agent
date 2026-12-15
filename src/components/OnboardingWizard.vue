@@ -240,6 +240,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, reactive, watch } from 'vue';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
+// 授权形态：只用于决定兜底文案是否提及「激活」，免费形态下不出现付费话术
+import { useUserStore } from '../store/user';
 
 /** 流程步骤定义（进度圆点与标题均由此驱动） */
 type WizardStep = 'welcome' | 'provider' | 'vault' | 'workspace' | 'toolbox' | 'finish';
@@ -287,6 +289,8 @@ const workspaceForm = reactive({ path: '' });
 
 // ---- 工具箱步骤（精选推荐工具）----
 const toolboxStore = useToolboxStore();
+// 授权形态（免费形态下无激活概念）
+const userStore = useUserStore();
 /** 精选推荐工具 ID：长期记忆（零配置即用）+ 浏览器 / AI 应用工厂（产品代表性体验，试用期可用） */
 const RECOMMENDED_TOOL_IDS = ['memory', 'browser', 'aaa-runtime'];
 
@@ -309,8 +313,16 @@ function isToolPicked(toolId: string): boolean {
 async function handleToggleTool(toolId: string, checked: boolean) {
   const result = await toolboxStore.toggleTool(toolId, checked);
   if (!result.success) {
-    // 兜底：试用期结束后 premium 工具不可启用（正常首启场景 isPremium=true 不会走到这里）
-    error.value = checked ? '该工具需要激活后才能启用，可稍后在 设置 → 工具箱 中处理' : '';
+    // 兜底：启用失败分两种形态给文案——
+    // 免费形态不存在激活概念，避免用「需要激活」误导（也避免暴露付费分层）；
+    // 商业形态才提示需要激活。
+    if (checked) {
+      error.value = userStore.isFreeMode
+        ? '该工具暂时无法启用，请稍后在 设置 → 工具箱 中处理'
+        : '该工具需要激活后才能启用，可稍后在 设置 → 工具箱 中处理';
+    } else {
+      error.value = '';
+    }
   }
 }
 
