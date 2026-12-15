@@ -6,7 +6,6 @@
  */
 
 import { defineStore } from 'pinia';
-import { useUserStore } from '../store/user';
 import type { QuickCommand, CommandId, CommandSuggestion } from './types';
 import { renderPrompt } from './prompt-renderer';
 import { fillSystemVariables, parseVariablesFromInput } from './variable-parser';
@@ -25,14 +24,9 @@ export const useQuickCommandStore = defineStore('quickCommands', {
       return Array.from(state.commands.values()).sort((a, b) => a.order - b.order);
     },
 
-    /** 获取已启用的指令列表（同时受许可证控制） */
+    /** 获取已启用的指令列表 */
     enabledCommands(): QuickCommand[] {
-      const userStore = useUserStore();
-      return this.allCommands.filter(cmd => {
-        if (!cmd.enabled) return false;
-        if (cmd.isPremium && !userStore.isPremium) return false;
-        return true;
-      });
+      return this.allCommands.filter(cmd => cmd.enabled);
     },
 
     /** 获取 / 唤起的建议列表 */
@@ -161,14 +155,6 @@ export const useQuickCommandStore = defineStore('quickCommands', {
       if (!cmd) return;
 
       const newState = enabled ?? !cmd.enabled;
-
-      // 许可证检查
-      if (newState && cmd.isPremium) {
-        const userStore = useUserStore();
-        if (!userStore.isPremium) {
-          return { success: false, reason: 'premium_required' };
-        }
-      }
 
       // 更新状态
       const updated: QuickCommand = {

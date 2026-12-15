@@ -15,15 +15,11 @@
  */
 import { ref, computed, onMounted, nextTick } from 'vue';
 import { useQuickCommandStore } from '../../quick-commands/QuickCommandStore';
-import { useUserStore } from '../../store/user';
 import type { QuickCommand, CommandVariable } from '../../quick-commands/types';
 import { isSystemVariable, SYSTEM_VARIABLES } from '../../quick-commands/types';
-import ActivationModal from '../../components/ActivationModal.vue';
 import { useModalA11y } from '../../composables/useModalA11y';
 
 const quickCommandStore = useQuickCommandStore();
-const userStore = useUserStore();
-const showActivationModal = ref(false);
 
 // 搜索
 const searchQuery = ref('');
@@ -169,10 +165,8 @@ interface DeckCard {
   descSegments: { text: string; hit: boolean }[];
 }
 
-/** 来源标：高级优先于预置/自定义，因为它决定了这张卡能不能用 */
+/** 来源标：开源版无授权分层，只区分预置 / 自定义 */
 function resolveSource(cmd: QuickCommand): { label: string; cls: string } {
-  // 免费形态不存在付费分层：不渲染「高级」标，避免把商业分层暴露给用户
-  if (cmd.isPremium && !userStore.isFreeMode) return { label: '高级', cls: 'premium' };
   if (cmd.isBuiltin) return { label: '预置', cls: '' };
   return { label: '自定义', cls: 'custom' };
 }
@@ -271,10 +265,6 @@ function resetForm() {
 
 /** 打开创建指令编辑器 */
 function openCreateEditor() {
-  if (!userStore.isPremium) {
-    showActivationModal.value = true;
-    return;
-  }
   resetForm();
   isCreating.value = true;
   editingCommand.value = null;
@@ -374,10 +364,6 @@ async function deleteCommand(command: QuickCommand) {
 
 /** 切换启用状态 */
 async function toggleEnabled(command: QuickCommand) {
-  if (command.isPremium && !userStore.isPremium) {
-    showActivationModal.value = true;
-    return;
-  }
   await quickCommandStore.toggleCommand(command.id);
 }
 
@@ -544,18 +530,14 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- 卡脚：时间 / 锁定说明 + 开关 + 编辑删除 -->
+            <!-- 卡脚：时间 + 开关 + 编辑删除 -->
             <div class="cmd-foot">
-              <span v-if="card.cmd.isPremium && !userStore.isPremium" class="lock-hint">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-                需激活后使用
-              </span>
-              <span v-else class="foot-date">更新 {{ card.dateLabel }}</span>
+              <span class="foot-date">更新 {{ card.dateLabel }}</span>
 
               <span class="foot-right">
                 <span
                   class="switch"
-                  :class="{ on: card.cmd.enabled, locked: card.cmd.isPremium && !userStore.isPremium }"
+                  :class="{ on: card.cmd.enabled }"
                   role="switch"
                   :aria-checked="card.cmd.enabled"
                   :title="card.cmd.enabled ? '点击停用' : '点击启用'"
@@ -727,8 +709,6 @@ onMounted(() => {
         </div>
       </div>
     </Teleport>
-
-    <ActivationModal v-model="showActivationModal" />
 
     <!-- 删除确认弹窗 -->
     <Teleport to="body">
@@ -1141,12 +1121,6 @@ onMounted(() => {
   border-color: transparent;
 }
 
-.src-tag.premium {
-  border-color: var(--warn-border);
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-
 /* 卡身：名称 + 描述 + 参数 */
 .cmd-body {
   flex: 1;
@@ -1253,21 +1227,6 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   flex: none;
-}
-
-/* 高级未激活：卡脚换成锁定说明 */
-.lock-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--warn);
-  white-space: nowrap;
-}
-
-/* 锁定开关：可点（点了弹激活），但视觉上明确不可用 */
-.switch.locked {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 /* ========== 空态 ========== */

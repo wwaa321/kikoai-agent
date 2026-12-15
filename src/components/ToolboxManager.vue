@@ -1,14 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
-import { useUserStore } from '../store/user';
 import { resolveIcon } from '../toolbox/icon-resolver';
 import type { ToolDefinition } from '../toolbox/types';
-import ActivationModal from './ActivationModal.vue';
 
 const toolboxStore = useToolboxStore();
-const userStore = useUserStore();
-const showActivationModal = ref(false);
 
 // ---- note-vault 待配置状态（软耦合标记）----
 // 拉取失败时 ready 兜底为 true（宁漏报勿误报）；组件随 v-if 切入重新挂载，数据必然新鲜
@@ -57,11 +53,6 @@ function isOn(tool: ToolDefinition): boolean {
   return toolboxStore.enabledMap.get(tool.id) ?? false;
 }
 
-/** 高级工具且当前未激活：开关禁用并给出提示文案 */
-function isLocked(tool: ToolDefinition): boolean {
-  return tool.isPremium && !userStore.isPremium;
-}
-
 /** 工具图标：侧边栏登记的 lucide 图标名 → 组件；无登记时由 resolveIcon 回退默认图标 */
 function toolIcon(tool: ToolDefinition) {
   return resolveIcon(tool.sidebar?.icon || '');
@@ -83,16 +74,8 @@ async function handleToggle(toolId: string) {
   const tool = toolboxStore.registry.get(toolId);
   if (!tool) return;
 
-  if (tool.isPremium && !userStore.isPremium) {
-    showActivationModal.value = true;
-    return;
-  }
-
   const currentState = toolboxStore.enabledMap.get(toolId) ?? false;
-  const result = await toolboxStore.toggleTool(toolId, !currentState);
-  if (!result.success && result.reason === 'premium_required') {
-    showActivationModal.value = true;
-  }
+  await toolboxStore.toggleTool(toolId, !currentState);
 }
 </script>
 
@@ -122,7 +105,7 @@ async function handleToggle(toolId: string) {
           v-for="tool in tools"
           :key="tool.id"
           class="tool-card"
-          :class="{ enabled: isOn(tool), locked: isLocked(tool) }"
+          :class="{ enabled: isOn(tool) }"
         >
           <!-- 主体：图标牌 + 名称/徽章 + mono 元信息 + 描述 -->
           <div class="tool-body">
@@ -133,8 +116,6 @@ async function handleToggle(toolId: string) {
               <div class="tool-id-text">
                 <div class="tool-name-row">
                   <h4 class="tool-name" :title="tool.name">{{ tool.name }}</h4>
-                  <!-- 免费模式：不展示高级徽章，对外表现为全功能免费 -->
-                  <span v-if="tool.isPremium && !userStore.isFreeMode" class="premium-badge">高级</span>
                   <!-- 待配置小标：已启用但仓库目录未配置的软提醒 -->
                   <span
                     v-if="shouldShowSetupBadge(tool.id)"
@@ -153,13 +134,12 @@ async function handleToggle(toolId: string) {
           <!-- 页脚：打孔撕线 + 状态提示 + 开关 -->
           <div class="tool-foot perf-divider">
             <span class="tool-foot-hint">
-              {{ isLocked(tool) ? '需激活高级版后可用' : (isOn(tool) ? '已显示在侧边栏' : '启用后出现在侧边栏') }}
+              {{ isOn(tool) ? '已显示在侧边栏' : '启用后出现在侧边栏' }}
             </span>
-            <label class="switch" :class="{ disabled: isLocked(tool) }">
+            <label class="switch">
               <input
                 type="checkbox"
                 :checked="isOn(tool)"
-                :disabled="isLocked(tool)"
                 @change="handleToggle(tool.id)"
               />
               <span class="slider"></span>
@@ -175,8 +155,6 @@ async function handleToggle(toolId: string) {
       <span class="title">暂无可用工具</span>
       <span class="hint">启用扩展工具后，它们会出现在侧边栏</span>
     </div>
-
-    <ActivationModal v-model="showActivationModal" />
   </div>
 </template>
 
@@ -294,11 +272,6 @@ async function handleToggle(toolId: string) {
   --perf-ring: rgba(var(--accent-rgb), 0.7);
 }
 
-/* 高级未激活：整体压一档，明确"不可操作" */
-.tool-card.locked {
-  background: var(--panel-2);
-}
-
 .tool-body {
   flex: 1;
   padding: 12px;
@@ -385,19 +358,6 @@ async function handleToggle(toolId: string) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* 徽章：紧凑档，避免和名称抢宽度 */
-.premium-badge {
-  flex: none;
-  padding: 1px 5px;
-  border: 1px solid var(--warn-border);
-  border-radius: 4px;
-  background: var(--warn-bg);
-  color: var(--warn);
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 /* 待配置小标：中性弱提醒（非警告非错误），圆点沿用项目 6px 状态点语言 */

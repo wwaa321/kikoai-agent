@@ -1,10 +1,5 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue';
-import { useUserStore } from '../store/user';
-import ActivationModal from './ActivationModal.vue';
-
-const userStore = useUserStore();
-const showActivationModal = ref(false);
 
 // 类型定义
 interface KBNote {
@@ -490,17 +485,6 @@ onUnmounted(() => {
 
 <template>
   <div class="knowledge-view">
-    <!-- 高级功能锁定：遮罩 + 一张解锁话术卡（保持原有付费门槛） -->
-    <div v-if="!userStore.isPremium" class="premium-lock-overlay">
-      <div class="lock-card">
-        <span class="lock-mark">Premium Only</span>
-        <h3>知识库属于高级功能</h3>
-        <p>编目后的卡片会进入本地检索索引，供 Agent 在对话中引用你的笔记。解锁后即可建立索引。</p>
-        <button class="btn-primary" @click="showActivationModal = true">立即解锁</button>
-      </div>
-    </div>
-    <ActivationModal v-model="showActivationModal" />
-
     <div class="kb-container">
       <!-- 页头：字标 + 标题 + 台账 + 编目覆盖量规 -->
       <header class="kb-head">
@@ -891,64 +875,6 @@ onUnmounted(() => {
   /* 顶部让位给 TitleBar（38px，与 HistoryView / MemoryView 惯例一致）；
      底部留 20px：卡盒是一张有描边的卡，贴着窗口底边会读成「被裁掉」 */
   padding: 38px 0 20px;
-}
-
-/* ============ 付费锁定 ============ */
-.premium-lock-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(28, 27, 24, .5);
-  z-index: var(--z-modal);
-}
-
-:root[data-theme='dark'] .premium-lock-overlay {
-  background: rgba(0, 0, 0, .62);
-}
-
-.lock-card {
-  width: 360px;
-  padding: 32px 28px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--panel);
-  box-shadow: var(--shadow-modal);
-  text-align: center;
-}
-
-/* 封条：虚线标签，暗示「未拆封」而不是普通徽章 */
-.lock-mark {
-  display: inline-block;
-  margin-bottom: 14px;
-  padding: 3px 8px;
-  border: 1px dashed var(--border);
-  border-radius: 4px;
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-
-.lock-card h3 {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-
-.lock-card p {
-  margin-bottom: 18px;
-  font-size: var(--fs-base);
-  line-height: 1.7;
-  color: var(--text-2);
-}
-
-.lock-card .btn-primary {
-  height: 32px;
-  padding: 0 16px;
-  margin: 0;
 }
 
 /* ============ 页面骨架 ============ */

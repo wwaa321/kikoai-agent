@@ -1,28 +1,22 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, type Component } from 'vue';
-import { useUserStore } from '../store/user';
 import { useExpressionStore, EXPRESSIONS, CUSTOM_EXPRESSION_ID, type SystemState, type EmotionState } from '../store/expression';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
 import { useHeartbeatStore } from '../tools/heartbeat/HeartbeatStore';
 import { resolveIcon } from '../toolbox/icon-resolver';
-import ActivationModal from './ActivationModal.vue';
 import {
   MessageSquare,
   History,
   BookOpen,
   Settings,
-  User,
-  Crown,
   Moon,
   MoreHorizontal,
   LayoutDashboard
 } from 'lucide-vue-next';
 
-const userStore = useUserStore();
 const expressionStore = useExpressionStore();
 const toolboxStore = useToolboxStore();
 const heartbeatStore = useHeartbeatStore();
-const showActivationModal = ref(false);
 
 const props = withDefaults(defineProps<{
   expanded?: boolean;
@@ -80,15 +74,6 @@ const footItems = computed<MenuItem[]>(() => {
     { id: 'dashboard', icon: LayoutDashboard, label: '仪表盘' },
     { id: 'settings', icon: Settings, label: '设置' },
   ];
-
-  // 免费模式：产品不再暴露付费身份与激活入口，直接隐藏用户项
-  if (!userStore.isFreeMode) {
-    items.push({
-      id: 'user',
-      icon: userStore.isPremium ? Crown : User,
-      label: userStore.isPremium ? 'Premium' : 'Activate',
-    });
-  }
 
   return items;
 });
@@ -324,8 +309,6 @@ onMounted(async () => {
     console.warn('[Sidebar] 读取主题偏好失败，按默认亮色处理:', err);
   }
   
-  await userStore.checkStatus();
-
   // 心跳指示器数据源：主动拉取初始快照（推送监听已在 App 层常驻注册，
   // 此处补冷启动快照即可，store 内部已做异常捕获，失败仅指示器保持熄灭）
   await heartbeatStore.loadState();
@@ -396,8 +379,7 @@ onUnmounted(() => {
         :key="item.id"
         class="rail-icon"
         :class="{
-          active: activeItem === item.id,
-          'is-premium': item.id === 'user' && userStore.isPremium
+          active: activeItem === item.id
         }"
         @click="selectItem(item.id)"
         :title="item.label"
@@ -484,8 +466,7 @@ onUnmounted(() => {
         :key="item.id"
         class="rail-icon"
         :class="{
-          active: activeItem === item.id,
-          'is-premium': item.id === 'user' && userStore.isPremium
+          active: activeItem === item.id
         }"
         @click="selectItem(item.id)"
         :title="item.label"
@@ -506,8 +487,6 @@ onUnmounted(() => {
         <span class="switch switch-sm" aria-hidden="true"></span>
       </div>
     </div>
-
-    <ActivationModal v-model="showActivationModal" />
   </aside>
 </template>
 
@@ -819,12 +798,6 @@ onUnmounted(() => {
   background: var(--accent);
 }
 
-.rail-icon.is-premium .icon-svg {
-  color: var(--accent);
-  filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.35));
-}
-
-/* 选中态文字字重提升（规范：选中 = 字重 500） */
 .left-rail.expanded .rail-icon.active .icon-label {
   font-weight: 500;
 }

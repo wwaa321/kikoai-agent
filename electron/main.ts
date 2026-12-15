@@ -20,7 +20,6 @@ import { registerMemoHandlers } from './extension-tools/memo-handlers';
 import { registerTodoHandlers } from './extension-tools/todo-handlers';
 import { registerSchedulerHandlers } from './extension-tools/scheduler-service';
 import { registerCommunicationHandlers } from './extension-tools/communication-service';
-import { registerLicenseHandlers } from './license-handler';
 import { BrowserWindowManager } from './browser/browser-window-manager';
 import { registerBrowserHandlers } from './extension-tools/browser-handlers';
 import { createBrowserAgentTools } from './extension-tools/browser-agent-tools';
@@ -404,7 +403,6 @@ app.whenReady().then(async () => {
   registerSchedulerHandlers(db);
   registerCommunicationHandlers(db);
   registerRemoteSessionHandlers(db);
-  registerLicenseHandlers(db);
   registerVisionHandlers(db);
 
   // 注册浏览器模块

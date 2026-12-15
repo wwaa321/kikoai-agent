@@ -5,7 +5,6 @@ import DashboardView from './components/DashboardView.vue';
 import Settings from './components/Settings.vue';
 import HistoryView from './components/HistoryView.vue';
 import MemoryView from './components/MemoryView.vue';
-import UserView from './components/UserView.vue';
 import KnowledgeView from './components/KnowledgeView.vue';
 import TitleBar from './components/TitleBar.vue';
 import OnboardingWizard from './components/OnboardingWizard.vue';
@@ -67,7 +66,7 @@ function readStartupPage(): string {
 const sidebarExpanded = ref(true);
 
 // 核心页面 ID 列表（用于 placeholder 条件判断）
-const corePageIds = ['dashboard', 'chat', 'history', 'memory', 'knowledge', 'settings', 'user'];
+const corePageIds = ['dashboard', 'chat', 'history', 'memory', 'knowledge', 'settings'];
 
 const pendingNotePath = ref<string | null>(null);
 
@@ -178,7 +177,6 @@ onMounted(async () => {
       <MemoryView v-if="activePage === 'memory'" />
       <KnowledgeView v-if="activePage === 'knowledge'" />
       <Settings v-if="activePage === 'settings'" />
-      <UserView v-if="activePage === 'user'" />
       <!-- 扩展工具组件：v-if 确保切换页面时重新挂载刷新数据 -->
       <component
         v-if="activePage === 'memo'"

@@ -385,13 +385,6 @@ declare global {
         onEvent: (callback: (data: any) => void) => void;
         removeEventListener: () => void;
       };
-      license: {
-        /** 当前商业形态：'free' 全功能免费 / 'paid' 试用+激活码 */
-        mode: 'free' | 'paid';
-        check: () => Promise<{ status: 'trial' | 'active' | 'expired'; daysRemaining: number; isPremium: boolean }>;
-        activate: (code: string) => Promise<{ success: boolean; message: string }>;
-        getStatus: () => Promise<{ isActivated: boolean; activatedAt?: string; deviceId?: string }>;
-      };
       memory: {
         search: (args: { query: string; category?: string; includeArchive?: boolean; limit?: number }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
         write: (args: { category: string; content: string; priority?: number; tags?: string[]; sourceConversationId?: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;

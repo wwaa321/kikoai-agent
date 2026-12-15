@@ -7,12 +7,10 @@ import MarkdownIt from 'markdown-it';
 // 未注册语言在 highlight 回调中自动回退为转义纯文本输出，不影响渲染
 import hljs from 'highlight.js/lib/common';
 import 'highlight.js/styles/github-dark.css';
-import { useUserStore } from '../store/user';
 import { useToolboxStore } from '../toolbox/ToolboxStore';
 import { useQuickCommandStore } from '../quick-commands/QuickCommandStore';
 import type { QuickCommand, CommandFormState } from '../quick-commands/types';
 import { isSystemVariable } from '../quick-commands/types';
-import ActivationModal from './ActivationModal.vue';
 
 // HITL (Human-in-the-Loop) 类型定义（与主进程 hitl-types.ts 保持一致）
 const HITLType = {
@@ -54,9 +52,7 @@ const props = defineProps<{
   sessionId: string | null
 }>();
 
-const userStore = useUserStore();
 const quickCommandStore = useQuickCommandStore();
-const showActivationModal = ref(false);
 
 const emit = defineEmits<{
   (e: 'session-created', id: string): void
@@ -2606,11 +2602,6 @@ async function sendMessage() {
 
   // 快捷指令处理：匹配 /trigger 格式
   if (content.startsWith('/')) {
-    if (!userStore.isPremium) {
-      showActivationModal.value = true;
-      return;
-    }
-
     const matchedCommand = quickCommandStore.matchCommand(content);
     if (matchedCommand) {
       await executeQuickCommand(matchedCommand, content);
@@ -3910,8 +3901,6 @@ function toggleAgentSteps(msg: Message) {
     <div v-if="showToast" class="toast" :class="toastType">
       {{ toastMessage }}
     </div>
-
-    <ActivationModal v-model="showActivationModal" />
   </div>
 </template>
 

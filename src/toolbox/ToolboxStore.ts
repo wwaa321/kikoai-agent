@@ -1,5 +1,4 @@
 import { defineStore } from 'pinia';
-import { useUserStore } from '../store/user';
 import type { ToolDefinition, ToolId, ToolState, SidebarEntry, AgentFunctionDef } from './types';
 
 export const useToolboxStore = defineStore('toolbox', {
@@ -15,10 +14,8 @@ export const useToolboxStore = defineStore('toolbox', {
     },
 
     enabledTools(): ToolDefinition[] {
-      const userStore = useUserStore();
       return this.allTools.filter(tool => {
         if (!this.enabledMap.get(tool.id)) return false;
-        if (tool.isPremium && !userStore.isPremium) return false;
         return true;
       });
     },
@@ -36,11 +33,11 @@ export const useToolboxStore = defineStore('toolbox', {
     },
 
     toolStates(): ToolState[] {
-      const userStore = useUserStore();
       return this.allTools.map(tool => ({
         id: tool.id,
         enabled: this.enabledMap.get(tool.id) ?? false,
-        available: !(tool.isPremium && !userStore.isPremium),
+        // 开源版无授权概念：所有已注册工具均可用（isPremium 仅作能力分级元数据）
+        available: true,
       }));
     },
   },
@@ -81,13 +78,6 @@ export const useToolboxStore = defineStore('toolbox', {
       if (!tool) return { success: false, reason: 'not_found' };
 
       const newState = enabled ?? !this.enabledMap.get(id);
-
-      if (newState && tool.isPremium) {
-        const userStore = useUserStore();
-        if (!userStore.isPremium) {
-          return { success: false, reason: 'premium_required' };
-        }
-      }
 
       try {
         if (newState && tool.onEnable) {
@@ -132,14 +122,6 @@ export const useToolboxStore = defineStore('toolbox', {
         if (handler) return handler;
       }
       return null;
-    },
-
-    async disablePremiumTools() {
-      for (const tool of this.allTools) {
-        if (tool.isPremium && this.enabledMap.get(tool.id)) {
-          await this.toggleTool(tool.id, false);
-        }
-      }
     },
   },
 });
