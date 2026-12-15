@@ -1,42 +1,25 @@
-import { ipcMain, net } from 'electron';
+import { ipcMain } from 'electron';
 import { machineIdSync } from 'node-machine-id';
 import sqlite3 from 'sqlite3';
 import { IS_FREE_MODE, LICENSE_MODE } from './license-config';
-
-// 激活服务器地址
-const ACTIVATION_SERVER = 'http://REDACTED-HOST/api/v1/activate';
-
-// 试用期天数
-const TRIAL_DAYS = 30;
-
-// HTTP 状态码到用户友好提示的映射
-const ERROR_MESSAGES: Record<number, string> = {
-  400: '激活码格式不正确，请检查后重试',
-  404: '无效的激活码，请确认后重新输入',
-  403: '该激活码已在其他设备上使用，请联系客服',
-  410: '该激活码已作废，请联系客服',
-  500: '服务器暂时不可用，请稍后重试',
-};
+import { createActivationProvider } from './license/provider';
 
 /**
- * 获取设备指纹
- * 优先使用 node-machine-id 获取操作系统级机器码
- * 失败时从数据库读取或生成一个持久化的降级 ID
+ * 授权模块（主进程）
+ *
+ * 脱敏约定（开源版本）：
+ * - 本文件不出现任何激活服务器地址、后台路径与运营话术；
+ * - 远程验证一律交给 license/provider.ts 的 Provider，端点由运行时配置注入；
+ * - 未注入端点时产品按完全免费运行，激活通道关闭。
  */
-function getDeviceId(db: sqlite3.Database): string {
-  try {
-    return machineIdSync();
-  } catch (error) {
-    console.error('Failed to get machine ID, using fallback:', error);
-    // 尝试从数据库读取之前保存的降级 ID
-    const row = db.prepare('SELECT value FROM app_settings WHERE key = ?');
-    // 同步方式不可用，返回临时降级 ID
-    return `FALLBACK-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
-  }
-}
+
+// 试用期天数（仅商业形态生效）
+const TRIAL_DAYS = 30;
 
 /**
  * 异步获取设备指纹（带持久化降级策略）
+ * 优先使用 node-machine-id 获取操作系统级机器码；
+ * 取不到时生成一次性降级 ID 并落库，保证同一台设备后续仍可复用同一标识。
  */
 async function getDeviceIdAsync(db: sqlite3.Database): Promise<string> {
   try {
@@ -53,18 +36,6 @@ async function getDeviceIdAsync(db: sqlite3.Database): Promise<string> {
     await dbRun(db, "INSERT INTO app_settings (key, value) VALUES ('fallback_device_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [fallbackId]);
     return fallbackId;
   }
-}
-
-/**
- * 封装 db.all 为 Promise
- */
-function dbAll(db: sqlite3.Database, sql: string, params: any[] = []): Promise<any[]> {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (err, rows) => {
-      if (err) reject(err);
-      else resolve(rows || []);
-    });
-  });
 }
 
 /**
@@ -92,31 +63,6 @@ function dbRun(db: sqlite3.Database, sql: string, params: any[] = []): Promise<s
 }
 
 /**
- * 调用远程激活服务器验证激活码
- */
-async function verifyActivationCode(code: string, deviceId: string): Promise<{ success: boolean; message: string }> {
-  try {
-    const response = await net.fetch(ACTIVATION_SERVER, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, device_id: deviceId }),
-    });
-
-    // 激活成功
-    if (response.status === 200) {
-      return { success: true, message: '激活成功！感谢您的支持。' };
-    }
-
-    // 根据状态码映射用户友好提示
-    const errorMessage = ERROR_MESSAGES[response.status] || '激活失败，请稍后重试';
-    return { success: false, message: errorMessage };
-  } catch (error: any) {
-    console.error('Activation server request failed:', error);
-    return { success: false, message: `网络连接失败: ${error.message || '请检查网络设置'}` };
-  }
-}
-
-/**
  * 注册所有 license 相关的 IPC 处理器
  */
 export function registerLicenseHandlers(db: sqlite3.Database): void {
@@ -129,6 +75,10 @@ export function registerLicenseHandlers(db: sqlite3.Database): void {
   ipcMain.on('license:get-mode', (event) => {
     event.returnValue = LICENSE_MODE;
   });
+
+  // 启动自检：只打印形态与通道是否就绪，不输出端点地址，避免日志泄露
+  const startupProvider = createActivationProvider();
+  console.log(`[License] 形态=${LICENSE_MODE}，激活通道=${startupProvider.kind === 'remote' ? '已配置' : '未配置'}`);
 
   // 初始化 license 表
   db.run(`CREATE TABLE IF NOT EXISTS license (
@@ -219,7 +169,7 @@ export function registerLicenseHandlers(db: sqlite3.Database): void {
    */
   ipcMain.handle('license:activate', async (_event, code: string) => {
     // 免费模式：关闭激活通道，不发起远程验证。
-    // 原验证逻辑完整保留，恢复付费时只需关闭该分支。
+    // 原验证逻辑完整保留在 Provider 中，恢复商业形态时只需注入激活端点。
     if (IS_FREE_MODE) {
       return { success: false, message: '当前版本已全部免费，无需激活' };
     }
@@ -241,8 +191,13 @@ export function registerLicenseHandlers(db: sqlite3.Database): void {
       // 3. 获取设备指纹
       const deviceId = await getDeviceIdAsync(db);
 
-      // 4. 远程验证
-      const result = await verifyActivationCode(trimmedCode, deviceId);
+      // 4. 远程验证：端点未注入时视为配置缺失，明确报错而不是静默放行
+      const provider = createActivationProvider();
+      if (provider.kind !== 'remote') {
+        return { success: false, message: '激活服务未配置，请使用官方发行版本' };
+      }
+
+      const result = await provider.verify(trimmedCode, deviceId);
       if (!result.success) return result;
 
       // 5. 写入本地凭证
