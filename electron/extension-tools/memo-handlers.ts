@@ -2,6 +2,7 @@ import { ipcMain, BrowserWindow, Notification, app } from 'electron';
 import type sqlite3 from 'sqlite3';
 import { randomUUID } from 'crypto';
 import path from 'path';
+import { focusOrCreateMainWindow } from '../window-activation';
 
 let reminderInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -94,34 +95,49 @@ function startReminderChecker(db: sqlite3.Database) {
         }
         if (!rows || rows.length === 0) return;
 
-        const win = BrowserWindow.getAllWindows()[0];
-        if (!win || win.isDestroyed()) return;
-
         for (const memo of rows) {
+          // 是否已成功触达用户：只有真正投递出去才标记已提醒，
+          // 否则（如 macOS 关窗且系统通知被系统设置关闭）留到下一轮重试，避免静默丢提醒
+          let delivered = false;
+
           if (Notification.isSupported()) {
-            const iconPath = app.isPackaged
-              ? path.join(process.resourcesPath, 'icon.ico')
-              : path.join(__dirname, '../../build/icon.ico');
-            const notification = new Notification({
-              title: '备忘录提醒',
-              body: `${memo.title}: ${memo.content || ''}`,
-              icon: iconPath,
-            });
-            notification.show();
-            notification.on('click', () => {
-              const w = BrowserWindow.getAllWindows()[0];
-              if (w && !w.isDestroyed()) {
-                w.show();
-                w.focus();
-              }
-            });
-          } else {
-            win.webContents.send('memo:remind', {
-              id: memo.id,
-              title: memo.title,
-              content: memo.content,
-              remind_at: memo.remind_at,
-            });
+            try {
+              const iconPath = app.isPackaged
+                ? path.join(process.resourcesPath, 'icon.ico')
+                : path.join(__dirname, '../../build/icon.ico');
+              const notification = new Notification({
+                title: '备忘录提醒',
+                body: `${memo.title}: ${memo.content || ''}`,
+                icon: iconPath,
+              });
+              // 点击通知唤起主窗口：macOS 关窗不退出时窗口可能不存在，由唤醒器重建（P1-05）
+              notification.on('click', () => focusOrCreateMainWindow());
+              notification.show();
+              delivered = true;
+            } catch (notifyErr: any) {
+              // 通知被系统拒绝或参数异常时不阻断应用内兜底通道
+              console.error('[MemoReminder] Notification failed:', notifyErr?.message || notifyErr);
+            }
+          }
+
+          // 系统通知不可用或展示失败：退回应用内提醒（仅在窗口存在时可行）
+          if (!delivered) {
+            const win = BrowserWindow.getAllWindows()[0];
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('memo:remind', {
+                id: memo.id,
+                title: memo.title,
+                content: memo.content,
+                remind_at: memo.remind_at,
+              });
+              delivered = true;
+            }
+          }
+
+          // 两条通道都不可用：本轮不标记 is_notified，下一轮（30s 后）重试
+          if (!delivered) {
+            console.warn(`[MemoReminder] 备忘录「${memo.title}」暂无可用提醒通道，稍后重试`);
+            continue;
           }
 
           db.run(

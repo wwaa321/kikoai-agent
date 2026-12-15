@@ -13,7 +13,7 @@
  */
 
 import { app, BrowserWindow } from 'electron';
-import { exec } from 'child_process';
+import { exec, execFile, execFileSync } from 'child_process';
 import type sqlite3 from 'sqlite3';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -213,15 +213,170 @@ function resolveStdioCommand(command: string, args: string[]): { command: string
   return { command, args };
 }
 
-/** 杀整棵进程树（stdio 回收，防孤儿 R6）。进程已退出时静默容错。 */
+// ========== 非 Windows：登录 Shell 的 PATH 修复（P1-02） ==========
+
+/**
+ * 兜底路径：即使 Shell 探测失败，也覆盖 node/npx 的常见安装位置
+ * - Apple Silicon Homebrew：/opt/homebrew/bin
+ * - Intel Homebrew / 官方安装包：/usr/local/bin
+ */
+const POSIX_FALLBACK_PATHS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+
+/** PATH 修复只执行一次（成功/失败都缓存），避免每次连接都拉一个 Shell */
+let posixPathFixPromise: Promise<void> | null = null;
+
+/** 合并多段 PATH：按 ':' 拆分、去重、保序（Shell 优先 → 进程原值 → 兜底） */
+function mergePathSegments(...segments: string[]): string {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const segment of segments) {
+    for (const item of segment.split(':')) {
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      merged.push(trimmed);
+    }
+  }
+  return merged.join(':');
+}
+
+/**
+ * macOS/Linux：把登录 Shell 的 PATH 合并进 process.env（仅一次）
+ *
+ * 背景：从 Finder/Dock 启动的 Electron 继承 LaunchServices 的精简 PATH
+ * （/usr/bin:/bin:/usr/sbin:/sbin），nvm / Homebrew / volta 安装的 node、npx 全部不可见，
+ * 用户配置的 stdio 型 MCP 服务器会直接 ENOENT 失败。
+ *
+ * 实现：用 `-ilc` 让 Shell 先加载登录/交互配置（nvm、brew shellenv 通常写在这里）再输出 PATH；
+ * 用标记串定位输出，避免登录脚本的杂项输出污染结果。
+ * 失败或超时则保留原 PATH 并叠加兜底路径。Windows 直接返回，行为完全不变。
+ */
+function ensurePosixShellPath(): Promise<void> {
+  if (process.platform === 'win32') return Promise.resolve();
+  if (posixPathFixPromise) return posixPathFixPromise;
+
+  posixPathFixPromise = new Promise<void>((resolve) => {
+    const shell = process.env.SHELL || '/bin/zsh';
+    const marker = '__KIKO_SHELL_PATH__';
+    execFile(
+      shell,
+      ['-ilc', `printf '${marker}%s' "$PATH"`],
+      { timeout: 3000, encoding: 'utf8' },
+      (err, stdout) => {
+        const base = process.env.PATH || '';
+        const raw = typeof stdout === 'string' ? stdout : String(stdout || '');
+        // 只取标记之后、首个换行之前的内容（PATH 本身不含换行）
+        const markerIndex = raw.lastIndexOf(marker);
+        const fromShell =
+          markerIndex >= 0 ? raw.slice(markerIndex + marker.length).split('\n')[0].trim() : '';
+
+        // 合并后写回 process.env：SDK 的 getDefaultEnvironment() 会从 process.env.PATH 取值传给子进程
+        process.env.PATH = mergePathSegments(fromShell, base, POSIX_FALLBACK_PATHS.join(':'));
+
+        if (err) {
+          console.warn('[MCP] 读取登录 Shell 的 PATH 失败，使用兜底路径:', err?.message || err);
+        } else {
+          console.log(`[MCP] 已合并登录 Shell 的 PATH（${process.env.PATH.split(':').length} 项）`);
+        }
+        resolve();
+      }
+    );
+  });
+  return posixPathFixPromise;
+}
+
+/** 同步休眠：仅供「退出 / 断开连接」这类不允许 await 的同步回收路径使用 */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * 收集某进程的全部子孙 pid（POSIX）
+ * 用一次 `ps` 快照构建父子关系后 BFS，避免逐层 fork pgrep；失败时返回空数组。
+ */
+function collectDescendantPids(rootPid: number): number[] {
+  try {
+    const snapshot = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', timeout: 1500 });
+    const childrenOf = new Map<number, number[]>();
+    for (const line of snapshot.split('\n')) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 2) continue;
+      const pid = Number(parts[0]);
+      const ppid = Number(parts[1]);
+      if (!Number.isFinite(pid) || !Number.isFinite(ppid)) continue;
+      const siblings = childrenOf.get(ppid);
+      if (siblings) siblings.push(pid);
+      else childrenOf.set(ppid, [pid]);
+    }
+    const descendants: number[] = [];
+    const queue: number[] = [rootPid];
+    while (queue.length > 0) {
+      const current = queue.shift() as number;
+      for (const child of childrenOf.get(current) || []) {
+        descendants.push(child);
+        queue.push(child);
+      }
+    }
+    return descendants;
+  } catch (err: any) {
+    console.warn('[MCP] 收集子进程失败（忽略）:', err?.message || err);
+    return [];
+  }
+}
+
+/**
+ * 杀整棵进程树（stdio 回收，防孤儿 R6）。进程已退出时静默容错。
+ *
+ * - Windows：taskkill /T /F（cmd /c npx 场景下 cmd → node 的孙进程一并回收），行为与旧版一致
+ * - POSIX：SDK 采用非 detached spawn，拿不到独立进程组（kill(-pid) 会误伤主进程），
+ *   因此按 ps 快照收集子孙，先 SIGTERM（自底向上），短暂轮询后对残余补 SIGKILL
+ */
 function killProcessTree(pid: number | null): void {
   if (!pid) return;
-  try {
-    if (process.platform === 'win32') {
+
+  if (process.platform === 'win32') {
+    try {
       // /T 连同子孙进程一起终止（cmd /c npx 场景：cmd → node 的孙进程也会被回收）
       exec(`taskkill /PID ${pid} /T /F`);
-    } else {
-      process.kill(pid, 'SIGTERM');
+    } catch {
+      /* 目标进程已退出：无需处理 */
+    }
+    return;
+  }
+
+  try {
+    // 先叶子后父节点：父进程先退出会让子进程被 reparent，快照就不准了
+    const targets = [...collectDescendantPids(pid).reverse(), pid];
+    const isAlive = (target: number): boolean => {
+      try {
+        process.kill(target, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    for (const target of targets) {
+      try {
+        process.kill(target, 'SIGTERM');
+      } catch {
+        /* 该进程已退出 */
+      }
+    }
+
+    // 退出流程是同步的，不能 await：轮询等待进程退出（最多 120ms），全部退出则提前结束
+    for (let waited = 0; waited < 120 && targets.some(isAlive); waited += 20) {
+      sleepSync(20);
+    }
+
+    // 仍存活的补 SIGKILL（如 MCP 服务器忽略 SIGTERM）
+    for (const target of targets) {
+      if (!isAlive(target)) continue;
+      try {
+        process.kill(target, 'SIGKILL');
+      } catch {
+        /* 已在探活与补刀之间退出 */
+      }
     }
   } catch {
     /* 目标进程已退出：无需处理 */
@@ -470,6 +625,11 @@ async function doConnect(managed: ManagedServer, gen: number): Promise<McpTestRe
   if (!isCurrent()) return cancelledResult();
 
   await applyStatus(managed, { status: 'connecting', lastError: null }, gen);
+  if (!isCurrent()) return cancelledResult();
+
+  // 非 Windows：首次连接前合并登录 Shell 的 PATH（nvm / Homebrew 安装的 npx 才可见，P1-02）
+  // Windows 下 ensurePosixShellPath 直接 resolve，无任何额外开销
+  await ensurePosixShellPath();
   if (!isCurrent()) return cancelledResult();
 
   const client = new Client(getClientInfo(), { capabilities: {} });

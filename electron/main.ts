@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, screen, shell, Notification, protocol, net } from 'electron';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { initDB, getDB } from './db';
 import { initLLM } from './llm';
 import { initHistory } from './history';
@@ -43,6 +44,8 @@ import { agentEnhancementTools } from './extension-tools/agent-enhancement-tools
 import { registerRemoteSessionHandlers, stopRemoteSessionService } from './extension-tools/remote-session-service';
 import { initAAARuntime } from './aaa-runtime';
 import { initTaskWorkspace } from './task-workspace';
+// 主窗口唤醒器：供通知点击等「可能没有窗口」的场景复用（Mac 关窗不退出时必需）
+import { setMainWindowActivator } from './window-activation';
 // MCP 客户端模块（设计方案见 MCP客户端设计方案.md）：连接生命周期 + IPC handlers
 import { initMcpModule, shutdownAll as shutdownMcp } from './mcp/mcp-client-manager';
 import { registerMcpHandlers } from './mcp/mcp-handlers';
@@ -167,29 +170,51 @@ function createWindow() {
 }
 
 app.on('window-all-closed', () => {
+  // 主窗口引用置空：showOrCreateMainWindow / activate 依赖它判断是否需要重建窗口
   win = null;
-  stopHeartbeat();
-  // 远程会话服务随主窗口关闭停止（释放端口与连接）
-  stopRemoteSessionService();
+  // 心跳与远程会话不再随窗口关闭停止（P1-01）：
+  // macOS 关闭窗口后进程继续驻留，后台能力（心跳、定时任务、远程会话）应保持运行；
+  // 真正的停止统一放到 will-quit，Windows 关窗即退出的行为与旧版保持一致。
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
-// MCP 子进程回收：退出前同步下达 kill（taskkill /T /F 杀整棵进程树，防 stdio 孤儿进程 R6）
+// 退出前清理：停止后台服务 + 回收 MCP 子进程
+// （taskkill /T /F 杀整棵进程树，防 stdio 孤儿进程 R6）
 app.on('will-quit', () => {
+  stopHeartbeat();
+  // 远程会话服务释放端口与连接
+  stopRemoteSessionService();
   shutdownMcp();
 });
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-    // macOS 关闭窗口后点 Dock 图标会重建窗口：复用已有 BrowserWindowManager 并重新绑定窗口，
-    // 不能新建实例（构造函数会重复注册 ipcMain.handle，运行时报 "second handler" 错误）
-    if (win && browserManager) {
-      browserManager.attachWindow(win);
-    }
+/**
+ * 唤起主窗口：已存在则恢复/显示/聚焦，不存在则重建
+ *
+ * 使用场景：Dock 图标激活（activate）、系统通知点击（window-activation 模块）。
+ * 重建后复用已有 BrowserWindowManager 并重新绑定窗口——不能新建实例，
+ * 其构造函数会重复注册 ipcMain.handle，运行时会报 "second handler" 错误。
+ */
+function showOrCreateMainWindow(): void {
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    win.focus();
+    return;
   }
+  createWindow();
+  if (win && browserManager) {
+    browserManager.attachWindow(win);
+  }
+}
+
+// 注册窗口唤醒器：macOS 关闭窗口后进程仍驻留，通知点击需要能把主窗口重新拉起来（P1-05）
+setMainWindowActivator(showOrCreateMainWindow);
+
+app.on('activate', () => {
+  // 关闭窗口后点 Dock 图标：统一走唤醒器（有窗口则聚焦、无窗口则重建）
+  showOrCreateMainWindow();
 });
 
 /**
@@ -292,9 +317,10 @@ app.whenReady().then(async () => {
       // 解析为绝对路径并校验目录穿越
       const absPath = vaultResolveImagePath(relPath);
 
-      // 通过 net.fetch 读取本地文件（file:// 协议）
-      // net.fetch 返回标准 Response，可直接透传给渲染层
-      const fileUrl = 'file:///' + absPath.replace(/\\/g, '/');
+      // 通过 net.fetch 读取本地文件（file:// 协议），返回标准 Response 直接透传给渲染层
+      // 用 pathToFileURL 生成 URL（P1-03）：手拼 'file:///' 在 Windows 盘符路径下恰好三斜杠，
+      // 但 POSIX 绝对路径会拼成 file:////Users/...，且文件名中的 # ? 空格不会被转义
+      const fileUrl = pathToFileURL(absPath).toString();
       const response = await net.fetch(fileUrl);
       return response;
     } catch (err: any) {
@@ -340,7 +366,8 @@ app.whenReady().then(async () => {
       }
 
       // 通过 net.fetch 读取本地文件（file:// 协议）
-      const fileUrl = 'file:///' + absPath.replace(/\\/g, '/');
+      // 同样用 pathToFileURL 生成（P1-03），避免手拼产生多余斜杠、特殊字符未转义
+      const fileUrl = pathToFileURL(absPath).toString();
       const response = await net.fetch(fileUrl);
       return response;
     } catch (err: any) {

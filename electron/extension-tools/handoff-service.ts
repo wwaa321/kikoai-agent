@@ -16,6 +16,7 @@
 
 import { ipcMain, BrowserWindow, Notification, app } from 'electron';
 import type sqlite3 from 'sqlite3';
+import { focusOrCreateMainWindow } from '../window-activation';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import type { AgentTool } from '../agent-tools';
@@ -117,14 +118,9 @@ function sendSystemNotification(item: HandoffItem): void {
         icon: iconPath,
       });
       notification.show();
-      // 点击通知聚焦应用窗口（用户随后可在收件箱接续处理）
-      notification.on('click', () => {
-        const w = BrowserWindow.getAllWindows()[0];
-        if (w && !w.isDestroyed()) {
-          w.show();
-          w.focus();
-        }
-      });
+      // 点击通知唤起主窗口，用户随后可在收件箱接续处理；
+      // macOS 关窗不退出时窗口可能不存在，由唤醒器负责重建（P1-05）
+      notification.on('click', () => focusOrCreateMainWindow());
     }
   } catch (e) {
     console.error('[Handoff] Notification failed:', e);

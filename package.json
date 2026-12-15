@@ -1,6 +1,6 @@
 {
   "name": "kikoai-agent",
-  "version": "2.5.14",
+  "version": "2.5.15",
   "description": "KikoAI Agent - 面向个人知识管理与长期协作的智能体",
   "author": "MOAONO",
   "license": "Apache-2.0",
@@ -72,6 +72,9 @@
     "appId": "com.kikoai.agent",
     "productName": "KikoAI Agent",
     "npmRebuild": false,
+    "asarUnpack": [
+      "**/*.node"
+    ],
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
@@ -97,6 +100,26 @@
         }
       ],
       "icon": "build/icon.ico"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity"
     },
     "nsis": {
       "oneClick": false,

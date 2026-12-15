@@ -1,5 +1,6 @@
 import { ipcMain, BrowserWindow, Notification, app } from 'electron';
 import type sqlite3 from 'sqlite3';
+import { focusOrCreateMainWindow } from '../window-activation';
 import { randomUUID } from 'crypto';
 import OpenAI from 'openai';
 import path from 'path';
@@ -58,13 +59,8 @@ function sendNotification(title: string, message: string) {
         : path.join(__dirname, '../../build/icon.ico');
       const notification = new Notification({ title, body: message, icon: iconPath });
       notification.show();
-      notification.on('click', () => {
-        const w = BrowserWindow.getAllWindows()[0];
-        if (w && !w.isDestroyed()) {
-          w.show();
-          w.focus();
-        }
-      });
+      // 点击通知唤起主窗口：macOS 关窗不退出时窗口可能不存在，由唤醒器负责重建（P1-05）
+      notification.on('click', () => focusOrCreateMainWindow());
     }
   } catch (e) {
     console.error('[Scheduler] Notification failed:', e);

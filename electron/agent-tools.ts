@@ -9,6 +9,7 @@
 import sqlite3 from 'sqlite3';
 import { Notification, BrowserWindow, app } from 'electron';
 import path from 'path';
+import { focusOrCreateMainWindow } from './window-activation';
 import * as fs from 'fs';
 import { vaultService } from './vault-service';
 import { vaultSearchEngine } from './vault-search';
@@ -1335,14 +1336,8 @@ const sendNotificationTool: AgentTool = {
           : path.join(__dirname, '../build/icon.ico');
         const notification = new Notification({ title, body: message, icon: iconPath });
         notification.show();
-        /* 用户点击通知时，聚焦到应用主窗口 */
-        notification.on('click', () => {
-          const win = BrowserWindow.getAllWindows()[0];
-          if (win && !win.isDestroyed()) {
-            win.show();
-            win.focus();
-          }
-        });
+        /* 用户点击通知时唤起主窗口：macOS 关窗不退出时窗口可能不存在，由唤醒器重建（P1-05） */
+        notification.on('click', () => focusOrCreateMainWindow());
       } else {
         return '当前系统不支持通知功能';
       }
