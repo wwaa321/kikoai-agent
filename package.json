@@ -3,6 +3,7 @@
   "version": "2.5.14",
   "description": "KikoAI Agent - 面向个人知识管理与长期协作的智能体",
   "author": "MOAONO",
+  "license": "Apache-2.0",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
