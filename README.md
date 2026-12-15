@@ -34,4 +34,4 @@ Electron 29、Vue 3、TypeScript、Vite、Pinia、SQLite（sqlite3）、MCP SDK�
 
 本仓库为**完全免费版本**，不包含激活码、试用期或付费校验等商业化授权模块，
 所有已注册功能对全部用户开放。授权模块的移除说明见
-[docs/开源版与授权模块说明.md](docs/开源版与授权模块说明.md)。
+[OPEN-SOURCE-NOTICE.md](OPEN-SOURCE-NOTICE.md)。

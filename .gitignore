@@ -16,7 +16,22 @@ local_node
 # 私有资料：商业/授权相关文档（接口说明、Supabase 配置、付费恢复方案等），不入开源仓库
 _private/
 
-# 环境变量：激活服务器地址等私有端点只允许存在本地，仅提交 .env.example 模板
+# 环境变量：私有端点与凭据只允许存在本地
 .env
 .env.*
-!.env.example
+
+# 开源仓库不包含：设计文档、原型、营销站点、IDE 过程文档与 Windows 专用杂物
+docs/
+前端UI重构设计及参考/
+preview-tmp/
+website/
+.trae/
+*.tsbuildinfo
+rcedit.exe
+agent.py
+scripts/fix-exe-metadata.js
+
+# 根目录 md 默认视为内部设计文档，仅保留面向使用者的两份
+/*.md
+!/README.md
+!/OPEN-SOURCE-NOTICE.md
