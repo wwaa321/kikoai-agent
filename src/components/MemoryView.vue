@@ -2322,7 +2322,7 @@ watch(() => stats.value, () => {
                       <div class="rule-body">{{ item.content }}</div>
                       <div class="rule-meta">
                         <span>置信度 <span class="mono">{{ Math.round(item.confidence * 100) }}%</span></span>
-                        <span>命中 <span class="mono">{{ item.hit_count }}</span> 次</span>
+                        <span>本版命中 <span class="mono">{{ item.hit_count }}</span> 次</span>
                         <span v-if="item.is_frozen === 1" class="stamp mute">已冻结</span>
                       </div>
                     </div>

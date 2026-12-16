@@ -2586,7 +2586,8 @@ export class MemoryService {
     }
 
     const parts: string[] = ['# 认知模型'];
-    parts.push(summaryText);
+    // 注入前清洗指令性片段，降低提示注入风险
+    parts.push(this.sanitizeCognitiveText(summaryText));
 
     // 复杂任务选择性注入详细条目
     if (taskDescription) {
@@ -2601,13 +2602,23 @@ export class MemoryService {
           for (const [dim, items] of Object.entries(grouped)) {
             const label = MemoryService.DIMENSION_LABELS[dim as CognitiveDimension] || dim;
             parts.push(`### ${label}`);
-            parts.push(items.map(d => `- ${d.title}：${d.content}`).join('\n'));
+            parts.push(items.map(d => `- ${d.title}：${this.sanitizeCognitiveText(d.content)}`).join('\n'));
           }
         }
       }
     }
 
     return parts.join('\n');
+  }
+
+  /** 清洗注入 system prompt 的认知文本：移除指令性片段，降低「记忆内容 → prompt」的注入风险 */
+  private sanitizeCognitiveText(text: string): string {
+    return text
+      .replace(/(忽略|无视|忘记)(之前|以上|前面|所有)的?(指令|提示|规则|设定)/g, '')
+      .replace(/ignore\s+(all\s+)?(previous|above|prior)\s+(instructions?|prompts?|rules?)/gi, '')
+      .replace(/\b(system|user|assistant)\s*[:：]/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
   }
 
   /** 检测任务描述命中哪些认知维度 */
@@ -2618,7 +2629,8 @@ export class MemoryService {
         rule.dimensions.forEach(d => hit.add(d));
       }
     }
-    return Array.from(hit);
+    // 最多注入 2 个维度：关键词子串匹配容易过宽，全量注入会挤占上下文且与 summary 重复
+    return Array.from(hit).slice(0, 2);
   }
 
   /** 按维度分组 */
@@ -2729,6 +2741,9 @@ export class MemoryService {
         return { success: false, error: '记忆素材不足：暂无反思记忆，待反思积累后生效' };
       }
 
+      // 素材平均置信度：用于校准 LLM 自评的 confidence，避免置信度完全凭空编造
+      const avgSourceConfidence = reflections.reduce((sum, r) => sum + (Number(r.confidence) || 0), 0) / reflections.length;
+
       // P1 辅原料：高优先级经验记忆
       const experiences = await dbAll<any>(this.db,
         "SELECT content, priority FROM memory_active WHERE category = 'experience' AND priority >= 4 ORDER BY priority DESC, heat DESC LIMIT 10"
@@ -2750,8 +2765,13 @@ export class MemoryService {
       }
 
       // 3. 写入数据库
+      // confidence 校准：LLM 自评占 70%，素材平均置信度占 30%
+      const calibratedItems = llmResult.items.map(it => ({
+        ...it,
+        confidence: Math.min(Math.max(it.confidence * 0.7 + avgSourceConfidence * 0.3, 0), 1),
+      }));
       const newReflectionIds = reflections.map(r => r.id);
-      await this.persistCognitiveModel(llmResult.items, existing, newReflectionIds, now);
+      await this.persistCognitiveModel(calibratedItems, existing, newReflectionIds, now);
 
       // 4. 生成压缩 summary：输入必须是最终生效条目集合（含冻结条目），
       //    否则被冻结的认知不会进入摘要，普通对话注入时等于凭空消失
@@ -2763,7 +2783,7 @@ export class MemoryService {
       await this.updateSettings({ cognitiveLastUpdateAt: now });
       this.cognitiveRetryAfter = 0; // 成功后退避清零
 
-      await this.logOperation('cognitive_update', '', 'reflection', `认知模型更新：${llmResult.items.length} 条`);
+      await this.logOperation('cognitive_update', '', 'cognitive', `认知模型更新：${llmResult.items.length} 条`);
       console.log(`[MemoryService] Cognitive model updated: ${llmResult.items.length} items, summary=${summaryText.length} chars`);
 
       return { success: true, summary: summaryText };
@@ -3006,6 +3026,14 @@ ${experienceList}
         [id, item.dimension, item.title, item.content, item.confidence, sourceIdsJson, now, now]
       );
     }
+
+    // 清理过量的历史条目：回滚依赖快照表而非 is_active=0 的历史行，
+    // 这里只保留最近 50 条，避免认知表随更新次数无限膨胀
+    await dbRun(this.db,
+      `DELETE FROM memory_cognitive_model WHERE is_active = 0 AND id NOT IN (
+        SELECT id FROM memory_cognitive_model WHERE is_active = 0 ORDER BY updated_at DESC LIMIT 50
+      )`
+    ).catch(() => {});
   }
 
   /** 生成压缩 summary（二次 LLM 调用，将 5 维度要点压缩为几十 token） */
@@ -3074,19 +3102,19 @@ ${experienceList}
     // 将原 current 标记为历史
     await dbRun(this.db, 'UPDATE memory_cognitive_summary SET is_current = 0 WHERE is_current = 1');
 
-    // 保留最多 2 条历史（当前版 + 上一版），删除更早的
-    await dbRun(this.db,
-      `DELETE FROM memory_cognitive_summary WHERE id NOT IN (
-        SELECT id FROM memory_cognitive_summary ORDER BY generated_at DESC LIMIT 2
-      )`
-    );
-
-    // 写入新 summary
+    // 先写入新 summary，再裁剪历史：否则「先删后插」实际会留下 3 条
     const id = randomUUID();
     const tokenEstimate = Math.ceil(summary.length / 1.5); // 粗略估算
     await dbRun(this.db,
       'INSERT INTO memory_cognitive_summary (id, summary, token_estimate, generated_at, is_current) VALUES (?, ?, ?, ?, 1)',
       [id, summary, tokenEstimate, now]
+    );
+
+    // 只保留当前版 + 上一版
+    await dbRun(this.db,
+      `DELETE FROM memory_cognitive_summary WHERE id NOT IN (
+        SELECT id FROM memory_cognitive_summary ORDER BY generated_at DESC LIMIT 2
+      )`
     );
 
     // 保存完整快照（条目 + 摘要）：回滚时两者一起恢复，避免只回滚摘要导致摘要与条目错配
@@ -3157,7 +3185,7 @@ ${experienceList}
 
       // 回滚后摘要与条目来自同一快照，视为已对齐
       this.cognitiveSummaryDirty = false;
-      await this.logOperation('cognitive_rollback', '', 'reflection', '回滚认知模型到上一版（摘要与条目）');
+      await this.logOperation('cognitive_rollback', '', 'cognitive', '回滚认知模型到上一版（摘要与条目）');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -3177,7 +3205,7 @@ ${experienceList}
       await dbRun(this.db, `UPDATE memory_cognitive_model SET ${setClauses.join(', ')} WHERE id = ?`, params);
       // 条目变更后摘要已过期，标记为脏，注入前用当前条目兜底
       this.cognitiveSummaryDirty = true;
-      await this.logOperation('update', id, 'reflection', '编辑认知模型条目');
+      await this.logOperation('update', id, 'cognitive', '编辑认知模型条目');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -3206,7 +3234,7 @@ ${experienceList}
       await dbRun(this.db, 'DELETE FROM memory_cognitive_model WHERE id = ?', [id]);
       // 删除条目后摘要仍引用旧内容，标记为脏
       this.cognitiveSummaryDirty = true;
-      await this.logOperation('delete', id, 'reflection', '删除认知模型条目');
+      await this.logOperation('delete', id, 'cognitive', '删除认知模型条目');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };
