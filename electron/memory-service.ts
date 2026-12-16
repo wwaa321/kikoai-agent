@@ -59,6 +59,20 @@ export type ActiveCategory = 'fact' | 'preference' | 'project' | 'task' | 'exper
 /** 优先级 P1(临时) ~ P5(核心) */
 export type Priority = 1 | 2 | 3 | 4 | 5;
 
+/**
+ * 校验并归一化优先级
+ * Agent 传入的值可能缺失、为字符串或越界，这里统一收敛到 1-5 的整数；
+ * 非法值回退 P3 并告警，避免脏数据写入后影响排序与衰减计算
+ */
+function normalizePriority(value: unknown): number {
+  const num = Number(value);
+  if (Number.isInteger(num) && num >= 1 && num <= 5) return num;
+  if (value !== undefined && value !== null) {
+    console.warn('[MemoryService] 非法的记忆优先级，已回退 P3:', value);
+  }
+  return 3;
+}
+
 /** 生命周期状态 */
 export type LifeCycleStatus = 'NEW' | 'ACTIVE' | 'STABLE' | 'DECAYING';
 
@@ -329,8 +343,9 @@ export class MemoryService {
       sourceConversationId?: string;
     }) => {
       try {
-        const id = await this.writeActiveMemory(args);
-        return { success: true, data: { id } };
+        // 返回真实落库的 id 与优先级，供调用方回显（重复写入可能升级等级）
+        const result = await this.writeActiveMemory(args);
+        return { success: true, data: result };
       } catch (err: any) {
         return { success: false, error: err.message };
       }
@@ -456,10 +471,10 @@ export class MemoryService {
       }
     });
 
-    // 手动触发衰减评估
+    // 手动触发衰减评估：用户主动执行，强制包含归档与清理
     ipcMain.handle('memory:run-decay', async () => {
       try {
-        await this.runDecayCycle();
+        await this.runDecayCycle(true);
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err.message };
@@ -737,31 +752,54 @@ export class MemoryService {
 
   // ========== Layer1: 活跃记忆 ==========
 
-  /** 写入活跃记忆 */
+  /** 记录记忆被访问（检索命中 / 重复写入 / Prompt 注入共用）
+   *  热度按「访问即回满」模型回补，并把衰退/稳定态拉回 ACTIVE（设计文档 8.1 / 8.2）
+   *  不更新 updated_at：避免检索命中把条目顶到列表最前
+   */
+  private async touchMemory(ids: string[], nowIso = new Date().toISOString()): Promise<void> {
+    for (const id of ids) {
+      await dbRun(this.db,
+        `UPDATE memory_active
+            SET heat = 1.0, status = 'ACTIVE', last_accessed_at = ?, access_count = access_count + 1
+          WHERE id = ?`,
+        [nowIso, id]
+      );
+    }
+  }
+
+  /** 写入活跃记忆
+   *  返回真实落库的 id 与优先级（重复写入取较高档，可能与传入值不同）
+   */
   async writeActiveMemory(args: {
     category: ActiveCategory;
     content: string;
     priority?: number;
     tags?: string[];
     sourceConversationId?: string;
-  }): Promise<string> {
+  }): Promise<{ id: string; priority: number }> {
     const id = randomUUID();
     const now = new Date().toISOString();
-    const priority = args.priority || 3;
+    const priority = normalizePriority(args.priority);
     const tags = JSON.stringify(args.tags || []);
 
     // 去重检测：检查是否有相似内容
-    const existing = await dbGet<{ id: string }>(this.db,
-      'SELECT id FROM memory_active WHERE content = ? AND category = ? LIMIT 1',
+    const existing = await dbGet<{ id: string; priority: number }>(this.db,
+      'SELECT id, priority FROM memory_active WHERE content = ? AND category = ? LIMIT 1',
       [args.content, args.category]
     );
     if (existing) {
-      // 已存在相同内容，更新访问信息而非重复写入
-      await dbRun(this.db,
-        'UPDATE memory_active SET last_accessed_at = ?, access_count = access_count + 1, updated_at = ? WHERE id = ?',
-        [now, now, existing.id]
-      );
-      return existing.id;
+      // 已存在相同内容：刷新访问与热度，并把等级抬到较高档（只升不降，避免重要信息被旧的低档锁死）
+      await this.touchMemory([existing.id], now);
+      const mergedPriority = Math.max(normalizePriority(existing.priority), priority);
+      if (mergedPriority !== existing.priority) {
+        await dbRun(this.db,
+          'UPDATE memory_active SET priority = ?, updated_at = ? WHERE id = ?',
+          [mergedPriority, now, existing.id]
+        );
+        await this.logOperation('update', existing.id, 'active',
+          `重复写入自动升级等级: P${existing.priority} → P${mergedPriority}`);
+      }
+      return { id: existing.id, priority: mergedPriority };
     }
 
     await dbRun(this.db,
@@ -786,7 +824,7 @@ export class MemoryService {
     await this.buildRelationsOnWrite(id, args.tags || [], args.sourceConversationId);
 
     await this.logOperation('create', id, 'active', `写入活跃记忆: ${args.category} P${priority}`);
-    return id;
+    return { id, priority };
   }
 
   /** 列出活跃记忆（支持分页和分类筛选） */
@@ -854,6 +892,7 @@ export class MemoryService {
       original_id: string;
       category: string;
       content: string;
+      retention: string;
       reactivated_count: number;
     }>(this.db, 'SELECT * FROM memory_archive WHERE id = ?', [archiveId]);
 
@@ -875,10 +914,22 @@ export class MemoryService {
       [newId, archive.category, archive.content, now, now, now]
     );
 
-    // 更新归档记录的恢复次数
+    // 同步活跃层 FTS 索引：恢复后的记忆必须能被检索到，否则自动恢复形同虚设
     await dbRun(this.db,
-      'UPDATE memory_archive SET reactivated_count = reactivated_count + 1 WHERE id = ?',
-      [archiveId]
+      `INSERT INTO memory_active_fts (memory_id, content, tags, category) VALUES (?, ?, ?, ?)`,
+      [newId, tokenizeChinese(archive.content), '', tokenizeChinese(archive.category)]
+    ).catch(() => {
+      console.warn('[MemoryService] Failed to update FTS index for restored memory:', newId);
+    });
+
+    // 更新恢复次数，并延长一个完整保留周期（设计文档 8.4：每次恢复后保留周期延长）
+    const retentionDays = RETENTION_DAYS[archive.retention as Retention];
+    const extendedExpiresAt = retentionDays
+      ? new Date(Date.now() + retentionDays * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+    await dbRun(this.db,
+      'UPDATE memory_archive SET reactivated_count = reactivated_count + 1, expires_at = ? WHERE id = ?',
+      [extendedExpiresAt, archiveId]
     );
 
     // 恢复关系引用：将原 ID 的关系更新为新 ID，并清除归档标记
@@ -1643,6 +1694,23 @@ export class MemoryService {
       addResults(archiveLike);
     }
 
+    // ===== 第四阶段补充：归档命中自动恢复 =====
+    // 设计文档 8.4：归档记忆被检索命中后回到活跃层，重新接入关系图谱
+    // 已恢复过的归档记录会抛错（不可重复恢复），此处静默忽略，不影响检索主流程
+    const archivedHits = results.filter((r: any) => r.memory_type === 'archive');
+    for (const hit of archivedHits) {
+      try {
+        const restoredId = await this.restoreFromArchive(hit.id);
+        // 替换为新的活跃记忆 ID，避免调用方继续持有已失效的归档 ID
+        hit.id = restoredId;
+        hit.memory_id = restoredId;
+        hit.memory_type = 'active';
+        hit.reactivated = true;
+      } catch {
+        // 已恢复过或数据异常：保留原归档条目
+      }
+    }
+
     // ===== 第五阶段：关系图谱扩展 =====
     // 对已有检索结果，通过 memory_relations 表扩展关联记忆
     // 设计文档 9.4：检索到记忆 → 查询关系图谱 → 合并关联记忆到结果集
@@ -1693,26 +1761,27 @@ export class MemoryService {
       }
     }
 
-    // 更新检索到的活跃记忆的访问信息
-    for (const r of results) {
-      if (r.memory_type === 'active') {
-        const now = new Date().toISOString();
-        await dbRun(this.db,
-          'UPDATE memory_active SET last_accessed_at = ?, access_count = access_count + 1 WHERE id = ?',
-          [now, r.id]
-        );
-      }
-    }
+    // 更新检索到的活跃记忆的访问信息：热度回补 + 状态回升
+    await this.touchMemory(
+      results.filter((r: any) => r.memory_type === 'active').map((r: any) => r.id)
+    );
 
     return results.slice(0, limit);
   }
 
   // ========== 衰减与归档 ==========
 
-  /** 启动衰减调度器（根据设置中的频率和 autoArchive 决定是否启动） */
+  /** 启动衰减调度器（仅按频率启动）
+   *  自动归档开关只控制归档动作，不再冻结热度与状态更新
+   */
   private startDecayScheduler() {
     const settings = this.getSettings();
-    if (!settings.autoArchive) return;
+
+    // 重启前先清理旧定时器：设置变更会再次调用本方法，不清理会导致衰减周期叠加
+    if (this.decayTimer) {
+      clearInterval(this.decayTimer);
+      this.decayTimer = null;
+    }
 
     const intervalMs: Record<string, number> = {
       hourly: 60 * 60 * 1000,
@@ -1759,12 +1828,19 @@ export class MemoryService {
     }, interval);
   }
 
-  /** 执行衰减评估 */
-  async runDecayCycle() {
+  /** 执行衰减评估
+   *  热度模型：两次访问之间按优先级因子连续衰减，访问由 touchMemory 回补至 1.0
+   *  状态机：NEW → ACTIVE → STABLE → DECAYING，热度回升时可从 DECAYING 退回 STABLE
+   */
+  async runDecayCycle(forceArchive = false) {
     const now = new Date();
     const nowIso = now.toISOString();
+    const settings = this.getSettings();
+    const threshold = settings.archiveHeatThreshold;
+    // 自动周期遵守 autoArchive 开关；手动触发（forceArchive=true）执行完整评估，含归档与清理
+    const shouldArchive = settings.autoArchive || forceArchive;
 
-    // 获取所有非NEW状态的活跃记忆
+    // 获取全部活跃记忆（归档是从本表删除记录，不存在 ARCHIVED 状态）
     const memories = await dbAll<{
       id: string;
       priority: number;
@@ -1772,19 +1848,27 @@ export class MemoryService {
       status: LifeCycleStatus;
       last_accessed_at: string;
     }>(this.db,
-      "SELECT id, priority, heat, status, last_accessed_at FROM memory_active WHERE status != 'ARCHIVED'"
+      'SELECT id, priority, heat, status, last_accessed_at FROM memory_active'
     );
 
     for (const mem of memories) {
-      // 计算热度衰减
       const hoursSinceAccess = mem.last_accessed_at
         ? (now.getTime() - new Date(mem.last_accessed_at).getTime()) / (1000 * 60 * 60)
         : 0;
 
+      // P5 核心记忆：热度不衰减、状态不进入衰退，保证「永久保留」语义自洽
+      if (mem.priority === 5) {
+        const coreStatus: LifeCycleStatus = hoursSinceAccess > 1 ? 'ACTIVE' : mem.status;
+        if (coreStatus !== mem.status) {
+          await dbRun(this.db, 'UPDATE memory_active SET status = ? WHERE id = ?', [coreStatus, mem.id]);
+        }
+        continue;
+      }
+
       const decayFactor = DECAY_FACTORS[mem.priority] || 0.995;
       const newHeat = Math.max(0, mem.heat * Math.pow(decayFactor, hoursSinceAccess));
 
-      // 更新生命周期状态
+      // 状态迁移：保留正向流程，补上 DECAYING → STABLE 的回升分支
       let newStatus: LifeCycleStatus = mem.status;
       if (mem.status === 'NEW' && hoursSinceAccess > 1) {
         newStatus = 'ACTIVE';
@@ -1792,6 +1876,8 @@ export class MemoryService {
         newStatus = 'STABLE';
       } else if (mem.status === 'STABLE' && newHeat < 0.3) {
         newStatus = 'DECAYING';
+      } else if (mem.status === 'DECAYING' && newHeat >= 0.3) {
+        newStatus = 'STABLE'; // 热度回升（如等级上调）时退出衰退
       }
 
       await dbRun(this.db,
@@ -1799,15 +1885,17 @@ export class MemoryService {
         [newHeat, newStatus, nowIso, mem.id]
       );
 
-      // DECAYING 且热度低于阈值 → 归档（P5 级别永不自动归档）
-      const threshold = this.getSettings().archiveHeatThreshold;
-      if (newStatus === 'DECAYING' && newHeat < threshold && mem.priority !== 5) {
+      // 归档需同时满足：允许自动归档、已进入衰退、热度低于阈值、且至少 24 小时未被访问
+      // 最后一条为滞回条件，避免「刚被检索命中就归档」
+      if (shouldArchive && newStatus === 'DECAYING' && newHeat < threshold && hoursSinceAccess >= 24) {
         await this.archiveMemory(mem.id);
       }
     }
 
-    // 清理过期归档记忆
-    await this.cleanupExpiredArchives();
+    // 归档清理同样只在允许归档时执行
+    if (shouldArchive) {
+      await this.cleanupExpiredArchives();
+    }
   }
 
   /** 手动归档指定的活跃记忆（供 UI 手动归档使用） */
@@ -2110,8 +2198,8 @@ export class MemoryService {
         const ftsQuery = buildFTSQuery(taskDescription);
         if (ftsQuery) {
           // FTS5 匹配优先
-          const activeMemories = await dbAll<{ category: string; content: string; priority: number }>(this.db,
-            `SELECT ma.category, ma.content, ma.priority FROM memory_active ma
+          const activeMemories = await dbAll<{ id: string; category: string; content: string; priority: number }>(this.db,
+            `SELECT ma.id, ma.category, ma.content, ma.priority FROM memory_active ma
              JOIN memory_active_fts fts ON ma.id = fts.memory_id
              WHERE memory_active_fts MATCH ?
              ORDER BY ma.priority DESC, ma.heat DESC
@@ -2122,11 +2210,13 @@ export class MemoryService {
           if (activeMemories.length > 0) {
             sections.push('# 相关记忆');
             sections.push(activeMemories.map(m => `- [${m.category}/P${m.priority}] ${m.content}`).join('\n'));
+            // 注入 Prompt 视为一次使用：回补热度，避免高频使用的记忆仍持续变冷
+            await this.touchMemory(activeMemories.map(m => m.id)).catch(() => {});
           }
         } else {
           // FTS 查询无法构建时回退到 LIKE 子串匹配
-          const activeMemories = await dbAll<{ category: string; content: string; priority: number }>(this.db,
-            `SELECT category, content, priority FROM memory_active 
+          const activeMemories = await dbAll<{ id: string; category: string; content: string; priority: number }>(this.db,
+            `SELECT id, category, content, priority FROM memory_active 
              WHERE content LIKE ?
              ORDER BY priority DESC, heat DESC
              LIMIT 10`,
@@ -2136,6 +2226,8 @@ export class MemoryService {
           if (activeMemories.length > 0) {
             sections.push('# 相关记忆');
             sections.push(activeMemories.map(m => `- [${m.category}/P${m.priority}] ${m.content}`).join('\n'));
+            // 同 FTS 分支：注入即视为使用，回补热度
+            await this.touchMemory(activeMemories.map(m => m.id)).catch(() => {});
           }
         }
       } catch (err) {
@@ -2160,7 +2252,8 @@ export class MemoryService {
     // 6. 行为指导
     sections.push('# 行为指导');
     sections.push('- 优先使用 memory_search 检索已有记忆，避免重复提问');
-    sections.push('- 发现重要信息时使用 memory_write 写入记忆');
+    sections.push('- 调用 memory_write 时按价值分级：P5 核心准则 / P4 可复用经验与关键事实 / P3 一般事实与背景 / P2 数天内有效的上下文 / P1 一次性临时信息');
+    sections.push('- 短期信息和临时事项也应如实写入低等级（P1/P2），交给衰减机制自然淘汰，不要一律抬到 P3 以上');
     sections.push('- 定期使用 memory_reflect 总结经验规律');
 
     return sections.join('\n\n');
@@ -2287,6 +2380,7 @@ export class MemoryService {
     priorityDistribution: { priority: number; count: number }[];
     recentMemories: any[];
     growthTrend: { date: string; count: number }[];
+    writeHistory: { all: Record<number, number>; d90: Record<number, number>; d30: Record<number, number> };
   }> {
     const activeRow = await dbGet<{ count: number }>(this.db, 'SELECT COUNT(*) as count FROM memory_active');
     const coreRow = await dbGet<{ count: number }>(this.db, 'SELECT COUNT(*) as count FROM memory_core');
@@ -2327,7 +2421,44 @@ export class MemoryService {
       priorityDistribution,
       recentMemories,
       growthTrend,
+      writeHistory: await this.getWriteHistoryDistribution(),
     };
+  }
+
+  /** 统计历史写入分布（按优先级 × 时间窗）
+   *  数据源为操作日志而非活跃层：P1/P2 会先期衰减、归档并最终清理，
+   *  只看活跃层会误判为「从未写入过低等级」
+   */
+  private async getWriteHistoryDistribution(): Promise<{
+    all: Record<number, number>;
+    d90: Record<number, number>;
+    d30: Record<number, number>;
+  }> {
+    // 仅取活跃记忆的 create 记录（detail 形如「写入活跃记忆: preference P3」）
+    const rows = await dbAll<{ detail: string; created_at: string }>(this.db,
+      "SELECT detail, created_at FROM memory_logs WHERE operation = 'create' AND memory_type = 'active'"
+    );
+
+    const blank = (): Record<number, number> => ({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 });
+    const all = blank();
+    const d90 = blank();
+    const d30 = blank();
+    const now = Date.now();
+
+    for (const row of rows) {
+      const matched = /P([1-5])\s*$/.exec(row.detail || '');
+      if (!matched) continue;
+      const priority = Number(matched[1]);
+      const time = new Date(row.created_at).getTime();
+      if (!Number.isFinite(time)) continue;
+
+      const days = (now - time) / (1000 * 60 * 60 * 24);
+      all[priority]++;
+      if (days <= 90) d90[priority]++;
+      if (days <= 30) d30[priority]++;
+    }
+
+    return { all, d90, d30 };
   }
 
   /** 记录操作日志 */

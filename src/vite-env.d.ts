@@ -387,7 +387,7 @@ declare global {
       };
       memory: {
         search: (args: { query: string; category?: string; includeArchive?: boolean; limit?: number }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
-        write: (args: { category: string; content: string; priority?: number; tags?: string[]; sourceConversationId?: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;
+        write: (args: { category: string; content: string; priority?: number; tags?: string[]; sourceConversationId?: string }) => Promise<{ success: boolean; data?: { id: string; priority: number }; error?: string }>;
         reflect: (args: { domain: string; focus: string }) => Promise<{ success: boolean; data?: { id: string }; error?: string }>;
         listCore: (args?: { category?: string }) => Promise<{ success: boolean; data?: any[]; error?: string }>;
         listActive: (args?: { category?: string; page?: number; pageSize?: number }) => Promise<{ success: boolean; data?: { items: any[]; total: number }; error?: string }>;

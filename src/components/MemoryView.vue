@@ -86,6 +86,12 @@ interface MemoryStats {
   priorityDistribution: { priority: number; count: number }[];
   recentMemories: ActiveMemory[];
   growthTrend: { date: string; count: number }[];
+  /** 历史写入分布（来自操作日志，不受衰减与清理影响）：all / 近90天 / 近30天 */
+  writeHistory: {
+    all: Record<number, number>;
+    d90: Record<number, number>;
+    d30: Record<number, number>;
+  };
 }
 
 // ========== 导航项定义 ==========
@@ -584,6 +590,51 @@ const priorityRows = computed(() => {
     const count = dist.find(d => d.priority === p)?.count ?? 0;
     return { priority: p, label: priorityLabels[p].label, count, ratio: count / max };
   });
+});
+
+/** 历史写入分布时间窗：全部 / 近 90 天 / 近 30 天 */
+type WriteRange = 'all' | 'd90' | 'd30';
+const writeRange = ref<WriteRange>('all');
+const writeRangeTabs: { key: WriteRange; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'd90', label: '近 90 天' },
+  { key: 'd30', label: '近 30 天' },
+];
+
+/** 历史写入 vs 当前存量对照行
+ *  左轨 = 操作日志累计写入（不受衰减/清理影响），右轨 = 活跃层当前存量
+ */
+const writeHistoryRows = computed(() => {
+  const dist = stats.value?.priorityDistribution ?? [];
+  const win = stats.value?.writeHistory?.[writeRange.value] ?? {};
+  const stockMax = Math.max(0, ...dist.map(d => d.count));
+  const writeMax = Math.max(0, ...Object.values(win).map(Number));
+  return [5, 4, 3, 2, 1].map(p => {
+    const write = Number((win as Record<number, number>)[p] ?? 0);
+    const stock = dist.find(d => d.priority === p)?.count ?? 0;
+    return {
+      priority: p,
+      label: priorityLabels[p].label,
+      write,
+      stock,
+      writeRatio: writeMax > 0 ? write / writeMax : 0,
+      stockRatio: stockMax > 0 ? stock / stockMax : 0,
+    };
+  });
+});
+
+/** 历史写入汇总：窗口内总量 / 低等级占比 */
+const writeHistorySummary = computed(() => {
+  const rows = writeHistoryRows.value;
+  const total = rows.reduce((sum, row) => sum + row.write, 0);
+  const low = rows
+    .filter(row => row.priority <= 2)
+    .reduce((sum, row) => sum + row.write, 0);
+  return {
+    total,
+    low,
+    lowPct: total > 0 ? Math.round((low / total) * 100) : 0,
+  };
 });
 
 /** 映射为 10 格量规的亮格数（至少亮 1 格表示"有数据"） */
@@ -1760,7 +1811,7 @@ watch(() => stats.value, () => {
               <div class="card dist-card">
                 <div class="card-head">
                   <div class="card-title"><span class="mono-label">Priority</span>优先级分布</div>
-                  <span class="card-note">P5 = 跨会话必须保留</span>
+                  <span class="card-note">P5 永久保留 · 仅统计活跃层，P1/P2 会先期衰减归档</span>
                 </div>
                 <div v-for="row in priorityRows" :key="row.priority" class="prio-row" :class="prioTone(row.priority)">
                   <span class="prio-label" :class="prioTone(row.priority)"><i></i>{{ row.label }}</span>
@@ -1769,6 +1820,70 @@ watch(() => stats.value, () => {
                   </span>
                   <span class="prio-val">{{ row.count }}</span>
                 </div>
+              </div>
+            </div>
+
+            <!-- 历史写入分布：写入（操作日志）与存量（活跃层）并排对照
+                 低等级记忆会先期衰减归档并被清理，只看活跃层会误判为「从未写过 P1/P2」 -->
+            <div class="card wh-card">
+              <div class="card-head">
+                <div class="card-title"><span class="mono-label">Write Log</span>历史写入分布</div>
+                <div class="wh-tabs" role="tablist" aria-label="时间范围">
+                  <button
+                    v-for="tab in writeRangeTabs"
+                    :key="tab.key"
+                    :class="{ active: writeRange === tab.key }"
+                    role="tab"
+                    @click="writeRange = tab.key"
+                  >{{ tab.label }}</button>
+                </div>
+              </div>
+
+              <div class="wh-kpis">
+                <div class="wh-kpi">
+                  <span class="k">所选区间写入</span>
+                  <span class="v mono">{{ writeHistorySummary.total }}</span><span class="u">条</span>
+                </div>
+                <div class="wh-kpi">
+                  <span class="k">当前存量</span>
+                  <span class="v mono">{{ stats.activeCount }}</span><span class="u">条</span>
+                </div>
+                <div class="wh-kpi">
+                  <span class="k">P1/P2 写入占比</span>
+                  <span class="v mono" :class="writeHistorySummary.lowPct === 0 ? 'danger' : 'ok'">{{ writeHistorySummary.lowPct }}%</span>
+                </div>
+              </div>
+
+              <div class="wh-meta">
+                <span>写入取自操作日志，不受衰减与清理影响</span>
+                <span class="wh-legend">左轨 <em>写入</em>（历史累计）· 右轨 <em>存量</em>（活跃层）</span>
+              </div>
+
+              <div
+                v-for="row in writeHistoryRows"
+                :key="row.priority"
+                class="wh-row"
+                :class="prioTone(row.priority)"
+              >
+                <span class="wh-label" :class="prioTone(row.priority)"><i></i>{{ row.label }}</span>
+                <span class="wh-track write">
+                  <i v-for="i in 10" :key="i" :class="{ on: i <= cells10(row.writeRatio) }"></i>
+                </span>
+                <span class="wh-num" :class="{ zero: row.write === 0 }">{{ row.write }}</span>
+                <span class="wh-track stock">
+                  <i v-for="i in 10" :key="i" :class="{ on: i <= cells10(row.stockRatio) }"></i>
+                </span>
+                <span class="wh-num stock" :class="{ zero: row.stock === 0 }">{{ row.stock }}</span>
+              </div>
+
+              <div v-if="writeHistorySummary.low === 0" class="wh-alert">
+                <span class="mark"></span>
+                <span>{{ writeRange === 'all' ? '累计' : '所选区间内' }}未登记 P1/P2：短期信息未按低等级入藏，分级写入规则可能未生效。</span>
+              </div>
+
+              <div class="wh-foot">
+                存量取当前活跃层快照（不随时间窗变化）；写入数取自 <span class="mono">memory_logs</span> 的 create 记录，
+                即使条目后续被衰减、归档或清理也仍然计入；轨道按所选区间内的最大值归一化。
               </div>
             </div>
 
@@ -3572,6 +3687,213 @@ watch(() => stats.value, () => {
 }
 
 .p1 {
+  color: var(--text-3);
+}
+
+/* ============ 概览：历史写入分布 ============ */
+.wh-card {
+  margin-top: 16px;
+  padding: 14px 16px 12px;
+}
+
+/* 时间窗分段控件：与分布卡同一行的轻量切换，不抢视觉主角 */
+.wh-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
+}
+
+.wh-tabs button {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.wh-tabs button:hover {
+  color: var(--text-2);
+}
+
+.wh-tabs button.active {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--shadow-1);
+}
+
+/* 汇总指标：窗口写入 / 当前存量 / 低等级占比 */
+.wh-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 10px 0 6px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--border-soft);
+  border-bottom: 1px dashed var(--border-soft);
+}
+
+.wh-kpi {
+  padding-left: 12px;
+  border-left: 1px solid var(--border-soft);
+}
+
+.wh-kpi:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.wh-kpi .k {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.wh-kpi .v {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.wh-kpi .v.danger {
+  color: var(--danger);
+}
+
+.wh-kpi .v.ok {
+  color: var(--ok);
+}
+
+.wh-kpi .u {
+  margin-left: 3px;
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.wh-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.wh-legend {
+  flex: none;
+}
+
+.wh-legend em {
+  font-style: normal;
+  color: var(--text-2);
+}
+
+/* 对照行：等级标签 + 写入轨 + 写入数 + 存量轨 + 存量数 */
+.wh-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 34px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  margin: 0 -6px;
+  border-radius: 4px;
+  transition: background 0.12s;
+}
+
+.wh-row:hover {
+  background: var(--hover);
+}
+
+.wh-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.wh-label i {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.wh-track {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+
+.wh-track i {
+  flex: 1;
+  border-radius: 1px;
+  background: var(--border-soft);
+  transition: background 0.2s;
+}
+
+/* 写入轨用中性灰，让存量轨的等级色成为视觉主角 */
+.wh-track.write i.on {
+  background: var(--text-3);
+}
+
+.wh-track.stock i.on {
+  background: currentColor;
+}
+
+.wh-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-2);
+  text-align: right;
+}
+
+.wh-num.stock {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wh-num.zero {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+/* 低等级缺失提示：把「分级未生效」显性化，避免再被误读为正常分布 */
+.wh-alert {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.wh-alert .mark {
+  flex: none;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--danger);
+}
+
+.wh-foot {
+  margin-top: 9px;
+  font-size: 10.5px;
+  line-height: 1.65;
   color: var(--text-3);
 }
 

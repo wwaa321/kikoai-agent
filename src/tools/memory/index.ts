@@ -60,7 +60,7 @@ export const memoryTool: ToolDefinition = {
       type: 'function',
       function: {
         name: 'memory_write',
-        description: '将重要信息写入长期记忆。仅写入具有长期价值的信息。',
+        description: '将信息写入 Agent 的长期记忆库，按价值分级登记。长期准则、用户特征、项目事实、可复用经验要写，短期上下文与临时事项同样应该写——用 priority 区分生命周期，交给衰减机制自然淘汰，不要因为「不够长期」就放弃登记，也不要为了显得重要一律抬高等级。',
         parameters: {
           type: 'object',
           properties: {
@@ -75,8 +75,8 @@ export const memoryTool: ToolDefinition = {
             },
             priority: {
               type: 'number',
-              description: '重要度 1-5（1临时 2低 3普通 4高 5核心），默认3',
-              default: 3,
+              // 与主进程定义保持一致的等级判定标准，避免模型只写 P3 以上
+              description: '重要度 1-5，必须显式判断：5=核心（跨会话永久生效的准则/身份级信息）；4=高（可复用经验与关键事实，一个月内仍会用到）；3=普通（一般事实与背景）；2=低（数天内有效的上下文）；1=临时（一次性信息）。短期信息请如实给 P1/P2，不要一律抬到 P3 以上。',
               enum: [1, 2, 3, 4, 5],
             },
             tags: {
@@ -85,7 +85,8 @@ export const memoryTool: ToolDefinition = {
               description: '标签列表，便于分类检索和自动关联',
             },
           },
-          required: ['category', 'content'],
+          // priority 必填，避免省略后被静默兜底成 P3
+          required: ['category', 'content', 'priority'],
         },
       },
     },
@@ -143,7 +144,9 @@ export const memoryTool: ToolDefinition = {
     memory_write: async (args: any) => {
       const result = await window.electron.memory.write(args);
       if (!result.success) return `写入记忆失败: ${result.error}`;
-      return `已写入记忆 [${args.category}/P${args.priority || 3}]: ${args.content.substring(0, 50)}${args.content.length > 50 ? '...' : ''}`;
+      // 回显服务层归一化后的真实等级（重复写入会取较高档）
+      const priority = result.data?.priority ?? args.priority ?? 3;
+      return `已写入记忆 [${args.category}/P${priority}]: ${args.content.substring(0, 50)}${args.content.length > 50 ? '...' : ''}`;
     },
 
     memory_reflect: async (args: any) => {

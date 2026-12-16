@@ -95,7 +95,7 @@ const memoryWriteTool: AgentTool = {
     type: 'function',
     function: {
       name: 'memory_write',
-      description: '将重要信息写入长期记忆。仅写入具有长期价值的信息（30天后仍有价值、能描述用户特征、影响未来任务、可复用经验）。不要写入临时性、重复性或低价值信息。',
+      description: '将信息写入 Agent 的长期记忆库，按价值分级登记。长期准则、用户特征、项目事实、可复用经验要写，短期上下文与临时事项同样应该写——用 priority 区分生命周期，交给衰减机制自然淘汰，不要因为「不够长期」就放弃登记，也不要为了显得重要一律抬高等级。不要写入与已有记忆完全重复的内容。',
       parameters: {
         type: 'object',
         properties: {
@@ -110,8 +110,9 @@ const memoryWriteTool: AgentTool = {
           },
           priority: {
             type: 'number',
-            description: '重要度 1-5（1临时 2低 3普通 4高 5核心），默认3',
-            default: 3,
+            // 等级语义必须写清判定标准：此前只写「1临时 2低 3普通 4高 5核心」，
+            // 与「仅写长期价值信息」的描述冲突，导致模型从不使用 P1/P2
+            description: '重要度 1-5，必须显式判断：5=核心（跨会话永久生效的准则/身份级信息，如用户明确要求「以后都这样做」的工作守则）；4=高（可复用经验与关键事实，如踩坑结论、重要项目状态，预期一个月内仍会用到）；3=普通（一般事实与背景，如技术栈、常规偏好）；2=低（数天内有效的上下文，如阶段计划、临时约定）；1=临时（一次性信息，如本次会话的参数、稍后要确认的问题）。短期信息请如实给 P1/P2，不要一律抬到 P3 以上。',
             enum: [1, 2, 3, 4, 5],
           },
           tags: {
@@ -120,7 +121,8 @@ const memoryWriteTool: AgentTool = {
             description: '标签列表，便于分类检索和自动关联',
           },
         },
-        required: ['category', 'content'],
+        // priority 改为必填：避免模型省略参数后被静默兜底成 P3，导致等级分布失真
+        required: ['category', 'content', 'priority'],
       },
     },
   },
@@ -145,7 +147,7 @@ const memoryWriteTool: AgentTool = {
         // 获取对话ID失败不影响写入
       }
 
-      const id = await service.writeActiveMemory({
+      const result = await service.writeActiveMemory({
         category: args.category,
         content: args.content,
         priority: args.priority,
@@ -153,7 +155,8 @@ const memoryWriteTool: AgentTool = {
         sourceConversationId: conversationId,
       });
 
-      return `已写入记忆 [${args.category}/P${args.priority || 3}]: ${args.content.substring(0, 50)}${args.content.length > 50 ? '...' : ''}`;
+      // 回显服务层归一化后的真实等级（重复写入会取较高档，可能与传入值不同）
+      return `已写入记忆 [${args.category}/P${result.priority}]: ${args.content.substring(0, 50)}${args.content.length > 50 ? '...' : ''}`;
     } catch (err: any) {
       return `写入记忆失败: ${err.message}`;
     }
