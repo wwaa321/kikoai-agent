@@ -11,15 +11,6 @@ export interface SidebarEntry {
   component?: string;
 }
 
-export interface AgentFunctionDef {
-  type: 'function';
-  function: {
-    name: string;
-    description: string;
-    parameters: Record<string, any>;
-  };
-}
-
 export interface ToolDefinition {
   id: ToolId;
   name: string;
@@ -29,13 +20,14 @@ export interface ToolDefinition {
   isPremium: boolean;
   sidebar: SidebarEntry | null;
   /**
-   * Agent 函数定义（可选）
-   * 纯界面型工具可省略——Agent 能力由主进程统一提供的场景（如笔记仓库的
-   * read_note/edit_note 等注册于 electron/agent-tools.ts 的 coreTools），
-   * 此处仅保留侧边栏界面入口，避免出现两套不一致的工具定义
+   * Agent 函数名列表（可选）
+   *
+   * 只登记"本工具暴露哪些 Agent 函数名"，用于启用/禁用时同步主进程的
+   * DynamicAgentToolRegistry。函数签名（description / parameters）的唯一权威
+   * 在主进程（electron/extension-tools/*），前端不再重复维护一份，
+   * 否则同一份 schema 会漂移成两套不一致的版本。
    */
-  agentFunctions?: AgentFunctionDef[];
-  agentHandlers?: Record<string, (...args: any[]) => any>;
+  agentFunctionNames?: string[];
   onEnable?: () => void | Promise<void>;
   onDisable?: () => void | Promise<void>;
 }

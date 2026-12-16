@@ -1,5 +1,4 @@
 import type { ToolDefinition } from '../../toolbox/types';
-import { agentHandlers } from './agent-handlers';
 
 export const communicationTool: ToolDefinition = {
   id: 'communication',
@@ -17,50 +16,7 @@ export const communicationTool: ToolDefinition = {
     component: 'CommunicationView',
   },
 
-  agentFunctions: [
-    {
-      type: 'function',
-      function: {
-        name: 'communication_get_status',
-        description: '获取通信模块的监控状态和最近通信概况',
-        parameters: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'communication_send_email',
-        description: '通过已配置的 Email 服务发送邮件',
-        parameters: {
-          type: 'object',
-          properties: {
-            to: { type: 'string', description: '收件人邮箱地址' },
-            subject: { type: 'string', description: '邮件主题' },
-            body: { type: 'string', description: '邮件正文' },
-          },
-          required: ['to', 'subject', 'body'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'communication_check_emails',
-        description: '手动检查邮箱中的新邮件',
-        parameters: {
-          type: 'object',
-          properties: {
-            include_read: { type: 'boolean', description: '是否包含已读邮件，默认 false' },
-          },
-        },
-      },
-    },
-  ],
-
-  agentHandlers,
+  agentFunctionNames: ['communication_get_status', 'communication_send_email', 'communication_check_emails'],
 
   onEnable: async () => {
     console.log('[Communication] Tool enabled');

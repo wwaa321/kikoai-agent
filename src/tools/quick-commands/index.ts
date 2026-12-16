@@ -23,8 +23,6 @@ export const quickCommandTool: ToolDefinition = {
   },
 
   // 快捷指令不注册 Agent 函数，指令通过 prompt 模板间接控制 Agent 行为
-  agentFunctions: [],
-  agentHandlers: {},
 
   onEnable: async () => {
     console.log('[QuickCommands] Tool enabled');

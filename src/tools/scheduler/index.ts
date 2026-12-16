@@ -1,5 +1,4 @@
 import type { ToolDefinition } from '../../toolbox/types';
-import { agentHandlers } from './agent-handlers';
 
 export const schedulerTool: ToolDefinition = {
   id: 'scheduler',
@@ -17,52 +16,7 @@ export const schedulerTool: ToolDefinition = {
     component: 'SchedulerView',
   },
 
-  agentFunctions: [
-    {
-      type: 'function',
-      function: {
-        name: 'scheduler_create_task',
-        description: '创建一个定时任务，在指定时间自动执行',
-        parameters: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: '任务标题' },
-            instruction: { type: 'string', description: '任务指令' },
-            frequency: { type: 'string', enum: ['once', 'hourly', 'daily', 'weekly', 'monthly'], description: '执行频次' },
-            next_run_at: { type: 'string', description: '首次执行时间（ISO 格式）' },
-          },
-          required: ['title', 'instruction', 'frequency', 'next_run_at'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'scheduler_list_tasks',
-        description: '列出所有定时任务',
-        parameters: {
-          type: 'object',
-          properties: {},
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'scheduler_delete_task',
-        description: '删除一个定时任务',
-        parameters: {
-          type: 'object',
-          properties: {
-            task_id: { type: 'string', description: '任务 ID' },
-          },
-          required: ['task_id'],
-        },
-      },
-    },
-  ],
-
-  agentHandlers,
+  agentFunctionNames: ['scheduler_create_task', 'scheduler_list_tasks', 'scheduler_delete_task'],
 
   onEnable: async () => {
     console.log('[Scheduler] Tool enabled');

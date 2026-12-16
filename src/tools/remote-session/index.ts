@@ -20,8 +20,6 @@ export const remoteSessionTool: ToolDefinition = {
     component: 'RemoteSessionView',
   },
 
-  agentFunctions: [],
-
   onEnable: async () => {
     console.log('[RemoteSession] Tool enabled');
   },

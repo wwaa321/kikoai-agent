@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import type { ToolDefinition, ToolId, ToolState, SidebarEntry, AgentFunctionDef } from './types';
+import type { ToolDefinition, ToolId, ToolState, SidebarEntry } from './types';
 
 export const useToolboxStore = defineStore('toolbox', {
   state: () => ({
@@ -27,9 +27,13 @@ export const useToolboxStore = defineStore('toolbox', {
         .sort((a, b) => a.order - b.order);
     },
 
-    agentFunctionDefs(): AgentFunctionDef[] {
-      // agentFunctions 为可选字段（纯界面型工具无 Agent 能力），需判空
-      return this.enabledTools.flatMap(tool => tool.agentFunctions ?? []);
+    /**
+     * 已启用工具暴露的 Agent 函数名
+     *
+     * 只回传名字：函数签名由主进程 registry 唯一持有，前端不重复维护 schema。
+     */
+    enabledAgentFunctionNames(): string[] {
+      return this.enabledTools.flatMap(tool => tool.agentFunctionNames ?? []);
     },
 
     toolStates(): ToolState[] {
@@ -65,9 +69,7 @@ export const useToolboxStore = defineStore('toolbox', {
       this.initialized = true;
 
       try {
-        await window.electron.toolbox.syncAgentTools(
-          this.agentFunctionDefs.map(f => f.function.name)
-        );
+        await window.electron.toolbox.syncAgentTools(this.enabledAgentFunctionNames);
       } catch (e) {
         console.error('[ToolboxStore] Failed to sync agent tools on load:', e);
       }
@@ -105,23 +107,12 @@ export const useToolboxStore = defineStore('toolbox', {
       }
 
       try {
-        await window.electron.toolbox.syncAgentTools(
-          this.agentFunctionDefs.map(f => f.function.name)
-        );
+        await window.electron.toolbox.syncAgentTools(this.enabledAgentFunctionNames);
       } catch (e) {
         console.error('[ToolboxStore] Failed to sync agent tools:', e);
       }
 
       return { success: true };
-    },
-
-    getAgentHandler(functionName: string): ((...args: any[]) => any) | null {
-      for (const tool of this.enabledTools) {
-        // agentHandlers 为可选字段（纯界面型工具无 Agent 能力），需判空
-        const handler = tool.agentHandlers?.[functionName];
-        if (handler) return handler;
-      }
-      return null;
     },
   },
 });
