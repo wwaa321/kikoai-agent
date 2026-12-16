@@ -176,6 +176,9 @@ export class MemoryService {
   /** 认知模型更新互斥标记：自动/手动触发共用，避免并发全量重建 */
   private cognitiveUpdateInFlight = false;
 
+  /** 认知模型摘要脏标记：条目被手动编辑/删除/冻结后置位，注入前用当前条目兜底，避免注入过期摘要 */
+  private cognitiveSummaryDirty = false;
+
   /** 认知模型更新失败退避截止时间戳（毫秒），避免失败后每轮反思都重试烧 LLM */
   private cognitiveRetryAfter = 0;
   private reflectTimer: ReturnType<typeof setInterval> | null = null;
@@ -2571,20 +2574,19 @@ export class MemoryService {
    * - 复杂任务（命中关键词）追加命中维度的详细条目
    */
   async buildCognitivePromptSection(taskDescription?: string): Promise<string | null> {
-    let summary = await this.getCognitiveSummary();
+    const storedSummary = await this.getCognitiveSummary();
+    let summaryText = storedSummary?.summary || '';
 
-    // summary 缺失时，用各维度条目生成临时 summary（fallback）
-    // 确保即使 summary 数据缺失，只要有认知条目，prompt 也能注入认知模型
-    if (!summary || !summary.summary) {
+    // 摘要缺失，或条目被手动编辑/删除/冻结导致摘要过期时：
+    // 用当前生效条目生成兜底摘要（不调用 LLM，零成本），避免注入过期内容
+    if (this.cognitiveSummaryDirty || !summaryText) {
       const items = await this.listCognitiveModels();
-      if (items.length === 0) return null; // 无条目也无 summary，不注入
-      const fallbackText = this.fallbackSummary(items);
-      if (!fallbackText) return null;
-      summary = { summary: fallbackText, token_estimate: 0 };
+      summaryText = items.length > 0 ? this.fallbackSummary(items) : '';
+      if (!summaryText) return null; // 无条目也无摘要，不注入
     }
 
     const parts: string[] = ['# 认知模型'];
-    parts.push(summary.summary);
+    parts.push(summaryText);
 
     // 复杂任务选择性注入详细条目
     if (taskDescription) {
@@ -2706,10 +2708,22 @@ export class MemoryService {
       const now = new Date().toISOString();
 
       // 1. 采集原料
-      // P0 主原料：反思记忆（按 confidence DESC, created_at DESC 取近 15 条）
-      const reflections = await dbAll<any>(this.db,
-        'SELECT id, type, title, content, confidence, created_at FROM memory_reflection ORDER BY confidence DESC, created_at DESC LIMIT 15'
+      // P0 主原料：反思记忆——混合取样
+      // 最近 8 条保证新素材能进来，高置信 8 条保证稳定结论不丢失，去重后最多 15 条
+      const recentReflections = await dbAll<any>(this.db,
+        'SELECT id, type, title, content, confidence, created_at FROM memory_reflection ORDER BY created_at DESC LIMIT 8'
       );
+      const highConfReflections = await dbAll<any>(this.db,
+        'SELECT id, type, title, content, confidence, created_at FROM memory_reflection ORDER BY confidence DESC, created_at DESC LIMIT 8'
+      );
+      const seenReflectionIds = new Set<string>();
+      const reflections = [...recentReflections, ...highConfReflections]
+        .filter(r => {
+          if (seenReflectionIds.has(r.id)) return false;
+          seenReflectionIds.add(r.id);
+          return true;
+        })
+        .slice(0, 15);
 
       if (reflections.length === 0) {
         return { success: false, error: '记忆素材不足：暂无反思记忆，待反思积累后生效' };
@@ -3041,13 +3055,18 @@ ${experienceList}
     }
   }
 
-  /** LLM 不可用时的回退 summary（取每维度首条 title 拼接） */
-  private fallbackSummary(items: Array<{ dimension: CognitiveDimension; title: string }>): string {
-    const byDim: Record<string, string> = {};
+  /** LLM 不可用 / 摘要待重算时的回退 summary（每维度取首条 title + content 摘要） */
+  private fallbackSummary(items: Array<{ dimension: CognitiveDimension; title: string; content?: string }>): string {
+    const byDim: Record<string, { title: string; content?: string }> = {};
     for (const item of items) {
-      if (!byDim[item.dimension]) byDim[item.dimension] = item.title;
+      if (!byDim[item.dimension]) byDim[item.dimension] = { title: item.title, content: item.content };
     }
-    return Object.entries(byDim).map(([dim, title]) => `${MemoryService.DIMENSION_LABELS[dim as CognitiveDimension]}：${title}`).join('；');
+    return Object.entries(byDim).map(([dim, it]) => {
+      const label = MemoryService.DIMENSION_LABELS[dim as CognitiveDimension] || dim;
+      // 截断到 60 字：保留语义，同时控制注入体积
+      const brief = it.content ? `${it.title}：${it.content.slice(0, 60)}` : it.title;
+      return `${label}：${brief}`;
+    }).join('；');
   }
 
   /** 持久化认知模型 summary，并保存「摘要 + 条目」完整快照用于回滚 */
@@ -3082,6 +3101,9 @@ ${experienceList}
         SELECT id FROM memory_cognitive_snapshot ORDER BY created_at DESC LIMIT 5
       )`
     );
+
+    // 新摘要基于当前生效条目生成，脏标记清除
+    this.cognitiveSummaryDirty = false;
   }
 
   /** 回滚认知模型到上一版（摘要与条目一起回滚，避免两套真相错配） */
@@ -3133,6 +3155,8 @@ ${experienceList}
       // 5. 回滚视为一次有效更新，推迟下次自动触发，避免回滚结果立刻被自动更新覆盖
       await this.updateSettings({ cognitiveLastUpdateAt: now });
 
+      // 回滚后摘要与条目来自同一快照，视为已对齐
+      this.cognitiveSummaryDirty = false;
       await this.logOperation('cognitive_rollback', '', 'reflection', '回滚认知模型到上一版（摘要与条目）');
       return { success: true };
     } catch (err: any) {
@@ -3151,6 +3175,8 @@ ${experienceList}
       if (fields.confidence !== undefined) { setClauses.push('confidence = ?'); params.push(Math.min(Math.max(fields.confidence, 0), 1)); }
       params.push(id);
       await dbRun(this.db, `UPDATE memory_cognitive_model SET ${setClauses.join(', ')} WHERE id = ?`, params);
+      // 条目变更后摘要已过期，标记为脏，注入前用当前条目兜底
+      this.cognitiveSummaryDirty = true;
       await this.logOperation('update', id, 'reflection', '编辑认知模型条目');
       return { success: true };
     } catch (err: any) {
@@ -3166,6 +3192,8 @@ ${experienceList}
       const newFrozen = row.is_frozen === 1 ? 0 : 1;
       await dbRun(this.db, 'UPDATE memory_cognitive_model SET is_frozen = ?, updated_at = ? WHERE id = ?',
         [newFrozen, new Date().toISOString(), id]);
+      // 冻结状态变化会影响生效集与摘要的一致性
+      this.cognitiveSummaryDirty = true;
       return { success: true, is_frozen: newFrozen };
     } catch (err: any) {
       return { success: false, error: err.message };
@@ -3176,6 +3204,8 @@ ${experienceList}
   async deleteCognitiveModel(id: string): Promise<{ success: boolean; error?: string }> {
     try {
       await dbRun(this.db, 'DELETE FROM memory_cognitive_model WHERE id = ?', [id]);
+      // 删除条目后摘要仍引用旧内容，标记为脏
+      this.cognitiveSummaryDirty = true;
       await this.logOperation('delete', id, 'reflection', '删除认知模型条目');
       return { success: true };
     } catch (err: any) {

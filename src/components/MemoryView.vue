@@ -1081,6 +1081,13 @@ const cognitiveStats = ref<any>(null);
 const cognitiveSummary = ref<string>('');
 const isUpdatingCognitive = ref(false);
 
+// 认知条目编辑弹窗（后端 editCognitiveModel 早已就绪，此前缺 UI 入口）
+const cognitiveEditVisible = ref(false);
+const cognitiveEditRef = ref<HTMLElement | null>(null);
+const { modalAttrs: cognitiveEditAttrs } = useModalA11y(cognitiveEditVisible, cognitiveEditRef, () => { cognitiveEditVisible.value = false; });
+const cognitiveEditItem = ref<CognitiveItem | null>(null);
+const cognitiveEditForm = ref({ title: '', content: '', confidencePercent: 80 });
+
 // 维度中文标签
 const dimensionLabels: Record<string, string> = {
   decision_preference: '决策偏好',
@@ -1141,6 +1148,46 @@ async function updateCognitiveModel() {
     await showMessageDialog('认知模型更新失败', err?.message || '认知模型更新失败');
   } finally {
     isUpdatingCognitive.value = false;
+  }
+}
+
+/** 打开认知条目编辑弹窗 */
+function openCognitiveEdit(item: CognitiveItem) {
+  cognitiveEditItem.value = item;
+  cognitiveEditForm.value = {
+    title: item.title,
+    content: item.content,
+    confidencePercent: Math.round((item.confidence ?? 0.8) * 100),
+  };
+  cognitiveEditVisible.value = true;
+}
+
+/** 保存认知条目编辑（后端会把摘要标记为待重算，下次注入自动用当前条目兜底） */
+async function saveCognitiveEdit() {
+  if (!cognitiveEditItem.value) return;
+  const title = cognitiveEditForm.value.title.trim();
+  const content = cognitiveEditForm.value.content.trim();
+  if (!title || !content) {
+    await showMessageDialog('保存失败', '标题与内容不能为空');
+    return;
+  }
+  try {
+    const res = await window.electron.memory.cognitiveEdit({
+      id: cognitiveEditItem.value.id,
+      fields: {
+        title,
+        content,
+        confidence: Math.min(Math.max(cognitiveEditForm.value.confidencePercent / 100, 0), 1),
+      },
+    });
+    if (!res.success) {
+      await showMessageDialog('保存失败', res.error || '保存失败');
+      return;
+    }
+    cognitiveEditVisible.value = false;
+    await loadCognitiveModels();
+  } catch (err) {
+    console.error('[MemoryView] Save cognitive item failed:', err);
   }
 }
 
@@ -2280,6 +2327,9 @@ watch(() => stats.value, () => {
                       </div>
                     </div>
                     <div class="rule-actions">
+                      <button class="icon-btn" title="编辑" @click="openCognitiveEdit(item)">
+                        <component :is="actionIcons.edit" :size="14" :stroke-width="1.8" />
+                      </button>
                       <button class="icon-btn" :title="item.is_frozen === 1 ? '解冻' : '冻结'" @click="toggleFreezeCognitive(item.id)">
                         <component :is="freezeIcon" :size="14" :stroke-width="1.8" />
                       </button>
@@ -2664,6 +2714,31 @@ watch(() => stats.value, () => {
           <div class="modal-actions">
             <button @click="showEditModal = false" class="btn-cancel">取消</button>
             <button @click="saveEdit" class="btn-save">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 编辑认知条目 -->
+      <div v-if="cognitiveEditVisible" class="modal-overlay" @click.self="cognitiveEditVisible = false">
+        <div class="modal-card" ref="cognitiveEditRef" v-bind="cognitiveEditAttrs">
+          <div class="modal-header"><h3>编辑认知条目</h3></div>
+          <div class="edit-form">
+            <label>维度</label>
+            <div class="cog-edit-dim">{{ cognitiveEditItem ? (dimensionLabels[cognitiveEditItem.dimension] || cognitiveEditItem.dimension) : '-' }}</div>
+            <label>标题</label>
+            <input v-model="cognitiveEditForm.title" class="form-input" maxlength="100" />
+            <label>内容</label>
+            <textarea v-model="cognitiveEditForm.content" class="form-textarea" rows="4" maxlength="500"></textarea>
+            <label>置信度（{{ cognitiveEditForm.confidencePercent }}%）</label>
+            <input
+              v-model.number="cognitiveEditForm.confidencePercent"
+              type="range" min="0" max="100" step="5"
+              class="cog-confidence-range"
+            />
+          </div>
+          <div class="modal-actions">
+            <button @click="cognitiveEditVisible = false" class="btn-cancel">取消</button>
+            <button @click="saveCognitiveEdit" class="btn-save">保存</button>
           </div>
         </div>
       </div>
@@ -4911,6 +4986,18 @@ watch(() => stats.value, () => {
 .edit-form label {
   font-size: var(--fs-sm);
   color: var(--text-2);
+}
+
+/* 认知条目编辑：维度为只读展示，置信度用滑杆调整 */
+.cog-edit-dim {
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  padding-bottom: 2px;
+}
+
+.cog-confidence-range {
+  width: 100%;
+  accent-color: var(--accent);
 }
 
 .source-list {
