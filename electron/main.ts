@@ -24,7 +24,6 @@ import { registerCommunicationHandlers } from './extension-tools/communication-s
 import { BrowserWindowManager } from './browser/browser-window-manager';
 import { registerBrowserHandlers } from './extension-tools/browser-handlers';
 import { createBrowserAgentTools } from './extension-tools/browser-agent-tools';
-import { injectBrowserManager } from './llm';
 import { dynamicToolRegistry } from './toolbox-service';
 import { agentTools } from './agent-tools';
 import { extensionAgentTools } from './extension-tools/agent-definitions';
@@ -552,8 +551,7 @@ app.whenReady().then(async () => {
   // 主窗口创建后，初始化 BrowserWindowManager 和浏览器 Agent 工具
   if (win) {
     browserManager = new BrowserWindowManager(win);
-    // 注入浏览器管理器到 LLM Agent Loop，用于拦截 __BROWSER_OPEN__ 标记
-    injectBrowserManager(() => browserManager);
+    // web_open 直接在工具内部通过 browserManager 打开，不再依赖 Agent Loop 拦截标记
     const browserAgentTools = createBrowserAgentTools(browserManager);
     for (const tool of browserAgentTools) {
       dynamicToolRegistry.registerExtensionTool(tool);

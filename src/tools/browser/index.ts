@@ -44,7 +44,8 @@ export const browserTool: ToolDefinition = {
             },
             max_length: {
               type: 'number',
-              description: '返回内容的最大字符数，默认 5000',
+              description:
+                '返回内容的最大字符数，默认 5000；允许范围 1000-20000（超出部分会被截断）',
             },
           },
           required: ['url'],
@@ -56,17 +57,21 @@ export const browserTool: ToolDefinition = {
       function: {
         name: 'web_search',
         description:
-          '搜索互联网，返回搜索结果列表。每个结果包含标题、链接和摘要。当需要查找网络上的信息时使用此工具。',
+          '在互联网上搜索信息，返回若干条结果（标题、链接、摘要）。用于发现信息来源：摘要可能过时或被截断，需要具体细节时请随后用 web_fetch 读取链接正文。' +
+          'query 必须原样使用用户给出的搜索词，不要自行缩写、删减或改写关键词（例如用户说"国产手机发布"，就必须传"国产手机发布"，不能只传"国产"）；' +
+          '只有用户给的是整句话（如"帮我查一下最近国产手机发布的情况"）时才从中提取关键词，并可加 site:、filetype: 等操作符收窄范围。' +
+          '搜索结果不含发布时间，涉及"最新/近期"的结论请用 web_fetch 核实日期。',
         parameters: {
           type: 'object',
           properties: {
             query: {
               type: 'string',
-              description: '搜索关键词',
+              description:
+                '搜索关键词：原样使用用户给出的搜索词，不要缩写或删减（可用 site: / filetype: 等操作符）',
             },
             count: {
               type: 'number',
-              description: '返回结果数量，默认 5，最大 10',
+              description: '返回结果数量，默认 5；允许范围 1-10（超出会被钳制）',
             },
           },
           required: ['query'],

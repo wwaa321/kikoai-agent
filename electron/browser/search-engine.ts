@@ -1,21 +1,71 @@
 /**
  * search-engine.ts — 多引擎降级搜索引擎
  *
- * 实现 D2 决策方案 B：Bing HTML → 百度 HTML → 浏览器自动化
+ * 实现 D2 决策方案 B：Bing RSS → Bing HTML → 百度 HTML → 浏览器自动化
  *
  * 关键设计：
  * - 使用 Electron net.fetch（Chromium 网络栈）绕过 TLS 指纹检测
  * - 三个后端按优先级降级，确保在各种网络环境下可用
- * - Agent 场景请求频率低，不易触发反爬
+ * - 结果集相关度过低（反爬返回垃圾结果）时继续降级，而不是当成成功
+ * - 短 TTL 缓存，避免 Agent 循环里重复查询同一关键词
+ *
+ * HTML 解析与相关性判定已抽到 search-parsers.ts（纯函数，可单测）。
  */
 
 import { BrowserWindow, net } from 'electron';
+import {
+  computeRelevance,
+  isBaiduRedirect,
+  MIN_RELEVANCE,
+  normalizeResultCount,
+  parseBaiduHtml,
+  parseBingHtml,
+  parseBingRss,
+  resolveBingRedirect,
+  type SearchResult,
+} from './search-parsers';
 
-/** 搜索结果条目 */
-export interface SearchResult {
-  title: string;
-  url: string;
-  snippet: string;
+export type { SearchResult } from './search-parsers';
+
+/** 缓存有效期：Agent 一轮任务里重复 query 很常见，5 分钟足够吃掉绝大部分重复请求 */
+const CACHE_TTL_MS = 5 * 60 * 1000;
+/** 缓存条目上限（LRU 淘汰），防止长期运行无限增长 */
+const CACHE_MAX_ENTRIES = 50;
+
+/** 搜索结果缓存：key = 数量 + 归一化查询词 */
+const searchCache = new Map<string, { at: number; value: SearchResponse }>();
+
+interface SearchResponse {
+  results: SearchResult[];
+  backend: string;
+}
+
+/** 生成缓存 key（大小写与首尾空白归一化） */
+function cacheKey(query: string, count: number): string {
+  return `${count}|${query.trim().toLowerCase()}`;
+}
+
+/** 读缓存：过期即删除；命中时刷新 LRU 顺序 */
+function readCache(key: string): SearchResponse | null {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    searchCache.delete(key);
+    return null;
+  }
+  // 重新插入以刷新 Map 的插入顺序（充当 LRU）
+  searchCache.delete(key);
+  searchCache.set(key, hit);
+  return hit.value;
+}
+
+/** 写缓存：仅缓存"相关度达标"的结果，弱结果不缓存以便下次重新尝试 */
+function writeCache(key: string, value: SearchResponse): void {
+  if (searchCache.size >= CACHE_MAX_ENTRIES) {
+    const oldest = searchCache.keys().next();
+    if (!oldest.done) searchCache.delete(oldest.value);
+  }
+  searchCache.set(key, { at: Date.now(), value });
 }
 
 /** 搜索后端接口 */
@@ -31,6 +81,26 @@ const BROWSER_HEADERS = {
   'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
   Accept:
     'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+};
+
+// ========== S0: Bing RSS（首选，结构化输出）==========
+
+const bingRssBackend: SearchBackend = {
+  name: 'bing-rss',
+  search: async (query, count) => {
+    const url = `https://cn.bing.com/search?q=${encodeURIComponent(query)}&count=${count}&format=rss`;
+
+    const response = await net.fetch(url, {
+      headers: BROWSER_HEADERS,
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Bing RSS HTTP ${response.status}`);
+    }
+
+    return parseBingRss(await response.text(), count);
+  },
 };
 
 // ========== S1: Bing HTML 直接抓取 ==========
@@ -100,6 +170,7 @@ const browserAutoBackend: SearchBackend = {
 
 /** 搜索后端优先级链 */
 const backends: SearchBackend[] = [
+  bingRssBackend,
   bingHtmlBackend,
   baiduHtmlBackend,
   browserAutoBackend,
@@ -108,130 +179,82 @@ const backends: SearchBackend[] = [
 /**
  * 统一搜索入口：多引擎自动降级
  *
- * 按优先级尝试：Bing HTML → 百度 HTML → 浏览器自动化
- * 任一后端成功即返回，全部失败则抛出最后一个错误
+ * 流程：缓存 → Bing HTML → 百度 HTML → 浏览器自动化
+ * 每个后端的结果先算相关度：
+ * - 达标 → 直接返回并写缓存
+ * - 不达标 → 记为"弱候选"并继续降级（反爬常返回 200 + 垃圾结果，不能当成功）
+ * 若所有后端都不达标，返回相关度最高的一组，至少不让调用方空手而归。
  */
 export async function searchWithFallback(
   query: string,
   count: number = 5
-): Promise<{ results: SearchResult[]; backend: string }> {
-  let lastError: Error | null = null;
+): Promise<SearchResponse> {
+  // 数量钳制统一收口在此（Agent 工具与渲染进程 IPC 两条入口共用）
+  const safeCount = normalizeResultCount(count);
+
+  const key = cacheKey(query, safeCount);
+  const cached = readCache(key);
+  if (cached) {
+    console.log(`[Search] Cache hit for "${query}" (${cached.results.length} results)`);
+    return cached;
+  }
+
+  // 逐后端收集失败原因，失败时一并回传给调用方，便于模型/用户判断下一步
+  const failures: string[] = [];
+  /** 有结果但相关度不足的后端，按相关度排序后兜底返回 */
+  const weakCandidates: Array<SearchResponse & { score: number }> = [];
 
   for (const backend of backends) {
+    // 已有弱候选时跳过"浏览器自动化"：它同样是 Bing，只会用同一批垃圾结果换 25s 等待
+    if (weakCandidates.length > 0 && backend.name === 'browser-automation') {
+      continue;
+    }
+
     try {
-      const results = await backend.search(query, count);
-      if (results && results.length > 0) {
-        console.log(
-          `[Search] Success with ${backend.name}, got ${results.length} results`
-        );
-        return { results, backend: backend.name };
+      const results = await backend.search(query, safeCount);
+      if (!results || results.length === 0) {
+        failures.push(`${backend.name}: 无结果`);
+        continue;
       }
+
+      const score = computeRelevance(query, results);
+      if (score >= MIN_RELEVANCE) {
+        const value: SearchResponse = { results, backend: backend.name };
+        console.log(
+          `[Search] Success with ${backend.name}, ${results.length} results, relevance=${score.toFixed(2)}`
+        );
+        writeCache(key, value);
+        return value;
+      }
+
+      console.warn(
+        `[Search] Backend ${backend.name} returned ${results.length} results but relevance=${score.toFixed(2)} < ${MIN_RELEVANCE}, trying next backend`
+      );
+      weakCandidates.push({ results, backend: backend.name, score });
+      failures.push(
+        `${backend.name}: 结果相关度过低（${score.toFixed(2)}，可能是反爬返回的无关结果）`
+      );
     } catch (e: any) {
       console.warn(`[Search] Backend ${backend.name} failed:`, e.message);
-      lastError = e;
+      failures.push(`${backend.name}: ${e.message}`);
     }
   }
 
-  throw lastError || new Error('所有搜索后端均失败');
-}
-
-// ========== HTML 解析函数 ==========
-
-/**
- * 解析 Bing 搜索结果 HTML
- * 核心选择器：li.b_algo > h2 a（标题链接）+ .b_caption p（摘要）
- */
-function parseBingHtml(
-  html: string,
-  count: number
-): SearchResult[] {
-  const results: SearchResult[] = [];
-
-  // 使用正则提取搜索结果（避免引入 jsdom 依赖）
-  // Bing 搜索结果结构：<li class="b_algo">...<h2><a href="...">标题</a></h2>...<p>摘要</p>...</li>
-  const algoRegex =
-    /<li\s+class="b_algo"[^>]*>([\s\S]*?)<\/li>\s*(?=<li\s+class="b_algo"|<\/ol>)/gi;
-  let match: RegExpExecArray | null;
-
-  while ((match = algoRegex.exec(html)) !== null && results.length < count) {
-    const block = match[1];
-
-    // 提取标题和链接
-    const titleMatch = block.match(
-      /<h2[^>]*>\s*<a\s+[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/
+  // 全部后端都没有达标结果：返回相关度最高的一组（不写缓存，下次仍会重新尝试）
+  if (weakCandidates.length > 0) {
+    weakCandidates.sort((a, b) => b.score - a.score);
+    const best = weakCandidates[0];
+    console.warn(
+      `[Search] All backends below relevance threshold, returning best effort from ${best.backend} (${best.score.toFixed(2)})`
     );
-    if (!titleMatch) continue;
-
-    let url = titleMatch[1];
-    const title = stripHtmlTags(titleMatch[2]).trim();
-
-    // 解包 Bing 重定向链接（uddg= 或新版 u=a1<base64url> 两种形态）
-    url = resolveBingRedirect(url);
-
-    // 提取摘要
-    const snippetMatch = block.match(
-      /<div\s+class="b_caption"[^>]*>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/
-    );
-    const snippet = snippetMatch
-      ? stripHtmlTags(snippetMatch[1]).trim()
-      : '';
-
-    // 只保留可访问的 http(s) 链接（非法协议结果直接丢弃）
-    if (title && url && /^https?:\/\//i.test(url)) {
-      results.push({ title, url, snippet });
-    }
+    return { results: best.results, backend: best.backend };
   }
 
-  return results;
+  throw new Error(`所有搜索后端均失败（${failures.join('；')}）`);
 }
 
-/**
- * 解析百度搜索结果 HTML
- * 核心选择器：div.result.c-container > h3 a（标题链接）
- */
-function parseBaiduHtml(
-  html: string,
-  count: number
-): SearchResult[] {
-  const results: SearchResult[] = [];
-
-  // 百度搜索结果结构：<div class="result c-container ...">...<h3 class="t"><a href="...">标题</a></h3>...</div>
-  const resultRegex =
-    /<div\s+class="result\s+c-container[^"]*"[^>]*>([\s\S]*?)<\/div>\s*(?=<div\s+class="result\s+c-container|$)/gi;
-  let match: RegExpExecArray | null;
-
-  while ((match = resultRegex.exec(html)) !== null && results.length < count) {
-    const block = match[1];
-
-    // 提取标题和链接
-    const titleMatch = block.match(
-      /<h3[^>]*>\s*<a\s+[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/
-    );
-    if (!titleMatch) continue;
-
-    // 优先使用结果节点上的 mu 属性（百度常直接给出目标地址），否则先用跳转链占位
-    const muMatch = block.match(/mu="([^"]+)"/);
-    const url = muMatch ? muMatch[1].replace(/&amp;/g, '&') : titleMatch[1];
-    const title = stripHtmlTags(titleMatch[2]).trim();
-
-    // 提取摘要（多种选择器兜底）
-    const snippetMatch =
-      block.match(
-        /<span\s+class="content-right_[^"]*"[^>]*>([\s\S]*?)<\/span>/
-      ) ||
-      block.match(/<span\s+class="c-abstract[^"]*"[^>]*>([\s\S]*?)<\/span>/);
-    const snippet = snippetMatch
-      ? stripHtmlTags(snippetMatch[1]).trim()
-      : '';
-
-    // 只保留可访问的 http(s) 链接（非法协议结果直接丢弃）
-    if (title && url && /^https?:\/\//i.test(url)) {
-      results.push({ title, url, snippet });
-    }
-  }
-
-  return results;
-}
+// HTML 解析（parseBingHtml / parseBaiduHtml / resolveBingRedirect / stripHtmlTags）
+// 已统一迁移到 search-parsers.ts，本文件只保留网络请求与降级编排。
 
 /**
  * 使用 Electron BrowserWindow 自动化搜索
@@ -341,7 +364,8 @@ async function searchWithBrowser(
             document.querySelectorAll('.result.c-container, .c-container').forEach((el, i) => {
               if (i >= ${count}) return;
               const titleEl = el.querySelector('h3 a');
-              const snippetEl = el.querySelector('.content-right_8Zs40') || el.querySelector('.c-abstract');
+              // 百度摘要类名带轮换 hash（如 content-right_8Zs40），按前缀匹配，避免写死失效
+              const snippetEl = el.querySelector('[class^="content-right_"]') || el.querySelector('.c-abstract');
               if (titleEl) {
                 results.push({
                   title: titleEl.textContent.trim(),
@@ -377,56 +401,6 @@ async function searchWithBrowser(
   }
 }
 
-/** 百度结果跳转链特征 */
-const BAIDU_REDIRECT_RE = /^https?:\/\/(?:[^/]+\.)?baidu\.com\/link\?/i;
-
-/** 判断是否为百度跳转链 */
-function isBaiduRedirect(url: string): boolean {
-  return BAIDU_REDIRECT_RE.test(url);
-}
-
-/**
- * 解析 Bing 重定向链接
- * 兼容两种形态：
- * 1. 旧版 bing.com/ck/a?...&uddg=<URL 编码的真实地址>
- * 2. 新版 bing.com/ck/a?...&u=a1<base64url>（a1 前缀表示 URL 类型）
- * 解析失败时原样返回，保证不丢结果
- */
-function resolveBingRedirect(rawUrl: string): string {
-  // href 中可能带有 &amp; 实体，先还原再拆分参数
-  const url = rawUrl.replace(/&amp;/g, '&');
-
-  // 形态1：uddg 参数
-  const uddg = url.match(/[?&]uddg=([^&]+)/);
-  if (uddg) {
-    try {
-      return decodeURIComponent(uddg[1]);
-    } catch {
-      /* 继续尝试形态2 */
-    }
-  }
-
-  // 形态2：u=a1<base64url>
-  const uParam = url.match(/[?&]u=([^&]+)/);
-  if (uParam) {
-    try {
-      let value = decodeURIComponent(uParam[1]);
-      if (value.startsWith('a1')) value = value.slice(2);
-      // base64url → base64，并补齐 padding
-      value = value.replace(/-/g, '+').replace(/_/g, '/');
-      const pad = value.length % 4;
-      if (pad) value += '='.repeat(4 - pad);
-      const decoded = Buffer.from(value, 'base64').toString('utf8');
-      const candidate = decoded.includes('%') ? decodeURIComponent(decoded) : decoded;
-      if (/^https?:\/\//i.test(candidate)) return candidate;
-    } catch {
-      /* 解码失败则保留原链接 */
-    }
-  }
-
-  return rawUrl;
-}
-
 /**
  * 解析百度跳转链为真实地址
  * 先按重定向跟随（多数情况直接得到目标 URL）；
@@ -454,16 +428,3 @@ async function resolveBaiduRedirect(url: string): Promise<string> {
   return url;
 }
 
-/** 去除 HTML 标签，保留纯文本 */
-function stripHtmlTags(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}

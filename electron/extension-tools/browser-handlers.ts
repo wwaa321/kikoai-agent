@@ -29,6 +29,7 @@ export function registerBrowserHandlers(
       try {
         // format 仅接受 text/markdown，未指定时默认 text（阅读/摘要场景信噪比更高）
         const format: FetchFormat = args.format === 'markdown' ? 'markdown' : 'text';
+        // 长度钳制与 URL 协议校验由 fetchPageContent 统一处理
         const maxLength = args.max_length || 5000;
 
         const result = await fetchPageContent(args.url, format, maxLength);
@@ -44,8 +45,8 @@ export function registerBrowserHandlers(
     'browser:search',
     async (_event, args: { query: string; count?: number }) => {
       try {
-        const count = Math.min(args.count || 5, 10);
-        const { results, backend } = await searchWithFallback(args.query, count);
+        // 数量钳制由 searchWithFallback 统一处理，此处不重复实现，避免两处规则漂移
+        const { results, backend } = await searchWithFallback(args.query, args.count);
         return { success: true, data: results, backend };
       } catch (err: any) {
         return { success: false, error: `搜索失败: ${err.message}` };

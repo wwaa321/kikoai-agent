@@ -21,6 +21,16 @@ export type FetchFormat = 'text' | 'markdown';
 const LOAD_URL_TIMEOUT_MS = 15000;
 const EXEC_JS_TIMEOUT_MS = 10000;
 const OVERALL_TIMEOUT_MS = 30000;
+
+/**
+ * 返回正文的长度范围（字符）
+ *
+ * 上限是硬约束而非建议：正文会整体进入模型上下文，模型自行传一个很大的
+ * max_length 就能把上下文窗口一次吃满，因此必须在下游统一钳制。
+ */
+const MIN_CONTENT_LENGTH = 1000;
+const MAX_CONTENT_LENGTH = 20000;
+const DEFAULT_CONTENT_LENGTH = 5000;
 /** did-finish-load 后给 SPA 的额外渲染时间 */
 const RENDER_WAIT_MIN_MS = 500;
 /** 渲染等待兜底上限 */
@@ -148,14 +158,45 @@ const turndown = new TurndownService({
 turndown.remove(['script', 'style', 'noscript']);
 
 /**
+ * 校验并归一化待抓取 URL
+ *
+ * 安全边界：Agent 工具的参数由模型生成，而模型可能被网页内容注入诱导，
+ * 传入 file://（读本地文件）、javascript:、自定义协议等。一旦交给
+ * BrowserWindow 加载，就变成越权读取本机文件。此处只放行 http/https。
+ * @returns 归一化后的 URL；非法协议或无法解析时返回 null
+ */
+function normalizeHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    // URL 解析失败（缺少协议、含非法字符等）一律拒绝
+    return null;
+  }
+}
+
+/**
  * 用隐藏窗口加载网页并提取内容
  * @returns 形如「标题: xxx\nURL: xxx\n\n正文」的字符串；失败时返回错误文案（不抛异常）
  */
 export async function fetchPageContent(
   url: string,
   format: FetchFormat = 'text',
-  maxLength: number = 5000
+  maxLength: number = DEFAULT_CONTENT_LENGTH
 ): Promise<string> {
+  // 协议白名单 + 长度钳制统一收口在此，Agent 工具与渲染进程 IPC 两条入口共用
+  const targetUrl = normalizeHttpUrl(url);
+  if (!targetUrl) {
+    return `无效的网页地址（仅支持 http/https）: ${String(url ?? '(空)')}`;
+  }
+
+  const requestedLength = Number(maxLength);
+  const contentLimit = Number.isFinite(requestedLength)
+    ? Math.min(MAX_CONTENT_LENGTH, Math.max(MIN_CONTENT_LENGTH, Math.floor(requestedLength)))
+    : DEFAULT_CONTENT_LENGTH;
+
   const fetchWin = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -179,13 +220,13 @@ export async function fetchPageContent(
 
   // 整体超时兜底：无论何种原因挂起，30s 后强制销毁窗口
   const overallTimer = setTimeout(() => {
-    console.warn(`[web_fetch] 整体超时（${OVERALL_TIMEOUT_MS}ms），强制销毁窗口: ${url}`);
+    console.warn(`[web_fetch] 整体超时（${OVERALL_TIMEOUT_MS}ms），强制销毁窗口: ${targetUrl}`);
     safeDestroy();
   }, OVERALL_TIMEOUT_MS);
 
   try {
     await Promise.race([
-      fetchWin.webContents.loadURL(url),
+      fetchWin.webContents.loadURL(targetUrl),
       new Promise<never>((_, reject) =>
         setTimeout(
           () => reject(new Error(`页面加载超时（${LOAD_URL_TIMEOUT_MS / 1000}s）`)),
@@ -211,14 +252,14 @@ export async function fetchPageContent(
       fetchWin.webContents.executeJavaScript(buildExtractScript(format)),
       new Promise<null>((resolve) =>
         setTimeout(() => {
-          console.warn(`[web_fetch] executeJavaScript 超时（${EXEC_JS_TIMEOUT_MS}ms）: ${url}`);
+          console.warn(`[web_fetch] executeJavaScript 超时（${EXEC_JS_TIMEOUT_MS}ms）: ${targetUrl}`);
           resolve(null);
         }, EXEC_JS_TIMEOUT_MS)
       ),
     ]);
 
     if (!extracted || !extracted.text) {
-      return `无法提取网页内容: ${url}`;
+      return `无法提取网页内容: ${targetUrl}`;
     }
 
     // 按 format 生成内容：markdown 走 Turndown，text 直接用压缩后的纯文本
@@ -234,12 +275,12 @@ export async function fetchPageContent(
     }
     content = content.replace(/\n{3,}/g, '\n\n').trim();
 
-    if (content.length > maxLength) {
-      content = content.substring(0, maxLength) + `\n\n[...内容已截断，共 ${content.length} 字符]`;
+    if (content.length > contentLimit) {
+      content = content.substring(0, contentLimit) + `\n\n[...内容已截断，共 ${content.length} 字符]`;
     }
 
-    const title = extracted.title || url;
-    return `标题: ${title}\nURL: ${url}\n\n${content}`;
+    const title = extracted.title || targetUrl;
+    return `标题: ${title}\nURL: ${targetUrl}\n\n${content}`;
   } catch (err: any) {
     return `获取网页失败: ${err.message}`;
   } finally {

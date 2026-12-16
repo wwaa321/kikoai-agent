@@ -10,6 +10,7 @@
     "dev:vite": "vite",
     "dev:electron": "wait-on tcp:5173 && tsc -p electron/tsconfig.json && electron .",
     "build": "cross-env ELECTRON_BUILDER_CACHE=./.cache vue-tsc && vite build && tsc -p electron/tsconfig.json && electron-builder",
+    "test:electron": "tsc -p electron/tsconfig.json && node --test tests/search-parsers.test.js",
     "fix:sqlite": "cd node_modules/sqlite3 && npx prebuild-install --runtime napi --target 6",
     "postinstall": "electron-builder install-app-deps"
   },

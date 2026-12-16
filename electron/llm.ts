@@ -1,11 +1,10 @@
-import { ipcMain, shell } from 'electron';
+import { ipcMain } from 'electron';
 import OpenAI from 'openai';
 import sqlite3 from 'sqlite3';
 import { AgentStep } from './agent-tools';
 import { StreamAccumulator, ReasoningDeltaThrottle } from './stream-accumulator';
 import { dynamicToolRegistry } from './toolbox-service';
 import { getMemoryService } from './memory-service';
-import type { BrowserWindowManager } from './browser/browser-window-manager';
 import { isCapabilityRegistrationIntent, CAPABILITY_REGISTRATION_KNOWLEDGE, consumeCapabilityExecutionKnowledge } from './extension-tools/capability-agent-knowledge';
 // T1.6a：会话级 MCP 挂载过滤（conversations.mcp_mounted，设计方案 §8 T1.6）
 import { getConversationMountedServers } from './mcp/mcp-db';
@@ -14,14 +13,6 @@ import { getToolOwnerServer } from './mcp/mcp-tool-index';
 import { HITLType, HITL_DEFAULT_TIMEOUT } from './hitl-types';
 import type { HITLRequest, HITLResponse, HITLDeclaration, HITLDetailBlock, HITLDetailDeclaration } from './hitl-types';
 import { estimateMessagesTokens, resolveContextWindow, type ContextUsageEvent } from './context-usage';
-
-/** 浏览器管理器获取函数，由 main.ts 在初始化后注入，避免循环依赖 */
-let _getBrowserManager: (() => BrowserWindowManager | null) | null = null;
-
-/** 注入浏览器管理器获取函数（由 main.ts 调用） */
-export function injectBrowserManager(getter: () => BrowserWindowManager | null) {
-  _getBrowserManager = getter;
-}
 
 interface LLMProvider {
   id: string;
@@ -1292,27 +1283,6 @@ export class LLMService {
             console.error(`[Agent]   Failed to parse custom expression marker:`, parseErr);
             result = `自定义表情标记解析失败，表达式未显示`;
           }
-        }
-
-        // 拦截浏览器打开标记：在内置浏览器中打开 URL
-        if (result.startsWith('__BROWSER_OPEN__:')) {
-          const url = result.replace('__BROWSER_OPEN__:', '');
-          const manager = _getBrowserManager?.();
-          if (manager) {
-            manager.createBrowserWindow(url);
-            console.log(`[Agent]   Opened in internal browser: ${url}`);
-            result = `已在内置浏览器中打开: ${url}`;
-          } else {
-            result = `浏览器模块未初始化，无法打开: ${url}`;
-          }
-        }
-
-        // 拦截浏览器打开标记：在外部浏览器中打开 URL
-        if (result.startsWith('__BROWSER_OPEN_EXTERNAL__:')) {
-          const url = result.replace('__BROWSER_OPEN_EXTERNAL__:', '');
-          await shell.openExternal(url);
-          console.log(`[Agent]   Opened in external browser: ${url}`);
-          result = `已在外部浏览器中打开: ${url}`;
         }
 
         // 将工具结果加入消息历史
