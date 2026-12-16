@@ -1,4 +1,4 @@
-/**
+﻿/**
  * search-engine.ts — 多引擎降级搜索引擎
  *
  * 实现 D2 决策方案 B：Bing RSS → Bing HTML → 百度 HTML → 浏览器自动化
@@ -12,7 +12,8 @@
  * HTML 解析与相关性判定已抽到 search-parsers.ts（纯函数，可单测）。
  */
 
-import { BrowserWindow, net } from 'electron';
+import { net } from 'electron';
+import { acquireFetchSlot, createFetchWindow } from './fetch-window';
 import {
   computeRelevance,
   isBaiduRedirect,
@@ -266,6 +267,9 @@ export async function searchWithFallback(
  * - executeJavaScript 超时：10s（防止页面 JS 阻塞）
  * - 整体超时兜底：25s（确保窗口一定被销毁，防止资源泄漏）
  * - finally 使用 destroy() 而非 close()：避免 beforeunload 钩子阻塞清理
+ *
+ * ★ 窗口由 fetch-window 统一创建：专用内存分区 + 拦截图片/字体/媒体请求，
+ *   并通过并发闸门与 web_fetch 的窗口抓取共享名额（本函数只解析结果页 DOM，不依赖图片）。
  */
 async function searchWithBrowser(
   query: string,
@@ -284,18 +288,11 @@ async function searchWithBrowser(
       ? `https://cn.bing.com/search?q=${encodeURIComponent(query)}&count=${count}`
       : `https://www.baidu.com/s?wd=${encodeURIComponent(query)}&rn=${count}`;
 
-  // 创建隐藏的浏览器窗口
-  const searchWin = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    show: false,
-    webPreferences: {
-      offscreen: true,
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-    },
-  });
+  // 并发闸门：与 web_fetch 的窗口抓取共用额度，避免同时拉起多个渲染进程
+  const releaseSlot = await acquireFetchSlot();
+
+  // 创建隐藏的浏览器窗口（专用分区 + 已拦截图片/字体/媒体请求）
+  const searchWin = createFetchWindow();
 
   // ★ 安全销毁：幂等，防止 finally 与超时定时器重复触发
   let destroyed = false;
@@ -315,6 +312,12 @@ async function searchWithBrowser(
   }, OVERALL_TIMEOUT_MS);
 
   try {
+    // ★ did-finish-load 必须在 loadURL 之前注册：loadURL 本身就是"did-finish-load 时 resolve"，
+    // 若在 await 之后才 once()，事件已错过，只能等满 RENDER_WAIT_MAX_MS（实测白等 5s）
+    const loadFinished = new Promise<void>((resolve) => {
+      searchWin.webContents.once('did-finish-load', () => resolve());
+    });
+
     // ★ loadURL 带超时：防止搜索页慢响应/反爬挑战页挂起
     await Promise.race([
       searchWin.webContents.loadURL(searchUrl),
@@ -327,19 +330,11 @@ async function searchWithBrowser(
     ]);
 
     // ★ 渲染等待：事件驱动（did-finish-load）+ 兜底超时，替代原先固定 2s
-    await new Promise<void>((resolve) => {
-      let resolved = false;
-      const finish = (): void => {
-        if (!resolved) {
-          resolved = true;
-          resolve();
-        }
-      };
-      searchWin.webContents.once('did-finish-load', () => {
-        setTimeout(finish, RENDER_WAIT_MIN_MS);
-      });
-      setTimeout(finish, RENDER_WAIT_MAX_MS);
-    });
+    await Promise.race([
+      loadFinished,
+      new Promise<void>((resolve) => setTimeout(resolve, RENDER_WAIT_MAX_MS)),
+    ]);
+    await new Promise<void>((resolve) => setTimeout(resolve, RENDER_WAIT_MIN_MS));
 
     // ★ executeJavaScript 带超时：防止页面 JS 阻塞
     const results = await Promise.race([
@@ -398,6 +393,8 @@ async function searchWithBrowser(
     clearTimeout(overallTimer);
     // ★ 强制销毁窗口：destroy 而非 close，避免 beforeunload 钩子阻塞清理
     safeDestroy();
+    // ★ 释放窗口名额（幂等，超时与异常路径同样会执行）
+    releaseSlot();
   }
 }
 

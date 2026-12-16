@@ -1,4 +1,4 @@
-/**
+﻿/**
  * page-extractor.ts — 网页正文提取（web_fetch 的唯一实现）
  *
  * 原先 browser-handlers.ts（渲染进程 IPC）与 browser-agent-tools.ts（Agent 工具）
@@ -6,13 +6,21 @@
  * - format = 'text'     → 纯文本，保留段落边界（默认，信噪比最高）
  * - format = 'markdown' → Turndown 转换后的 Markdown，保留链接/结构
  *
+ * 分级抓取（性能优化）：
+ * - 第一级 net.fetch：直接 HTTP 拉一次，按 content-type 分流。
+ *   JSON / 纯文本 / XML 这类"本身就是要的正文"直接返回，完全不建窗口；
+ * - 第二级隐藏窗口渲染：只有 HTML（含 SPA，正文靠 JS 渲染）才升级到隐藏 BrowserWindow，
+ *   并在该窗口上拦截图片/字体/媒体请求，减少带宽与渲染耗时。
+ * 两条路径共用同一套截断与输出格式，保证切换时对调用方无感。
+ *
  * 超时保护：
- * - loadURL 15s / executeJavaScript 10s / 整体兜底 30s，确保窗口一定被销毁
+ * - 静态抓取 10s；loadURL 15s / executeJavaScript 10s / 整体兜底 30s，确保窗口一定被销毁
  * - 清理使用 destroy() 而非 close()，避免 beforeunload 钩子阻塞
  */
 
-import { BrowserWindow } from 'electron';
+import { net } from 'electron';
 import TurndownService from 'turndown';
+import { acquireFetchSlot, createFetchWindow } from './fetch-window';
 
 /** 返回格式：text 为默认（阅读类场景更完整），markdown 用于需要链接/结构的场景 */
 export type FetchFormat = 'text' | 'markdown';
@@ -31,10 +39,26 @@ const OVERALL_TIMEOUT_MS = 30000;
 const MIN_CONTENT_LENGTH = 1000;
 const MAX_CONTENT_LENGTH = 20000;
 const DEFAULT_CONTENT_LENGTH = 5000;
-/** did-finish-load 后给 SPA 的额外渲染时间 */
+/** dom-ready 后给 SPA 的额外渲染时间 */
 const RENDER_WAIT_MIN_MS = 500;
-/** 渲染等待兜底上限 */
-const RENDER_WAIT_MAX_MS = 8000;
+
+/** 第一级 net.fetch 的超时（纯 HTTP 拉取，不需要等渲染） */
+const STATIC_FETCH_TIMEOUT_MS = 10000;
+/**
+ * 非 HTML 响应的体积上限（字节）
+ *
+ * 直接把响应体读成字符串，若服务端返回一个超大文件（如误标为 text/plain 的压缩包），
+ * 会一次性吃掉数百 MB 内存。超过上限按"非网页正文"处理，不读取 body。
+ */
+const STATIC_FETCH_MAX_BYTES = 8 * 1024 * 1024;
+
+/** 静态抓取请求头：伪装成普通浏览器，减少被服务端按 UA 拦截的概率 */
+const STATIC_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.9,*/*;q=0.8',
+};
 
 /** 正文节点内需要剔除的噪音选择器 */
 const NOISE_SELECTORS = [
@@ -177,37 +201,139 @@ function normalizeHttpUrl(raw: unknown): string | null {
   }
 }
 
+/** 第一级抓取的结果：要么直接可返回，要么明确告知"该升级到窗口渲染" */
+type StaticFetchResult =
+  | { kind: 'ok'; title: string; content: string }
+  | { kind: 'html' }
+  | { kind: 'binary'; detail: string }
+  | { kind: 'error'; detail: string };
+
 /**
- * 用隐藏窗口加载网页并提取内容
- * @returns 形如「标题: xxx\nURL: xxx\n\n正文」的字符串；失败时返回错误文案（不抛异常）
+ * 按 content-type 判定响应类别
+ *
+ * 保守策略：缺失或无法识别的类型一律按 HTML 处理（升级窗口渲染），
+ * 因为窗口渲染的正文提取质量最高，宁可慢一点也不返回残缺内容。
  */
-export async function fetchPageContent(
-  url: string,
-  format: FetchFormat = 'text',
-  maxLength: number = DEFAULT_CONTENT_LENGTH
-): Promise<string> {
-  // 协议白名单 + 长度钳制统一收口在此，Agent 工具与渲染进程 IPC 两条入口共用
-  const targetUrl = normalizeHttpUrl(url);
-  if (!targetUrl) {
-    return `无效的网页地址（仅支持 http/https）: ${String(url ?? '(空)')}`;
+function classifyContentType(contentType: string): 'html' | 'json' | 'xml' | 'text' | 'binary' {
+  const ct = contentType.toLowerCase();
+  if (!ct) return 'html';
+  if (ct.includes('text/html') || ct.includes('application/xhtml')) return 'html';
+  if (ct.includes('json')) return 'json';
+  if (ct.includes('xml') || ct.includes('rss') || ct.includes('atom')) return 'xml';
+  if (ct.startsWith('text/')) return 'text';
+  return 'binary';
+}
+
+/**
+ * 兜底嗅探：content-type 缺失/标错时，用正文首字符判断是不是结构化数据
+ *
+ * 有些接口/静态站点不返回 content-type 或统一标成 text/html，正文其实是 JSON。
+ * 这类内容无 HTML 标签，走窗口渲染纯属浪费，用首字符就能识别。
+ */
+function looksLikeJson(text: string): boolean {
+  const head = text.trimStart()[0];
+  return head === '{' || head === '[';
+}
+
+/** 非 HTML 内容的展示标题（没有 <title>，用内容类型描述代替） */
+function staticTitle(kind: string, contentType: string): string {
+  const label = kind === 'json' ? 'JSON 数据' : kind === 'xml' ? 'XML 数据' : '纯文本';
+  return contentType ? `${label} (${contentType})` : label;
+}
+
+/**
+ * 第一级抓取：用 Electron net.fetch 直接拉取（走 Chromium 网络栈，TLS 指纹正常）
+ *
+ * 只有确认是"非 HTML 正文"时才读 body 并返回；HTML 一律交给上层升级窗口渲染，
+ * 避免在 Node 侧维护第二套 HTML 解析逻辑（那正是本项目刚统一掉的重复实现）。
+ */
+async function fetchStaticContent(targetUrl: string): Promise<StaticFetchResult> {
+  let response: Response;
+  try {
+    response = await net.fetch(targetUrl, {
+      headers: STATIC_HEADERS,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(STATIC_FETCH_TIMEOUT_MS),
+    });
+  } catch (err: any) {
+    // 网络层失败不直接报错：窗口渲染可能成功（如某些站点只放行带回跳的浏览器请求）
+    return { kind: 'error', detail: err?.message || String(err) };
   }
 
-  const requestedLength = Number(maxLength);
-  const contentLimit = Number.isFinite(requestedLength)
-    ? Math.min(MAX_CONTENT_LENGTH, Math.max(MIN_CONTENT_LENGTH, Math.floor(requestedLength)))
-    : DEFAULT_CONTENT_LENGTH;
+  if (!response.ok) {
+    return { kind: 'error', detail: `HTTP ${response.status}` };
+  }
 
-  const fetchWin = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    show: false,
-    webPreferences: {
-      offscreen: true,
-      sandbox: true,
-      nodeIntegration: false,
-      contextIsolation: true,
-    },
-  });
+  const contentType = (response.headers.get('content-type') || '').trim();
+  const category = classifyContentType(contentType);
+
+  // 二进制内容（图片/PDF/压缩包）不是网页正文，交回上层给出明确提示
+  if (category === 'binary') {
+    return { kind: 'binary', detail: contentType || '未知类型' };
+  }
+
+  // 体积护栏：按声明长度预判，避免把超大文件整个读进内存
+  const declaredSize = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredSize) && declaredSize > STATIC_FETCH_MAX_BYTES) {
+    return {
+      kind: 'binary',
+      detail: `内容过大（${(declaredSize / 1024 / 1024).toFixed(1)}MB，上限 ${STATIC_FETCH_MAX_BYTES / 1024 / 1024}MB）`,
+    };
+  }
+
+  let body: string;
+  try {
+    body = await response.text();
+  } catch (err: any) {
+    return { kind: 'error', detail: err?.message || String(err) };
+  }
+
+  // HTML 交由窗口渲染；但先看一眼前几个字符，识别被标错类型的 JSON 正文
+  if (category === 'html') {
+    return looksLikeJson(body) ? { kind: 'ok', title: staticTitle('json', contentType), content: body } : { kind: 'html' };
+  }
+
+  return { kind: 'ok', title: staticTitle(category, contentType), content: body };
+}
+
+/**
+ * 统一裁剪与拼装
+ *
+ * 两条抓取路径共用：无论来自 net.fetch 还是窗口渲染，输出格式、空行压缩、
+ * 截断提示都保持一致，调用方（模型）无需感知内部走了哪条路。
+ */
+function finalizeContent(
+  title: string,
+  targetUrl: string,
+  content: string,
+  contentLimit: number
+): string {
+  let body = content.replace(/\n{3,}/g, '\n\n').trim();
+  if (body.length > contentLimit) {
+    body = body.substring(0, contentLimit) + `\n\n[...内容已截断，共 ${body.length} 字符]`;
+  }
+  return `标题: ${title || targetUrl}\nURL: ${targetUrl}\n\n${body}`;
+}
+
+/**
+ * 第二级抓取：用隐藏窗口加载网页并提取内容（HTML / SPA 专用）
+ * @param targetUrl 已校验的 URL
+ * @returns 形如「标题: xxx\nURL: xxx\n\n正文」的字符串；失败时返回错误文案（不抛异常）
+ */
+async function fetchWithRenderWindow(
+  targetUrl: string,
+  format: FetchFormat,
+  contentLimit: number
+): Promise<string> {
+  // 并发闸门：与 web_search 的浏览器自动化共用额度，避免并行抓取拉起一堆渲染进程
+  let releaseSlot: (() => void) | null = null;
+  try {
+    releaseSlot = await acquireFetchSlot();
+  } catch (err: any) {
+    return `获取网页失败: ${err?.message || String(err)}`;
+  }
+
+  const fetchWin = createFetchWindow();
 
   // 幂等销毁，防止 finally 与超时定时器重复触发
   let destroyed = false;
@@ -225,38 +351,52 @@ export async function fetchPageContent(
   }, OVERALL_TIMEOUT_MS);
 
   try {
-    await Promise.race([
-      fetchWin.webContents.loadURL(targetUrl),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`页面加载超时（${LOAD_URL_TIMEOUT_MS / 1000}s）`)),
-          LOAD_URL_TIMEOUT_MS
-        )
+    // 只等 DOM 就绪（dom-ready），不等全站资源加载完（did-finish-load）：
+    // 正文在 DOM 就绪时已可取到，而门户站的埋点/广告长连接会把 did-finish-load
+    // 拖到 15s 以上（实测 163.com 直接超时）。事件必须先注册再发起加载，否则会错过。
+    // 用对象持有错误而不直接放局部变量：赋值发生在回调里，TS 会把它收窄成 never
+    const loadState: { error: Error | null } = { error: null };
+    const domReady = new Promise<'dom'>((resolve) => {
+      fetchWin.webContents.once('dom-ready', () => resolve('dom'));
+    });
+    const loadSettled = fetchWin.webContents.loadURL(targetUrl).then(
+      () => 'loaded' as const,
+      (err: Error) => {
+        loadState.error = err;
+        return 'failed' as const;
+      }
+    );
+
+    const outcome = await Promise.race([
+      domReady,
+      loadSettled,
+      new Promise<'timeout'>((resolve) =>
+        setTimeout(() => resolve('timeout'), LOAD_URL_TIMEOUT_MS)
       ),
     ]);
 
-    // 渲染等待：did-finish-load 后加短延迟，SPA 最坏等 RENDER_WAIT_MAX_MS
-    await new Promise<void>((resolve) => {
-      let resolved = false;
-      const finish = (): void => {
-        if (!resolved) {
-          resolved = true;
-          resolve();
-        }
-      };
-      fetchWin.webContents.once('did-finish-load', () => setTimeout(finish, RENDER_WAIT_MIN_MS));
-      setTimeout(finish, RENDER_WAIT_MAX_MS);
-    });
+    // 加载失败或超时：DOM 始终没就绪，此时提取只会拿到空壳，直接报错
+    if (outcome === 'timeout' || outcome === 'failed') {
+      const reason = loadState.error?.message || `页面加载超时（${LOAD_URL_TIMEOUT_MS / 1000}s）`;
+      return `获取网页失败: ${reason}`;
+    }
 
+    // DOM 就绪后再留一小段时间给 SPA 完成首屏渲染
+    await new Promise<void>((resolve) => setTimeout(resolve, RENDER_WAIT_MIN_MS));
+
+    // 提取脚本的超时兜底；成功后必须清掉定时器，否则 10s 后会误报"超时"日志
+    let execTimer: NodeJS.Timeout | null = null;
     const extracted = await Promise.race([
       fetchWin.webContents.executeJavaScript(buildExtractScript(format)),
-      new Promise<null>((resolve) =>
-        setTimeout(() => {
+      new Promise<null>((resolve) => {
+        execTimer = setTimeout(() => {
           console.warn(`[web_fetch] executeJavaScript 超时（${EXEC_JS_TIMEOUT_MS}ms）: ${targetUrl}`);
           resolve(null);
-        }, EXEC_JS_TIMEOUT_MS)
-      ),
-    ]);
+        }, EXEC_JS_TIMEOUT_MS);
+      }),
+    ]).finally(() => {
+      if (execTimer) clearTimeout(execTimer);
+    });
 
     if (!extracted || !extracted.text) {
       return `无法提取网页内容: ${targetUrl}`;
@@ -273,18 +413,59 @@ export async function fetchPageContent(
         content = extracted.text;
       }
     }
-    content = content.replace(/\n{3,}/g, '\n\n').trim();
 
-    if (content.length > contentLimit) {
-      content = content.substring(0, contentLimit) + `\n\n[...内容已截断，共 ${content.length} 字符]`;
-    }
-
-    const title = extracted.title || targetUrl;
-    return `标题: ${title}\nURL: ${targetUrl}\n\n${content}`;
+    return finalizeContent(extracted.title, targetUrl, content, contentLimit);
   } catch (err: any) {
     return `获取网页失败: ${err.message}`;
   } finally {
     clearTimeout(overallTimer);
     safeDestroy();
+    // 释放窗口渲染名额（幂等，异常路径同样会执行）
+    releaseSlot?.();
   }
+}
+
+/**
+ * 网页正文提取入口（web_fetch 的唯一实现）
+ *
+ * 分级策略：
+ * 1. net.fetch 直取 —— 非 HTML 正文（JSON/纯文本/XML）直接返回，零窗口开销；
+ * 2. 隐藏窗口渲染 —— HTML/SPA，或静态抓取失败（网络异常、非 2xx）时升级，保证可用性。
+ * 协议白名单与长度钳制统一在此收口，Agent 工具与渲染进程 IPC 两条入口共用。
+ */
+export async function fetchPageContent(
+  url: string,
+  format: FetchFormat = 'text',
+  maxLength: number = DEFAULT_CONTENT_LENGTH
+): Promise<string> {
+  const targetUrl = normalizeHttpUrl(url);
+  if (!targetUrl) {
+    return `无效的网页地址（仅支持 http/https）: ${String(url ?? '(空)')}`;
+  }
+
+  const requestedLength = Number(maxLength);
+  const contentLimit = Number.isFinite(requestedLength)
+    ? Math.min(MAX_CONTENT_LENGTH, Math.max(MIN_CONTENT_LENGTH, Math.floor(requestedLength)))
+    : DEFAULT_CONTENT_LENGTH;
+
+  const staticResult = await fetchStaticContent(targetUrl);
+
+  if (staticResult.kind === 'ok') {
+    console.log(`[web_fetch] 静态抓取命中（无需渲染）: ${targetUrl}`);
+    return finalizeContent(staticResult.title, targetUrl, staticResult.content, contentLimit);
+  }
+
+  if (staticResult.kind === 'binary') {
+    // 明确不是网页：直接告知，避免白等一次窗口渲染
+    return `该地址返回的不是网页正文（${staticResult.detail}）: ${targetUrl}`;
+  }
+
+  // kind = 'html' | 'error' → 升级窗口渲染；error 时把静态失败的原始原因写进日志便于排查
+  if (staticResult.kind === 'error') {
+    console.warn(`[web_fetch] 静态抓取失败（${staticResult.detail}），升级窗口渲染: ${targetUrl}`);
+  } else {
+    console.log(`[web_fetch] HTML 内容，升级窗口渲染: ${targetUrl}`);
+  }
+
+  return fetchWithRenderWindow(targetUrl, format, contentLimit);
 }

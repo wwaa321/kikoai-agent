@@ -4,7 +4,7 @@
  * 提供 web_fetch、web_search、web_open 三个 Agent 工具，
  * 遵循 AgentTool 接口规范，注册到 dynamicToolRegistry。
  *
- * D1 决策：使用 Electron offscreen 渲染（BrowserWindow）提取网页内容
+ * D1 决策：正文提取采用分级抓取（net.fetch 直取非 HTML 内容 → HTML 才升级隐藏窗口渲染）
  * D2 决策：使用多引擎降级搜索（Bing → 百度 → 浏览器自动化）
  *
  * 正文提取实现已抽取到 browser/page-extractor.ts，与渲染进程 IPC 共用一份，
@@ -80,7 +80,7 @@ export function createBrowserAgentTools(
         // 长度钳制与 URL 协议校验统一在 fetchPageContent 内完成，此处不重复实现
         const maxLength = args.max_length || 5000;
 
-        // D1 决策：使用 Electron offscreen 渲染提取内容（共享实现，format 真正生效）
+        // D1 决策：分级抓取（共享实现，format 真正生效；非 HTML 内容不建窗口）
         return await fetchPageContent(args.url, format, maxLength);
       } catch (err: any) {
         return `获取网页失败: ${err.message}`;
