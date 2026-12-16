@@ -406,6 +406,16 @@ export function initDB() {
       is_current INTEGER DEFAULT 1             -- 是否为当前生效版本
     );
 
+    -- 认知模型快照表（摘要 + 条目完整快照，回滚时一起恢复，避免摘要与条目错配）
+    CREATE TABLE IF NOT EXISTS memory_cognitive_snapshot (
+      id TEXT PRIMARY KEY,
+      items_json TEXT NOT NULL,                -- 生效条目的完整 JSON 快照
+      summary TEXT NOT NULL,                   -- 该版本的压缩摘要
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_cognitive_snapshot_time ON memory_cognitive_snapshot(created_at DESC);
+
     -- ========== 能力注册中心表 ==========
 
     CREATE TABLE IF NOT EXISTS capabilities (

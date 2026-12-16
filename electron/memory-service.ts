@@ -172,6 +172,12 @@ const DEFAULT_SETTINGS: MemorySettings = {
 export class MemoryService {
   private db: sqlite3.Database;
   private decayTimer: ReturnType<typeof setInterval> | null = null;
+
+  /** 认知模型更新互斥标记：自动/手动触发共用，避免并发全量重建 */
+  private cognitiveUpdateInFlight = false;
+
+  /** 认知模型更新失败退避截止时间戳（毫秒），避免失败后每轮反思都重试烧 LLM */
+  private cognitiveRetryAfter = 0;
   private reflectTimer: ReturnType<typeof setInterval> | null = null;
   private settingsCache: MemorySettings = { ...DEFAULT_SETTINGS };
   private settingsLoaded = false;
@@ -2641,6 +2647,11 @@ export class MemoryService {
     const settings = this.getSettings();
     if (!settings.cognitiveModelEnabled) return;
 
+    // 互斥：上一次更新尚未结束（自动/手动任一路径）时直接跳过，避免并发重建
+    if (this.cognitiveUpdateInFlight) return;
+    // 失败退避：上次更新失败后 6 小时内不再自动重试，避免反复消耗 LLM 调用
+    if (Date.now() < this.cognitiveRetryAfter) return;
+
     const lastUpdateAt = settings.cognitiveLastUpdateAt;
     const now = Date.now();
 
@@ -2658,7 +2669,12 @@ export class MemoryService {
       if (newCount < settings.cognitiveUpdateThreshold) return; // 未达阈值，跳过
     }
 
-    await this.updateCognitiveModel();
+    const res = await this.updateCognitiveModel();
+    if (!res.success) {
+      // 失败后退避 6 小时：否则每轮反思都会重新尝试，反复消耗 LLM 调用
+      this.cognitiveRetryAfter = Date.now() + 6 * 60 * 60 * 1000;
+      console.warn('[MemoryService] Cognitive update failed, backoff 6h:', res.error);
+    }
   }
 
   /** 统计自指定时间以来新增的反思记忆数量 */
@@ -2680,6 +2696,11 @@ export class MemoryService {
    * @param preferredModel 前端传入的当前选择的模型名（与对话窗口一致），避免 fallback 到 gpt-4o-mini
    */
   async updateCognitiveModel(preferredModel?: string): Promise<{ success: boolean; error?: string; summary?: string }> {
+    // 互斥：自动触发与手动触发共用同一把锁，避免并发全量重建导致条目/摘要错配
+    if (this.cognitiveUpdateInFlight) {
+      return { success: false, error: '认知模型更新正在进行中，请稍后重试' };
+    }
+    this.cognitiveUpdateInFlight = true;
     try {
       const settings = this.getSettings();
       const now = new Date().toISOString();
@@ -2718,12 +2739,15 @@ export class MemoryService {
       const newReflectionIds = reflections.map(r => r.id);
       await this.persistCognitiveModel(llmResult.items, existing, newReflectionIds, now);
 
-      // 4. 生成压缩 summary
-      const summaryText = await this.generateCognitiveSummary(llmResult.items, preferredModel);
-      await this.persistCognitiveSummary(summaryText, now);
+      // 4. 生成压缩 summary：输入必须是最终生效条目集合（含冻结条目），
+      //    否则被冻结的认知不会进入摘要，普通对话注入时等于凭空消失
+      const effectiveItems = await this.listCognitiveModels();
+      const summaryText = await this.generateCognitiveSummary(effectiveItems, preferredModel);
+      await this.persistCognitiveSummary(summaryText, now, effectiveItems);
 
       // 5. 更新 lastUpdateAt 设置
       await this.updateSettings({ cognitiveLastUpdateAt: now });
+      this.cognitiveRetryAfter = 0; // 成功后退避清零
 
       await this.logOperation('cognitive_update', '', 'reflection', `认知模型更新：${llmResult.items.length} 条`);
       console.log(`[MemoryService] Cognitive model updated: ${llmResult.items.length} items, summary=${summaryText.length} chars`);
@@ -2732,6 +2756,8 @@ export class MemoryService {
     } catch (err: any) {
       console.error('[MemoryService] Cognitive model update failed:', err);
       return { success: false, error: err.message };
+    } finally {
+      this.cognitiveUpdateInFlight = false;
     }
   }
 
@@ -3024,8 +3050,8 @@ ${experienceList}
     return Object.entries(byDim).map(([dim, title]) => `${MemoryService.DIMENSION_LABELS[dim as CognitiveDimension]}：${title}`).join('；');
   }
 
-  /** 持久化认知模型 summary（保留当前+上一版用于回滚） */
-  private async persistCognitiveSummary(summary: string, now: string): Promise<void> {
+  /** 持久化认知模型 summary，并保存「摘要 + 条目」完整快照用于回滚 */
+  private async persistCognitiveSummary(summary: string, now: string, items: CognitiveModelItem[]): Promise<void> {
     // 将原 current 标记为历史
     await dbRun(this.db, 'UPDATE memory_cognitive_summary SET is_current = 0 WHERE is_current = 1');
 
@@ -3043,20 +3069,71 @@ ${experienceList}
       'INSERT INTO memory_cognitive_summary (id, summary, token_estimate, generated_at, is_current) VALUES (?, ?, ?, ?, 1)',
       [id, summary, tokenEstimate, now]
     );
+
+    // 保存完整快照（条目 + 摘要）：回滚时两者一起恢复，避免只回滚摘要导致摘要与条目错配
+    await dbRun(this.db,
+      'INSERT INTO memory_cognitive_snapshot (id, items_json, summary, created_at) VALUES (?, ?, ?, ?)',
+      [randomUUID(), JSON.stringify(items), summary, now]
+    );
+
+    // 只保留最近 5 份快照，防止无限增长
+    await dbRun(this.db,
+      `DELETE FROM memory_cognitive_snapshot WHERE id NOT IN (
+        SELECT id FROM memory_cognitive_snapshot ORDER BY created_at DESC LIMIT 5
+      )`
+    );
   }
 
-  /** 回滚认知模型 summary 到上一版 */
+  /** 回滚认知模型到上一版（摘要与条目一起回滚，避免两套真相错配） */
   async rollbackCognitiveSummary(): Promise<{ success: boolean; error?: string }> {
     try {
-      const versions = await dbAll<{ id: string; summary: string; generated_at: string }>(this.db,
-        'SELECT id, summary, generated_at FROM memory_cognitive_summary ORDER BY generated_at DESC LIMIT 2'
+      const snapshots = await dbAll<{ id: string; items_json: string; summary: string; created_at: string }>(this.db,
+        'SELECT id, items_json, summary, created_at FROM memory_cognitive_snapshot ORDER BY created_at DESC LIMIT 2'
       );
-      if (versions.length < 2) {
+      if (snapshots.length < 2) {
         return { success: false, error: '无历史版本可回滚' };
       }
-      // versions[0] 是当前版，versions[1] 是上一版
+
+      // [0] 当前版，[1] 上一版
+      const target = snapshots[1];
+      const items = JSON.parse(target.items_json || '[]');
+      if (!Array.isArray(items) || items.length === 0) {
+        return { success: false, error: '上一版快照无有效条目，无法回滚' };
+      }
+
+      const now = new Date().toISOString();
+
+      // 1. 当前生效条目全部失效（含冻结条目：回滚是整体状态还原）
+      await dbRun(this.db, 'UPDATE memory_cognitive_model SET is_active = 0 WHERE is_active = 1');
+
+      // 2. 按快照逐条恢复，保留原 ID / 命中数 / 冻结标记 / 版本号
+      for (const it of items) {
+        await dbRun(this.db,
+          `INSERT OR REPLACE INTO memory_cognitive_model
+             (id, dimension, title, content, confidence, hit_count, source_reflection_ids, version, is_active, is_frozen, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+          [
+            it.id, it.dimension, it.title, it.content, it.confidence ?? 0.5,
+            it.hit_count ?? 0, it.source_reflection_ids ?? '[]', it.version ?? 1,
+            it.is_frozen ?? 0, it.created_at ?? now, it.updated_at ?? now,
+          ]
+        );
+      }
+
+      // 3. 摘要同步切到该版本
       await dbRun(this.db, 'UPDATE memory_cognitive_summary SET is_current = 0 WHERE is_current = 1');
-      await dbRun(this.db, 'UPDATE memory_cognitive_summary SET is_current = 1 WHERE id = ?', [versions[1].id]);
+      await dbRun(this.db,
+        'INSERT INTO memory_cognitive_summary (id, summary, token_estimate, generated_at, is_current) VALUES (?, ?, ?, ?, 1)',
+        [randomUUID(), target.summary, Math.ceil(target.summary.length / 1.5), now]
+      );
+
+      // 4. 丢弃比目标版本更新的快照：连续回滚时逐步向更早版本推进，不会来回跳
+      await dbRun(this.db, 'DELETE FROM memory_cognitive_snapshot WHERE created_at > ?', [target.created_at]);
+
+      // 5. 回滚视为一次有效更新，推迟下次自动触发，避免回滚结果立刻被自动更新覆盖
+      await this.updateSettings({ cognitiveLastUpdateAt: now });
+
+      await this.logOperation('cognitive_rollback', '', 'reflection', '回滚认知模型到上一版（摘要与条目）');
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message };

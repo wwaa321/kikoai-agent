@@ -1176,7 +1176,7 @@ async function deleteCognitive(id: string) {
 
 /** 回滚 summary 到上一版 */
 async function rollbackCognitiveSummary() {
-  const ok = await showConfirmDialog('回滚认知模型', '确定回滚到上一版认知模型摘要？');
+  const ok = await showConfirmDialog('回滚认知模型', '确定回滚到上一版认知模型？摘要与条目将一起恢复到该版本。');
   if (!ok) return;
   try {
     const res = await window.electron.memory.cognitiveRollback();
