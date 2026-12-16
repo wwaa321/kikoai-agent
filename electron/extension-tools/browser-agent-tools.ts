@@ -14,27 +14,17 @@
 import { shell } from 'electron';
 import { AgentTool } from '../agent-tools';
 import { searchWithFallback } from '../browser/search-engine';
-import { fetchPageContent } from '../browser/page-extractor';
+import { fetchPageContent, normalizeHttpUrl } from '../browser/page-extractor';
 import type { BrowserWindowManager } from '../browser/browser-window-manager';
 
 /**
- * 校验并归一化 URL，仅放行 http/https
+ * web_open 的 URL 校验直接复用 page-extractor 的 normalizeHttpUrl
  *
  * 安全边界：web_open 的参数由模型生成，可能被网页内容注入诱导传出
  * file://、custom-protocol 等地址。内置窗口加载有管理器兜底，但
  * shell.openExternal 会把任意协议交给操作系统拉起外部程序，必须前置拦截。
- * @returns 归一化后的 URL；非法协议或无法解析时返回 null
+ * 校验规则（http/https 白名单、缺协议补 https）只维护一份，避免两处漂移。
  */
-function normalizeHttpUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.href;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * 创建浏览器 Agent 工具集
@@ -57,7 +47,7 @@ export function createBrowserAgentTools(
           properties: {
             url: {
               type: 'string',
-              description: '要获取的网页 URL',
+              description: '要获取的网页 URL（可省略协议，默认按 https 处理）',
             },
             format: {
               type: 'string',
@@ -164,7 +154,7 @@ export function createBrowserAgentTools(
           properties: {
             url: {
               type: 'string',
-              description: '要打开的网页 URL',
+              description: '要打开的网页 URL（可省略协议，默认按 https 处理）',
             },
             target: {
               type: 'string',

@@ -181,22 +181,42 @@ const turndown = new TurndownService({
 });
 turndown.remove(['script', 'style', 'noscript']);
 
+/** 形如 `scheme://` 的绝对地址（只要有协议就不做任何猜测） */
+const HAS_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 /**
- * 校验并归一化待抓取 URL
+ * 校验并归一化待抓取 URL（web_fetch 与 web_open 共用，只此一份实现）
  *
  * 安全边界：Agent 工具的参数由模型生成，而模型可能被网页内容注入诱导，
  * 传入 file://（读本地文件）、javascript:、自定义协议等。一旦交给
  * BrowserWindow 加载，就变成越权读取本机文件。此处只放行 http/https。
+ *
+ * 顺便处理"缺协议"：WHATWG URL 不像地址栏那样会猜协议，`www.example.com`
+ * 会直接抛错，导致模型白挨一次"无效地址"再补写重试。因此对不含 `scheme://`
+ * 的输入先按 https 补全；补全后仍要过 http/https 白名单，安全边界不变
+ * （`file://`、`javascript:`、`data:` 带协议或不带协议都会被挡下）。
  * @returns 归一化后的 URL；非法协议或无法解析时返回 null
  */
-function normalizeHttpUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
+export function normalizeHttpUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const input = raw.trim();
+  if (!input) return null;
+
+  // 带反斜杠或空白的是路径形态（如 \\server\share），不是网址，补协议只会变成误请求
+  if (/[\\\s]/.test(input)) return null;
+
+  const candidate = HAS_SCHEME_PATTERN.test(input) ? input : `https://${input}`;
+
   try {
-    const parsed = new URL(raw.trim());
+    const parsed = new URL(candidate);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    // 补协议后的兜底：主机名必须是带点号的域名（或 localhost）。
+    // 否则"苹果发布会"这类普通短语会被补成 https://xn--... 发一次无意义的 DNS 请求，
+    // 报错信息还会从"无效地址"退化成"获取网页失败"，反而更难判断。
+    if (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost') return null;
     return parsed.href;
   } catch {
-    // URL 解析失败（缺少协议、含非法字符等）一律拒绝
+    // URL 解析失败（含非法字符、结构不完整等）一律拒绝
     return null;
   }
 }
