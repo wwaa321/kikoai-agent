@@ -1,0 +1,152 @@
+# Windows x64 打包流水线
+#
+# 设计说明：
+# - 只构建 x64 版本（NSIS 安装包），与 package.json 的 win 配置保持一致
+# - windows-latest 为 x64 runner，原生架构直接匹配，避免交叉打包时 sqlite3 架构错配
+# - 未配置签名证书 → 产物未签名：首次运行时可能触发 SmartScreen 警告，选择「仍要运行」即可
+# - 镜像策略：CI 在 GitHub 内网，官方源更快；本地开发仍走 .npmrc 的国内镜像
+# - 发布策略：推送 v* 标签时自动创建/更新 GitHub Release 并上传安装包；手动触发仅上传 Actions 产物
+name: Build Windows (x64)
+
+on:
+  # 手动触发：Actions 页面点 Run workflow（只产出 Actions 产物，不发布 Release）
+  workflow_dispatch:
+  # 推送 v* 标签时自动构建并发布到 Releases（如 v2.5.15）
+  push:
+    tags:
+      - 'v*'
+
+# 创建 Release 需要写权限
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    env:
+      # 覆盖 .npmrc 中的国内镜像：runner 位于 GitHub 内网，官方源更稳
+      npm_config_registry: https://registry.npmjs.org/
+      npm_config_sqlite3_binary_host_mirror: https://github.com/TryGhost/node-sqlite3/releases/download/
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      # 显式约束按 x64 拉取原生模块（runner 本身即 x64，这里是双保险）
+      npm_config_arch: x64
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 Node 20
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: 打印环境信息
+        run: |
+          node -v
+          npm -v
+          echo "ARCH=$env:PROCESSOR_ARCHITECTURE"
+
+      - name: 缓存 Electron / electron-builder 二进制
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-electron-
+
+      - name: 安装依赖（跳过生命周期脚本）
+        # 不能用默认 npm ci：
+        # postinstall 会执行 `electron-builder install-app-deps` → `npm rebuild sqlite3`，
+        # 预编译不可用时回退 node-gyp 本地编译，在 CI 上极易失败
+        run: npm ci --ignore-scripts
+
+      - name: 安装 sqlite3 预编译二进制（win32-x64 / N-API）
+        # 与 package.json 的 fix:sqlite 脚本同一思路：
+        # 直接用 prebuild-install 拉官方预编译产物，绕开本地编译
+        run: |
+          Push-Location node_modules/sqlite3
+          npx prebuild-install --runtime napi --target 6 --arch x64 --platform win32 --verbose
+          Pop-Location
+
+      - name: 补装 Electron 运行时
+        # --ignore-scripts 会跳过 electron 包自带的 postinstall（这一步是下载对应平台 dist）
+        # electron-builder 打包时会自行下载，这里主要是预热缓存、避免打包阶段超时
+        run: node node_modules/electron/install.js
+
+      - name: 校验 sqlite3 原生模块架构
+        # 读取 PE 头中的 Machine 字段，非 x64（0x8664）直接失败，避免打出「能装不能跑」的包
+        run: |
+          $nodeFile = 'node_modules/sqlite3/build/Release/node_sqlite3.node'
+          if (-not (Test-Path $nodeFile)) { Write-Error "缺少 sqlite3 原生模块: $nodeFile"; exit 1 }
+          node -e "const fs=require('fs');const b=fs.readFileSync('$nodeFile');const off=b.readUInt32LE(0x3c);const machine=b.readUInt16LE(off+4).toString(16);console.log('sqlite3 PE machine: 0x'+machine);if(machine!=='8664'){console.error('sqlite3 原生模块不是 x64，终止构建');process.exit(1)}"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: 构建前端与主进程
+        # 与 package.json 的 build 脚本保持一致，只是把 electron-builder 拆出来限定 x64
+        run: |
+          npx vue-tsc
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npx vite build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          npx tsc -p electron/tsconfig.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: 打包 Windows x64
+        env:
+          # 无证书：禁止 electron-builder 自动寻找签名身份
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: 检查安装包产物
+        run: |
+          $installers = Get-ChildItem -Path release -File -Filter '*.exe'
+          if (-not $installers) { Write-Error '未找到 Windows 安装包'; exit 1 }
+          $installers | ForEach-Object { '{0} ({1:N1} MB)' -f $_.Name, ($_.Length / 1MB) }
+
+      - name: 上传产物到 Actions
+        uses: actions/upload-artifact@v7
+        with:
+          name: KikoAI-Agent-windows-x64
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 发布到 GitHub Releases
+        # 仅标签触发时执行：Release 不存在则自动创建并生成更新说明，已存在则追加/覆盖资产
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = Get-ChildItem -Path release -File | Where-Object {
+            $_.Name -like '*.exe' -or $_.Name -like '*.exe.blockmap'
+          } | ForEach-Object { $_.FullName }
+          if (-not $files) { Write-Error '未找到可上传的发布文件'; exit 1 }
+
+          # 先探测 Release 是否已存在（避免与其它平台的发布任务并发时重复创建报错）
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "KikoAI Agent $tag" --generate-notes --verify-tag
+            if ($LASTEXITCODE -ne 0) {
+              # 并发场景下可能是其它任务刚刚创建成功，再确认一次
+              gh release view $tag *> $null
+              if ($LASTEXITCODE -ne 0) { Write-Error "创建 Release $tag 失败"; exit 1 }
+            }
+          }
+
+          # --clobber 允许重跑工作流时覆盖同名资产
+          gh release upload $tag $files --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Error "上传资产到 Release $tag 失败"; exit 1 }
