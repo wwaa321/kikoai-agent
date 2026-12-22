@@ -1,4 +1,6 @@
 import { ipcMain, BrowserWindow, Notification, app } from 'electron';
+// P2：监控事件改为广播，mini 常驻窗口也要能显示
+import { broadcastToAllWindows } from '../agent-status-bus';
 import type sqlite3 from 'sqlite3';
 import { focusOrCreateMainWindow } from '../window-activation';
 import { randomUUID } from 'crypto';
@@ -95,11 +97,8 @@ function sendNotification(title: string, message: string) {
     console.error('[Communication] Notification failed:', e);
   }
 
-  // 通过 IPC 通知渲染进程
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('communication:monitor-event', { type: 'notification', title, message });
-  }
+  // 通过 IPC 广播给所有窗口（mini 常驻时也要能显示监控事件）
+  broadcastToAllWindows('communication:monitor-event', { type: 'notification', title, message });
 }
 
 // ========== IMAP 连接测试 ==========
@@ -556,11 +555,8 @@ function startMonitor(db: sqlite3.Database) {
     monitorInterval = setInterval(check, 300_000);
   });
 
-  // 通知渲染进程
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('communication:monitor-event', { type: 'started' });
-  }
+  // 通知所有窗口
+  broadcastToAllWindows('communication:monitor-event', { type: 'started' });
 }
 
 // ========== 停止监控 ==========
@@ -572,11 +568,8 @@ function stopMonitor() {
   monitorRunning = false;
   currentMonitorIntervalMs = null;
 
-  // 通知渲染进程
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('communication:monitor-event', { type: 'stopped' });
-  }
+  // 通知所有窗口
+  broadcastToAllWindows('communication:monitor-event', { type: 'stopped' });
 }
 
 // ========== 注册所有 IPC Handlers ==========

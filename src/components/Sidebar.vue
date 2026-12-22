@@ -171,6 +171,8 @@ function toggleTheme() {
     // 持久化失败（如存储被禁用）不影响本次会话的主题切换
     console.warn('[Sidebar] 主题偏好持久化失败:', err);
   }
+  // mini 常驻窗口是独立渲染进程，只改本站 documentElement 它看不到，需经主进程广播
+  window.electron?.theme?.sync(theme);
 }
 
 // ========== 表情帧动画引擎 ==========

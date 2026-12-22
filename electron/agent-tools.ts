@@ -8,6 +8,8 @@
 
 import sqlite3 from 'sqlite3';
 import { Notification, BrowserWindow, app } from 'electron';
+// P2：系统通知同步事件改为广播，mini 常驻窗口也要能收到
+import { broadcastToAllWindows } from './agent-status-bus';
 import path from 'path';
 import { focusOrCreateMainWindow } from './window-activation';
 import * as fs from 'fs';
@@ -1342,11 +1344,8 @@ const sendNotificationTool: AgentTool = {
         return '当前系统不支持通知功能';
       }
 
-      /* 同时通过 IPC 通知渲染进程 */
-      const win = BrowserWindow.getAllWindows()[0];
-      if (win && !win.isDestroyed()) {
-        win.webContents.send('agent:notification', { title, message });
-      }
+      /* 同时通过 IPC 广播给所有窗口（mini 常驻时也要弹出提醒） */
+      broadcastToAllWindows('agent:notification', { title, message });
 
       return `已发送系统通知：${title}`;
     } catch (err: any) {

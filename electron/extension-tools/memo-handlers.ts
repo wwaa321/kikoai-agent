@@ -1,4 +1,6 @@
 import { ipcMain, BrowserWindow, Notification, app } from 'electron';
+// P2：提醒类事件改为广播，mini 常驻窗口也要能收到
+import { broadcastToAllWindows } from '../agent-status-bus';
 import type sqlite3 from 'sqlite3';
 import { randomUUID } from 'crypto';
 import path from 'path';
@@ -122,16 +124,14 @@ function startReminderChecker(db: sqlite3.Database) {
 
           // 系统通知不可用或展示失败：退回应用内提醒（仅在窗口存在时可行）
           if (!delivered) {
-            const win = BrowserWindow.getAllWindows()[0];
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('memo:remind', {
-                id: memo.id,
-                title: memo.title,
-                content: memo.content,
-                remind_at: memo.remind_at,
-              });
-              delivered = true;
-            }
+            // 广播给所有窗口：mini 常驻时也要能弹出应用内提醒
+            broadcastToAllWindows('memo:remind', {
+              id: memo.id,
+              title: memo.title,
+              content: memo.content,
+              remind_at: memo.remind_at,
+            });
+            delivered = true;
           }
 
           // 两条通道都不可用：本轮不标记 is_notified，下一轮（30s 后）重试

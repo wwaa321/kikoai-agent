@@ -15,6 +15,8 @@
  */
 
 import { ipcMain, BrowserWindow, Notification, app } from 'electron';
+// P2：交接事项通知改为广播，mini 常驻窗口的徽标也要实时更新
+import { broadcastToAllWindows } from '../agent-status-bus';
 import type sqlite3 from 'sqlite3';
 import { focusOrCreateMainWindow } from '../window-activation';
 import { randomUUID } from 'crypto';
@@ -92,13 +94,10 @@ export function setExecutionContext(ctx: ExecContext | null): void {
 
 // ========== 工具实现 ==========
 
-/** 向渲染进程广播新交接事项（收件箱徽标实时更新） */
+/** 向所有窗口广播新交接事项（收件箱徽标实时更新；mini 也要能收到） */
 function broadcastNewHandoff(item: HandoffItem): void {
   try {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (win && !win.isDestroyed()) {
-      win.webContents.send('handoff:new', item);
-    }
+    broadcastToAllWindows('handoff:new', item);
   } catch (e) {
     console.error('[Handoff] Broadcast failed:', e);
   }

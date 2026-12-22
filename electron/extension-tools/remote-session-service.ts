@@ -14,6 +14,8 @@
  * - 单条消息 32KB 上限
  */
 import { ipcMain, BrowserWindow, Notification, app } from 'electron';
+// P2：远程会话事件改为广播，mini 常驻窗口也要能显示连接状态
+import { broadcastToAllWindows } from '../agent-status-bus';
 import type sqlite3 from 'sqlite3';
 import { createServer, type Server } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -136,12 +138,9 @@ function sendSafe(ws: WebSocket, obj: any): void {
   }
 }
 
-/** 通知渲染进程（remote-session:event，事件类型见 5.2 节） */
+/** 通知所有窗口（remote-session:event，事件类型见 5.2 节；mini 也要能显示连接状态） */
 function notifyRender(type: string, payload?: any): void {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('remote-session:event', { type, ...(payload || {}) });
-  }
+  broadcastToAllWindows('remote-session:event', { type, ...(payload || {}) });
 }
 
 /** 系统通知（陌生设备配对等安全感知事件，复用 communication-service 的通知模式） */

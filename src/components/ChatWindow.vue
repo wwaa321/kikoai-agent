@@ -570,6 +570,31 @@ function handleNoteFolderDocClick(e: MouseEvent) {
   noteFolderPopOpen.value = false;
 }
 onMounted(() => document.addEventListener('click', handleNoteFolderDocClick));
+
+/**
+ * mini 快捷输入注入（P2）
+ *
+ * 主进程把 mini 输入的文本经 chat:inject-input 投递过来：
+ * - 先写入输入框，即使当前正在生成也能让用户看到内容；
+ * - 仅在空闲时自动发送，生成中交给用户手动确认，避免打断流式输出。
+ */
+let offInjectInput: (() => void) | null = null;
+onMounted(() => {
+  try {
+    offInjectInput = window.electron?.chat?.onInjectInput(async (data: { text?: string }) => {
+      const text = String(data?.text || '').trim();
+      if (!text) return;
+      inputValue.value = text;
+      if (isLoading.value) return;
+      await nextTick();
+      await sendMessage();
+    }) || null;
+  } catch (err) {
+    // 注入通道不可用不应影响正常输入与发送
+    console.warn('[ChatWindow] 注册 mini 输入注入失败:', err);
+  }
+});
+onUnmounted(() => { offInjectInput?.(); });
 onUnmounted(() => document.removeEventListener('click', handleNoteFolderDocClick));
 
 // 视觉识别工具状态

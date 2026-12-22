@@ -8,6 +8,8 @@ import MemoryView from './components/MemoryView.vue';
 import KnowledgeView from './components/KnowledgeView.vue';
 import TitleBar from './components/TitleBar.vue';
 import OnboardingWizard from './components/OnboardingWizard.vue';
+// 定时任务执行提示：任何页面都能收到（原先只有定时任务页订阅）
+import TaskExecutedToast from './components/TaskExecutedToast.vue';
 import { useToolboxStore } from './toolbox/ToolboxStore';
 import { useHeartbeatStore } from './tools/heartbeat/HeartbeatStore';
 import { ref, onMounted, nextTick, type Component } from 'vue';
@@ -239,6 +241,8 @@ onMounted(async () => {
     </main>
     <!-- 首启引导向导：App 级全局弹层（Teleport 到 body），完成/跳过后关闭 -->
     <OnboardingWizard v-if="showOnboardingWizard" @done="showOnboardingWizard = false" />
+    <!-- 定时任务执行提示：固定在右下角，4s 自动收起 -->
+    <TaskExecutedToast />
   </div>
 </template>
 
