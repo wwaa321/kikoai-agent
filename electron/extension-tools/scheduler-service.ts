@@ -7,6 +7,9 @@ import path from 'path';
 import { dynamicToolRegistry } from '../toolbox-service';
 import { getMemoryService } from '../memory-service';
 import { resolveAgentMaxTokens } from '../llm';
+// P0 状态总线：定时任务通知改为广播，mini 窗口也能收到
+// P0/P2 状态总线：通知改为广播（mini 也能收到），执行期间同步聚合状态
+import { broadcastToAllWindows, setAgentState } from '../agent-status-bus';
 
 let schedulerInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -66,11 +69,8 @@ function sendNotification(title: string, message: string) {
     console.error('[Scheduler] Notification failed:', e);
   }
 
-  // 同时通过 IPC 通知渲染进程
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('scheduler:task-executed', { title, message });
-  }
+  // 同时通过 IPC 通知所有窗口（原为只发首个窗口，加 mini 后会漏发）
+  broadcastToAllWindows('scheduler:task-executed', { title, message });
 }
 
 /** 执行单个到期任务 */
@@ -326,7 +326,19 @@ function startScheduler(db: sqlite3.Database) {
           `UPDATE scheduled_tasks SET next_run_at = ?, updated_at = ? WHERE id = ?`,
           [nextRun.toISOString(), new Date().toISOString(), task.id]
         );
-        await executeTask(db, task);
+        // 执行期间把状态同步给聚合状态（mini 状态行据此显示"定时任务执行中"）
+        setAgentState({
+          activity: 'scheduler',
+          phase: 'executing',
+          label: '定时任务执行中',
+          detail: String(task.title || ''),
+        });
+        try {
+          await executeTask(db, task);
+        } finally {
+          // 无论成败都复位，避免 mini 一直停在"执行中"
+          setAgentState({ activity: 'idle', phase: 'idle', label: '待命中', detail: '' });
+        }
       }
     } catch (err) {
       console.error('[Scheduler] Check failed:', err);

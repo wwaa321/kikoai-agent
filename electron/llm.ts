@@ -13,6 +13,9 @@ import { getToolOwnerServer } from './mcp/mcp-tool-index';
 import { HITLType, HITL_DEFAULT_TIMEOUT } from './hitl-types';
 import type { HITLRequest, HITLResponse, HITLDeclaration, HITLDetailBlock, HITLDetailDeclaration } from './hitl-types';
 import { estimateMessagesTokens, resolveContextWindow, type ContextUsageEvent } from './context-usage';
+// P0 状态总线：表情状态与聚合状态统一走广播（原来只发给发起请求的窗口，
+// 新增 mini 常驻窗口后收不到；通道名与 payload 结构保持不变）
+import { broadcastToAllWindows, setSystemState } from './agent-status-bus';
 
 interface LLMProvider {
   id: string;
@@ -482,7 +485,7 @@ export class LLMService {
         } else {
           // 普通模式：直接流式输出
           // 通知前端：系统状态切换为 thinking
-          event.sender.send('system-state-update', { state: 'thinking', timestamp: Date.now() });
+          setSystemState('thinking');
 
           // 普通聊天：max_tokens=0 表示不限制（不传该字段，由模型/服务商决定输出上限）
           const requestModel = finalModel || 'gpt-4o-mini';
@@ -500,7 +503,7 @@ export class LLMService {
           }, settings.max_tokens), abortSignal);
 
           // 通知前端：系统状态切换为 speaking
-          event.sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
+          setSystemState('speaking');
 
           // 记录流式响应中最后一个非空 finish_reason，用于检测输出是否触及模型上限
           let streamFinishReason: string | null = null;
@@ -537,7 +540,7 @@ export class LLMService {
           }
 
           // 通知前端：系统状态恢复为 idle
-          event.sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          setSystemState('idle');
           event.sender.send('llm-done');
           return { success: true };
         }
@@ -545,12 +548,12 @@ export class LLMService {
         // 用户主动中断不视为错误，正常结束流
         if (error.name === 'AbortError' || abortSignal.aborted) {
           console.log('[LLM] Chat generation aborted');
-          event.sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          setSystemState('idle');
           event.sender.send('llm-done');
           return { success: true, aborted: true };
         }
         console.error('LLM Chat Error:', error);
-        event.sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+        setSystemState('idle');
         // L2 兜底：检测上下文超限错误，给出友好提示而非技术报错
         const errMsg = error.message || '';
         if (errMsg.includes('context length') || errMsg.includes('maximum context') || errMsg.includes('too long')) {
@@ -797,7 +800,7 @@ export class LLMService {
       // 每次迭代前检查是否已被用户中断
       if (abortSignal.aborted) {
         console.log('[Agent] Aborted by user at step', i + 1);
-        sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+        setSystemState('idle');
         sender.send('llm-done');
         return;
       }
@@ -806,7 +809,7 @@ export class LLMService {
       const thinkingStep: AgentStep = { type: 'thinking', step: i + 1 };
       sender.send('agent-status', thinkingStep);
       // 通知前端：系统状态切换为 thinking
-      sender.send('system-state-update', { state: 'thinking', timestamp: Date.now() });
+      setSystemState('thinking');
       console.log(`[Agent] Step ${i + 1}: Thinking...`);
 
       // ★ 真流式改造（docs/Agent真流式改造设计方案.md）：
@@ -886,7 +889,7 @@ export class LLMService {
         if (abortSignal.aborted) {
           reasoningThrottle.finish();
           console.log('[Agent] Aborted by user during stream consumption');
-          sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          setSystemState('idle');
           sender.send('llm-done');
           return;
         }
@@ -905,7 +908,7 @@ export class LLMService {
         // 用户主动中断，正常结束
         if (err.name === 'AbortError' || abortSignal.aborted) {
           console.log('[Agent] Aborted by user during LLM call');
-          sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          setSystemState('idle');
           sender.send('llm-done');
           return;
         }
@@ -957,14 +960,14 @@ export class LLMService {
             // 降级也失败（含中断）→ 统一错误路径收尾
             if (fallbackErr.name === 'AbortError' || abortSignal.aborted) {
               console.log('[Agent] Aborted by user during fallback call');
-              sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+              setSystemState('idle');
               sender.send('llm-done');
               return;
             }
             console.error('[Agent] LLM API call failed (stream + fallback):', fallbackErr);
             const errorStep: AgentStep = { type: 'error', step: i + 1, content: fallbackErr.message };
             sender.send('agent-status', errorStep);
-            sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+            setSystemState('idle');
             sendContextLimitOrError(sender, fallbackErr.message);
             sender.send('llm-done');
             return;
@@ -974,7 +977,7 @@ export class LLMService {
           console.error('[Agent] LLM stream failed mid-flight:', err);
           const errorStep: AgentStep = { type: 'error', step: i + 1, content: err.message };
           sender.send('agent-status', errorStep);
-          sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+          setSystemState('idle');
           sendContextLimitOrError(sender, err.message);
           sender.send('llm-done');
           return;
@@ -993,7 +996,7 @@ export class LLMService {
         console.log(`[Agent] Step ${i + 1}: Final response (length: ${finalContent.length})`);
 
         // 通知前端：系统状态切换为 speaking
-        sender.send('system-state-update', { state: 'speaking', timestamp: Date.now() });
+        setSystemState('speaking');
 
         // 流式发送最终内容（模拟流式输出，分块发送）
         // 流式/降级路径统一：content 均未在流中转发（工具轮误判防护），此处播放为唯一出口
@@ -1013,7 +1016,7 @@ export class LLMService {
         }
 
         // 通知前端：系统状态恢复为 idle
-        sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+        setSystemState('idle');
         sender.send('llm-done');
         return;
       }
@@ -1252,7 +1255,8 @@ export class LLMService {
         // 拦截情绪表达标记，通过 IPC 通知渲染进程
         if (result.startsWith('__EMOTION__:')) {
           const emotion = result.replace('__EMOTION__:', '');
-          sender.send('emotion-update', { emotion, timestamp: Date.now() });
+          // 表情是全局表现，广播给所有窗口（侧栏与 mini 同步）
+          broadcastToAllWindows('emotion-update', { emotion, timestamp: Date.now() });
           console.log(`[Agent]   Emotion expressed: ${emotion}`);
           // 返回给 LLM 的结果替换为正常文本
           result = `已表达情绪: ${emotion}`;
@@ -1266,7 +1270,8 @@ export class LLMService {
             const payload = JSON.parse(raw) as { text: string; animation: string; duration: number };
             // 校验必填字段，防止畸形 JSON 导致渲染端异常
             if (typeof payload.text === 'string' && payload.text.length > 0) {
-              sender.send('emotion-update', {
+              // 自定义表情同样广播，确保 mini 窗口的脸标跟着变
+              broadcastToAllWindows('emotion-update', {
                 customText: payload.text,
                 animation: payload.animation,
                 duration: payload.duration,
@@ -1298,7 +1303,7 @@ export class LLMService {
 
     // 达到最大迭代次数
     console.warn('[Agent] Reached max iterations');
-    sender.send('system-state-update', { state: 'idle', timestamp: Date.now() });
+    setSystemState('idle');
     sender.send('llm-chunk', '\n[Agent 已达到最大迭代次数，任务可能未完成，输入“继续”以继续任务。]');
     sender.send('llm-done');
   }

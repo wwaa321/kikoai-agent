@@ -16,6 +16,8 @@ import { getMemoryService } from '../memory-service';
 import { agentActivityLock } from '../agent-lock';
 import { resolveAgentMaxTokens } from '../llm';
 import { setExecutionContext, buildHeartbeatHandoffContext } from './handoff-service';
+// P0 状态总线：心跳事件原本只发给「第一个窗口」，新增 mini 后会漏发
+import { broadcastToAllWindows, setAgentState } from '../agent-status-bus';
 import {
   type HeartbeatRule,
   type HeartbeatRuleId,
@@ -126,47 +128,62 @@ function sendNotification(title: string, message: string) {
   }
 }
 
-/** 向渲染进程广播心跳状态 */
+/**
+ * 心跳相位 → 聚合状态
+ *
+ * mini 常驻窗口靠 agent:state 显示"心跳执行中"，不必自己拼心跳相位与规则。
+ * 对话优先级更高：正处在对话中时不允许心跳覆盖状态（与 agent-lock 的抢占规则一致）。
+ */
+function syncAgentStateWithPhase(phase: HeartbeatPhase, ruleId: HeartbeatRuleId | null): void {
+  if (agentActivityLock.getCurrentActivity() === 'conversation') return;
+
+  const phaseMap: Record<string, { activity: 'idle' | 'heartbeat'; label: string }> = {
+    sleeping: { activity: 'idle', label: '静默待命' },
+    resting: { activity: 'heartbeat', label: '心跳 · 休整' },
+    thinking: { activity: 'heartbeat', label: '心跳 · 思考' },
+    acting: { activity: 'heartbeat', label: '心跳 · 执行' },
+  };
+  const mapped = phaseMap[phase] || phaseMap.sleeping;
+
+  setAgentState({
+    activity: mapped.activity,
+    phase,
+    label: mapped.label,
+    detail: ruleId ? String(ruleId).slice(0, 8) : '',
+  });
+}
+
+/** 向所有窗口广播心跳状态（原为只发首个窗口，加 mini 后会漏发） */
 function broadcastPhase(phase: HeartbeatPhase, ruleId: HeartbeatRuleId | null) {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('heartbeat:state-update', {
-      phase,
-      activeRuleId: ruleId,
-    });
-    // 同步推送波形数据点，振幅根据阶段映射
-    const amplitudeMap: Record<string, number> = { sleeping: 0.05, thinking: 0.6, acting: 0.9, resting: 0.15 };
-    broadcastWavePoint(amplitudeMap[phase] || 0.05, phase);
-  }
+  broadcastToAllWindows('heartbeat:state-update', {
+    phase,
+    activeRuleId: ruleId,
+  });
+  // 同步推送波形数据点，振幅根据阶段映射
+  const amplitudeMap: Record<string, number> = { sleeping: 0.05, thinking: 0.6, acting: 0.9, resting: 0.15 };
+  broadcastWavePoint(amplitudeMap[phase] || 0.05, phase);
+  // 同步聚合状态，供 mini 状态行读取
+  syncAgentStateWithPhase(phase, ruleId);
 }
 
-/** 向渲染进程广播 Agent 执行步骤 */
+/** 向所有窗口广播 Agent 执行步骤 */
 function broadcastAgentStep(step: any) {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('heartbeat:agent-step', step);
-  }
+  broadcastToAllWindows('heartbeat:agent-step', step);
 }
 
-/** 向渲染进程广播波形数据点 */
+/** 向所有窗口广播波形数据点 */
 function broadcastWavePoint(value: number, phase: string = 'sleeping') {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('heartbeat:wave-point', { timestamp: Date.now(), value, phase });
-  }
+  broadcastToAllWindows('heartbeat:wave-point', { timestamp: Date.now(), value, phase });
 }
 
-/** 向渲染进程广播心智迭代完成通知 */
+/** 向所有窗口广播心智迭代完成通知 */
 function broadcastMentalIteration(ruleId: HeartbeatRuleId, model: MentalModel) {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    const lastLog = model.growthLog[model.growthLog.length - 1];
-    win.webContents.send('heartbeat:mental-iteration', {
-      ruleId,
-      version: model.version,
-      summary: lastLog?.summary || '',
-    });
-  }
+  const lastLog = model.growthLog[model.growthLog.length - 1];
+  broadcastToAllWindows('heartbeat:mental-iteration', {
+    ruleId,
+    version: model.version,
+    summary: lastLog?.summary || '',
+  });
 }
 
 // ========== 心智模型管理 ==========
