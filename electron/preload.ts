@@ -274,6 +274,69 @@ contextBridge.exposeInMainWorld('electron', {
       ipcRenderer.on('system-state-update', (_event, data) => callback(data)),
     removeListener: (channel: string) => ipcRenderer.removeAllListeners(channel),
   },
+  agent: {
+    /** 读取聚合状态快照（新窗口挂载时先取一次，再订阅后续增量） */
+    getState: () =>
+      ipcRenderer.invoke('agent:get-state'),
+    /**
+     * 订阅聚合状态变化（活动类型 / 阶段 / 状态词 / 说明）
+     * @returns 退订函数，组件卸载时务必调用，避免监听器泄漏
+     */
+    onState: (callback: (data: any) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('agent:state', handler);
+      return () => ipcRenderer.off('agent:state', handler);
+    },
+  },
+  /** mini 待机窗口（P1）：形态、展开态与启用开关 */
+  mini: {
+    getForm: () => ipcRenderer.invoke('mini:get-form'),
+    setForm: (form: 'pill' | 'card') => ipcRenderer.invoke('mini:set-form', form),
+    /** 展开 / 收起输入行：主进程据此增高窗口，而非渲染层越界浮层 */
+    setExpanded: (expanded: boolean) => ipcRenderer.invoke('mini:set-expanded', expanded),
+    isEnabled: () => ipcRenderer.invoke('mini:is-enabled'),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke('mini:set-enabled', enabled),
+    /** 把输入内容交给主窗口并切回完整窗口（P2） */
+    sendToChat: (text: string) => ipcRenderer.invoke('mini:send-to-chat', { text }),
+    onFormChanged: (callback: (data: { form: 'pill' | 'card' }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('mini:form-changed', handler);
+      return () => ipcRenderer.off('mini:form-changed', handler);
+    },
+    onExpandedChanged: (callback: (data: { expanded: boolean }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('mini:expanded-changed', handler);
+      return () => ipcRenderer.off('mini:expanded-changed', handler);
+    },
+  },
+  /** 窗口三态（P1）：完整窗口 / mini 常驻 / 托盘 */
+  windowMode: {
+    get: () => ipcRenderer.invoke('ui:get-mode'),
+    set: (mode: 'full' | 'mini' | 'tray') => ipcRenderer.invoke('ui:set-mode', mode),
+    onChanged: (callback: (data: { mode: 'full' | 'mini' | 'tray' }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('ui:mode-changed', handler);
+      return () => ipcRenderer.off('ui:mode-changed', handler);
+    },
+  },
+  /** 主题同步（P2 修复）：mini 等独立窗口不共享渲染层状态，需经主进程广播 */
+  theme: {
+    sync: (theme: 'light' | 'dark') => ipcRenderer.invoke('theme:sync', theme),
+    get: () => ipcRenderer.invoke('theme:get'),
+    onChanged: (callback: (data: { theme: 'light' | 'dark' }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('theme:changed', handler);
+      return () => ipcRenderer.off('theme:changed', handler);
+    },
+  },
+  /** 对话输入注入（P2）：mini 快捷输入 → 主窗口输入框并自动发送 */
+  chat: {
+    onInjectInput: (callback: (data: { text: string }) => void) => {
+      const handler = (_event: any, data: any) => callback(data);
+      ipcRenderer.on('chat:inject-input', handler);
+      return () => ipcRenderer.off('chat:inject-input', handler);
+    },
+  },
   profile: {
     list: () => ipcRenderer.invoke('profile-list'),
     get: (id: string) => ipcRenderer.invoke('profile-get', id),

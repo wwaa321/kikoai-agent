@@ -45,6 +45,19 @@ import { initAAARuntime } from './aaa-runtime';
 import { initTaskWorkspace } from './task-workspace';
 // 主窗口唤醒器：供通知点击等「可能没有窗口」的场景复用（Mac 关窗不退出时必需）
 import { setMainWindowActivator } from './window-activation';
+// P0 状态总线：统一广播 + 聚合状态快照（mini 常驻窗口的数据来源）
+import { registerAgentStatusHandlers } from './agent-status-bus';
+// P1 窗口三态：完整窗口 / mini 常驻 / 托盘
+import { registerMiniWindowHandlers } from './mini-window';
+import {
+  registerWindowModeHandlers,
+  setMainWindowController,
+  applyWindowMode,
+  enterBackgroundMode,
+  isQuitting,
+  markQuitting,
+} from './window-mode';
+import { createTray, destroyTray } from './tray-manager';
 // MCP 客户端模块（设计方案见 MCP客户端设计方案.md）：连接生命周期 + IPC handlers
 import { initMcpModule, shutdownAll as shutdownMcp } from './mcp/mcp-client-manager';
 import { registerMcpHandlers } from './mcp/mcp-handlers';
@@ -112,9 +125,8 @@ if (!gotSingleInstanceLock) {
     try {
       // 窗口尚未创建或已在退出流程中被销毁时无需处理
       if (!win) return;
-      if (win.isMinimized()) win.restore();
-      if (!win.isVisible()) win.show();
-      win.focus();
+      // 处于 mini / 托盘模式时，用户重复启动的意图是「回到完整窗口」
+      applyWindowMode('full');
     } catch (err: any) {
       // 窗口可能在关闭过程中被销毁，聚焦失败不应影响主进程稳定性
       console.warn('[Main] second-instance 聚焦主窗口失败:', err?.message || err);
@@ -160,6 +172,14 @@ function createWindow() {
     win?.webContents.send('main-process-message', (new Date).toLocaleString());
   });
 
+  // P1：关闭按钮之外的关闭途径（Alt+F4 / 系统菜单）同样收起而不是退出，
+  // 保证后台心跳与定时任务继续运行；托盘「退出」先 markQuitting 再放行。
+  win.on('close', (event) => {
+    if (isQuitting()) return;
+    event.preventDefault();
+    void enterBackgroundMode();
+  });
+
   if (isDev) {
     win.loadURL(devUrl);
     win.webContents.openDevTools();
@@ -171,12 +191,15 @@ function createWindow() {
 app.on('window-all-closed', () => {
   // 主窗口引用置空：showOrCreateMainWindow / activate 依赖它判断是否需要重建窗口
   win = null;
-  // 心跳与远程会话不再随窗口关闭停止（P1-01）：
-  // macOS 关闭窗口后进程继续驻留，后台能力（心跳、定时任务、远程会话）应保持运行；
-  // 真正的停止统一放到 will-quit，Windows 关窗即退出的行为与旧版保持一致。
-  if (process.platform !== 'darwin') {
+  // P1 起「窗口全关」不再等于退出：mini 与托盘都是常驻入口，
+  // 退出统一由托盘「退出 KikoAI」触发（markQuitting 之后才放行 close 拦截）。
+  if (isQuitting()) {
     app.quit();
+    return;
   }
+  // 兜底：非退出场景下所有窗口都没了（例如 mini 被销毁），
+  // 至少保证托盘还在，否则会留下一个没有任何界面的后台进程。
+  createTrayForBackground();
 });
 
 // 退出前清理：停止后台服务 + 回收 MCP 子进程
@@ -186,6 +209,8 @@ app.on('will-quit', () => {
   // 远程会话服务释放端口与连接
   stopRemoteSessionService();
   shutdownMcp();
+  // 托盘图标需要在进程退出前释放，否则 Windows 上会残留幽灵图标
+  destroyTray();
 });
 
 /**
@@ -206,6 +231,25 @@ function showOrCreateMainWindow(): void {
   if (win && browserManager) {
     browserManager.attachWindow(win);
   }
+}
+
+/**
+ * 创建托盘（幂等）
+ *
+ * 托盘是后台模式的唯一出口：mini 与主窗口都收起后，
+ * 用户仍能从这里唤回窗口或真正退出进程。
+ */
+function createTrayForBackground(): void {
+  createTray({
+    onShowMain: () => { void applyWindowMode('full'); },
+    onShowMini: () => { void applyWindowMode('mini'); },
+    onQuit: () => {
+      // 先置退出标记再 quit：否则主窗口的 close 拦截会把退出流程挡回去
+      markQuitting();
+      destroyTray();
+      app.quit();
+    },
+  });
 }
 
 // 注册窗口唤醒器：macOS 关闭窗口后进程仍驻留，通知点击需要能把主窗口重新拉起来（P1-05）
@@ -546,7 +590,17 @@ app.whenReady().then(async () => {
     return categories;
   });
 
+  // 状态总线 IPC：必须在窗口加载完成前注册，mini 挂载时立刻要拿到快照
+  registerAgentStatusHandlers();
+  // P1：mini 窗口 IPC、窗口三态 IPC、主窗口控制器（托盘与模式切换都靠它唤回主窗口）
+  registerMiniWindowHandlers();
+  registerWindowModeHandlers();
+  setMainWindowController({ get: () => win, ensure: showOrCreateMainWindow });
+
   createWindow();
+
+  // P1 托盘：进程级入口，与主窗口生命周期解耦
+  createTrayForBackground();
 
   // 主窗口创建后，初始化 BrowserWindowManager 和浏览器 Agent 工具
   if (win) {
@@ -571,7 +625,9 @@ ipcMain.on('window-maximize', () => {
   }
 });
 ipcMain.on('window-close', () => {
-  win?.close();
+  // P1：关闭 = 收起为 mini / 托盘，不再直接结束进程
+  // （否则心跳与定时任务会被一起杀掉；真正退出走托盘菜单）
+  void enterBackgroundMode();
 });
 
 ipcMain.handle('window-toggle-always-on-top', () => {

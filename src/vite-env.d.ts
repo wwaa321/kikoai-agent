@@ -241,6 +241,63 @@ declare global {
         onSystemStateUpdate: (callback: (data: { state: string; timestamp: number }) => void) => void;
         removeListener: (channel: string) => void;
       };
+      /**
+       * P0 状态总线：主进程聚合状态（agent-status-bus）
+       *
+       * 与 emotion / heartbeat 的区别：这里给的是「能不能一句话说清 Agent 在干什么」，
+       * mini 常驻窗口与仪表盘只需读这一处，不必分别订阅三套事件。
+       */
+      agent: {
+        /** 当前聚合状态快照 */
+        getState: () => Promise<{ success: boolean; data?: {
+          activity: 'idle' | 'conversation' | 'heartbeat' | 'scheduler' | 'task';
+          phase: string;
+          label: string;
+          detail: string;
+          since: number;
+          updatedAt: number;
+        }; error?: string }>;
+        /** 订阅聚合状态变化，返回退订函数 */
+        onState: (callback: (data: {
+          activity: 'idle' | 'conversation' | 'heartbeat' | 'scheduler' | 'task';
+          phase: string;
+          label: string;
+          detail: string;
+          since: number;
+          updatedAt: number;
+        }) => void) => () => void;
+      };
+      /** mini 待机窗口（P1） */
+      mini: {
+        /** 当前形态与规格表 */
+        getForm: () => Promise<{ success: boolean; form: 'pill' | 'card'; spec: { width: number; foldedHeight: number; expandedHeight: number; anchorBottom: boolean } }>;
+        /** 切换形态（持久化到 app_settings.mini_form_factor） */
+        setForm: (form: 'pill' | 'card') => Promise<{ success: boolean; form: 'pill' | 'card' }>;
+        /** 展开 / 收起输入行：主进程据此增高窗口 */
+        setExpanded: (expanded: boolean) => Promise<{ success: boolean; expanded: boolean }>;
+        isEnabled: () => Promise<{ success: boolean; enabled: boolean }>;
+        setEnabled: (enabled: boolean) => Promise<{ success: boolean; enabled: boolean }>;
+        /** 把输入内容交给主窗口并切回完整窗口（P2） */
+        sendToChat: (text: string) => Promise<{ success: boolean }>;
+        onFormChanged: (callback: (data: { form: 'pill' | 'card' }) => void) => () => void;
+        onExpandedChanged: (callback: (data: { expanded: boolean }) => void) => () => void;
+      };
+      /** 窗口三态（P1）：完整窗口 / mini 常驻 / 托盘 */
+      windowMode: {
+        get: () => Promise<{ success: boolean; mode: 'full' | 'mini' | 'tray'; miniVisible: boolean }>;
+        set: (mode: 'full' | 'mini' | 'tray') => Promise<{ success: boolean; mode?: 'full' | 'mini' | 'tray'; error?: string }>;
+        onChanged: (callback: (data: { mode: 'full' | 'mini' | 'tray' }) => void) => () => void;
+      };
+      /** 主题同步（P2 修复）：主窗口切换后经主进程广播给 mini 等独立窗口 */
+      theme: {
+        sync: (theme: 'light' | 'dark') => Promise<{ success: boolean; theme: 'light' | 'dark' }>;
+        get: () => Promise<{ success: boolean; theme: 'light' | 'dark' }>;
+        onChanged: (callback: (data: { theme: 'light' | 'dark' }) => void) => () => void;
+      };
+      /** 对话输入注入（P2）：mini 快捷输入 → 主窗口输入框自动发送 */
+      chat: {
+        onInjectInput: (callback: (data: { text: string }) => void) => () => void;
+      };
       profile: {
         list: () => Promise<any[]>;
         get: (id: string) => Promise<any | null>;

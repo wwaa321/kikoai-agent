@@ -85,6 +85,56 @@ function toggleStartupDashboard() {
   }
 }
 
+/**
+ * mini 待机窗口形态（P1）
+ *
+ * 与主进程 app_settings.mini_form_factor 双向同步：
+ * 形态是窗口级配置（决定窗口尺寸与布局模板），不能只存渲染层 localStorage。
+ */
+const miniForm = ref<'pill' | 'card'>('pill');
+/** mini 是否启用：关闭后不显示待机窗口，关闭主窗口直接退到托盘 */
+const miniEnabled = ref(true);
+
+async function loadMiniForm() {
+  try {
+    const result = await window.electron?.mini?.getForm();
+    if (result?.form) miniForm.value = result.form;
+    const enabledResult = await window.electron?.mini?.isEnabled();
+    if (typeof enabledResult?.enabled === 'boolean') miniEnabled.value = enabledResult.enabled;
+  } catch (err) {
+    // 读取失败保持默认（pill + 启用），不阻断设置页渲染
+    console.warn('[Settings] 读取 mini 配置失败:', err);
+  }
+}
+void loadMiniForm();
+
+/** 选择形态：若此前是关闭状态，一并重新启用 */
+async function enableMini(form: 'pill' | 'card') {
+  try {
+    if (!miniEnabled.value) {
+      await window.electron?.mini?.setEnabled(true);
+      miniEnabled.value = true;
+    }
+    if (miniForm.value !== form) {
+      miniForm.value = form;
+      await window.electron?.mini?.setForm(form);
+    }
+  } catch (err) {
+    console.error('[Settings] 启用 mini 失败:', err);
+  }
+}
+
+/** 关闭 mini：主进程会立即收起待机窗口，必要时回落托盘 */
+async function disableMini() {
+  if (!miniEnabled.value) return;
+  try {
+    await window.electron?.mini?.setEnabled(false);
+    miniEnabled.value = false;
+  } catch (err) {
+    console.error('[Settings] 关闭 mini 失败:', err);
+  }
+}
+
 // --- Tab 1: Personality Profiles ---
 interface Profile {
   id: string;
@@ -2056,6 +2106,19 @@ async function kbScanNotes() {
               <span class="slider"></span>
               <span class="label-text">{{ startupDashboard ? '已开启' : '已关闭' }}</span>
             </label>
+          </div>
+
+          <!-- mini 待机窗口形态（P1）：写入主进程 app_settings.mini_form_factor -->
+          <div class="general-row">
+            <div class="general-main">
+              <h4>mini 待机窗口</h4>
+              <p>开启后，关闭主窗口会收起为常驻小窗。紧凑条贴近任务栏、信息最少；状态卡可看心跳与下次任务。选择「关闭」则不显示待机窗口，关闭主窗口直接退到托盘。</p>
+            </div>
+            <div class="mode-toggle mini-form-toggle">
+              <button :class="{ active: miniEnabled && miniForm === 'pill' }" @click="enableMini('pill')">紧凑条</button>
+              <button :class="{ active: miniEnabled && miniForm === 'card' }" @click="enableMini('card')">状态卡</button>
+              <button :class="{ active: !miniEnabled }" @click="disableMini">关闭</button>
+            </div>
           </div>
         </div>
       </section>
@@ -4408,6 +4471,12 @@ h3 {
   display: flex;
   align-items: center;
   gap: 16px;
+}
+
+/* mini 形态分段控件：取消 .mode-toggle 默认的整行拉伸，只占内容宽度 */
+.mini-form-toggle {
+  flex: none;
+  width: auto;
 }
 
 .general-main {
