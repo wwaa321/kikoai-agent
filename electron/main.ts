@@ -48,7 +48,8 @@ import { setMainWindowActivator } from './window-activation';
 // P0 状态总线：统一广播 + 聚合状态快照（mini 常驻窗口的数据来源）
 import { registerAgentStatusHandlers } from './agent-status-bus';
 // P1 窗口三态：完整窗口 / mini 常驻 / 托盘
-import { registerMiniWindowHandlers } from './mini-window';
+// mini 窗口 IPC 与显示器变化监听（同一模块，合并引入）
+import { registerMiniWindowHandlers, registerMiniDisplayWatchers } from './mini-window';
 import {
   registerWindowModeHandlers,
   setMainWindowController,
@@ -594,6 +595,8 @@ app.whenReady().then(async () => {
   registerAgentStatusHandlers();
   // P1：mini 窗口 IPC、窗口三态 IPC、主窗口控制器（托盘与模式切换都靠它唤回主窗口）
   registerMiniWindowHandlers();
+  // 显示器插拔 / 分辨率变化时自动校正 mini 位置（screen 模块要求 ready 之后再注册）
+  registerMiniDisplayWatchers();
   registerWindowModeHandlers();
   setMainWindowController({ get: () => win, ensure: showOrCreateMainWindow });
 

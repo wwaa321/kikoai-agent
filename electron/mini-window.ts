@@ -157,6 +157,20 @@ function defaultBounds(form: MiniFormFactor, isExpanded: boolean) {
 }
 
 /**
+ * 判断一段矩形是否仍落在某个显示器的工作区内
+ *
+ * 判定标准：水平方向至少有 40px 可见（避免只剩一条边），垂直方向必须与工作区有交集。
+ * computeBounds 的回落判断与显示器变化后的校正共用这一处，避免两套口径漂移。
+ */
+function isOnScreen(x: number, y: number, width: number, height: number): boolean {
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return x + width > a.x + 40 && x < a.x + a.width - 40 &&
+           y + height > a.y && y < a.y + a.height;
+  });
+}
+
+/**
  * 计算目标边界
  *
  * 优先用记忆位置（按形态分键，避免两种尺寸互相污染），
@@ -183,13 +197,8 @@ async function computeBounds(form: MiniFormFactor, isExpanded: boolean) {
       }
     }
 
-    // 可视性校验：至少要有 40px 落在某个显示器工作区内
-    const visible = screen.getAllDisplays().some((d) => {
-      const a = d.workArea;
-      return x + spec.width > a.x + 40 && x < a.x + a.width - 40 &&
-             y + height > a.y && y < a.y + a.height;
-    });
-    if (!visible) return fallback;
+    // 可视性校验：窗口至少要有 40px 落在某个显示器工作区内
+    if (!isOnScreen(x, y, spec.width, height)) return fallback;
 
     return { x, y, width: spec.width, height };
   } catch (err: any) {
@@ -357,6 +366,85 @@ export async function setMiniExpanded(next: boolean): Promise<void> {
 
 export function isMiniExpanded(): boolean {
   return expanded;
+}
+
+// ========== 显示器变化校正 ==========
+
+/** 显示器变化监听是否已注册（避免重复绑定） */
+let displayWatchersRegistered = false;
+/** 变化事件防抖句柄：切换分辨率/插拔屏会连续触发多次 */
+let displayTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 把 mini 窗口拉回可见区域
+ *
+ * 两种校正，前者保命、后者保持观感：
+ * 1. 窗口完全落在所有显示器之外（拔掉外接屏、分辨率变小）→ 回到当前形态的默认位置，
+ *    并把新位置写回记忆，否则下次启动仍会拿着屏外坐标；
+ * 2. 胶囊形态且原本贴在工作区底部 → 跟随工作区重新贴底
+ *    （任务栏高度变化、自动隐藏切换都会改变 workArea）。
+ *    阈值取 24px：拖动过窗口的用户极少恰好停得这么近，不会误吸附。
+ */
+export async function ensureMiniWindowOnScreen(): Promise<void> {
+  try {
+    const win = getMiniWindow();
+    if (!win) return;
+
+    const b = win.getBounds();
+
+    if (!isOnScreen(b.x, b.y, b.width, b.height)) {
+      const fallback = defaultBounds(currentForm, expanded);
+      win.setBounds(fallback);
+      if (!expanded) {
+        writeSetting(BOUNDS_KEY[currentForm], JSON.stringify({ x: fallback.x, y: fallback.y }));
+      }
+      console.log('[MiniWindow] 窗口已离开可视区，已回落到默认位置');
+      return;
+    }
+
+    // 贴底跟随只针对胶囊：状态卡是用户自由摆放的悬浮窗，不该被拉走
+    if (currentForm !== 'pill') return;
+
+    const area = screen.getDisplayMatching(b).workArea;
+    const bottomGap = area.y + area.height - (b.y + b.height);
+    if (bottomGap < 0 || bottomGap > 24) return;
+
+    const targetY = area.y + area.height - b.height - 12;
+    if (Math.abs(targetY - b.y) < 1) return;
+    win.setBounds({ ...b, y: targetY });
+  } catch (err: any) {
+    // 显示器变化瞬间 getDisplayMatching 可能匹配不到屏，忽略即可，下次事件会再校正
+    console.warn('[MiniWindow] 显示器变化校正失败:', err?.message || err);
+  }
+}
+
+/**
+ * 注册显示器变化监听
+ *
+ * 必须在 app.whenReady 之后调用（screen 模块的限制），且只注册一次。
+ * 拔屏 / 改分辨率 / 任务栏变化统一走一条防抖通道，避免连续 setBounds 造成闪烁。
+ */
+export function registerMiniDisplayWatchers(): void {
+  if (displayWatchersRegistered) return;
+  displayWatchersRegistered = true;
+
+  const schedule = () => {
+    if (displayTimer) clearTimeout(displayTimer);
+    displayTimer = setTimeout(() => {
+      displayTimer = null;
+      void ensureMiniWindowOnScreen();
+    }, 350);
+  };
+
+  try {
+    screen.on('display-removed', schedule);
+    screen.on('display-added', schedule);
+    screen.on('display-metrics-changed', schedule);
+    console.log('[MiniWindow] 显示器变化监听已注册');
+  } catch (err: any) {
+    // 监听失败只是失去自动校正能力，窗口本身仍可用
+    console.error('[MiniWindow] 注册显示器变化监听失败:', err?.message || err);
+  }
 }
 
 // ========== IPC ==========
