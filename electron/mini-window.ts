@@ -1,16 +1,15 @@
 /**
  * mini 待机窗口（P1）
  *
- * 一个常驻桌面的无边框小窗，两种形态二选一（见 docs/mini-window-prototype.html）：
- * - pill：460 × 52 胶囊条，展开 96（贴工作区底部居中）
- * - card：300 × 152 悬浮铭牌，展开 196（记住用户拖动后的位置）
+ * 一个常驻桌面的无边框小窗，两种形态二选一（精修高保真原型：docs/mini-window-redesign-prototype.html）：
+ * - pill：可视主体 460 × 52，展开 96；外窗含四边 16px 阴影边距为 492 × 84，展开 492 × 128
+ * - card：可视主体 300 × 152，展开 196；外窗含边距为 332 × 184，展开 332 × 228（记住用户拖动后的位置）
  *
- * 实现要点（与原型 Window Spec 一一对应）：
- * - transparent 必须为 true：胶囊圆角与外阴影都靠它，不透明窗会露出窗口底色块；
- * - hasShadow: false：阴影交给渲染层 CSS 绘制，符合设计系统「1px 描边 + 极轻阴影」；
+ * 实现要点（与设计系统 4.6 一一对应）：
+ * - transparent 必须为 true：胶囊圆角与柔和外阴影都靠它，不透明窗会露出窗口底色块；
+ * - hasShadow: false：阴影交给渲染层 CSS 绘制，外窗四边预留 16px 透明边距并配短模糊投影，保证边缘像素 alpha 衰减到 1/255 以下；
  * - skipTaskbar + alwaysOnTop + showInactive：常驻但不抢焦点、不占任务栏；
- * - 展开输入态用窗口增高（setBounds）而不是越界浮层，
- *   52 / 152px 高的窗口装不下绝对定位浮层，会被窗口边界裁掉。
+ * - 展开输入态用窗口增高（setBounds）而不是越界浮层：外层增高 44px，内层可视区同步增高 44px（52→96 / 152→196）。
  *
  * 依赖方向：本模块只依赖 electron / db，不依赖业务模块，避免循环依赖。
  */
@@ -22,7 +21,23 @@ import { getDB } from './db';
 /** mini 窗口形态：与原型 FORM A / FORM B 对应 */
 export type MiniFormFactor = 'pill' | 'card';
 
-/** 形态规格表：集中一处，渲染层读它、主进程用它算边界 */
+/**
+ * 外窗四边透明边距：容纳内层可视卡柔影并让它在到达窗口边界前衰减到透明。
+ * 与 MiniWindowApp.vue 的投影参数配套：blur 最大 10px、offsetY ≤ 2px 时，
+ * 16px 边距下最不利边（下边缘）残余 alpha 约 0.0002（< 0.06/255），不会出现硬切直线。
+ */
+export const MINI_SHADOW_MARGIN = 16;
+/** 胶囊可视底边距屏幕工作区下沿的目标距离（外窗距底 = 12 - 16 = -4px，透明外沿伸入任务栏区不可见） */
+const PILL_VISUAL_BOTTOM_GAP = 12;
+/** 位置记忆结构版本：v1 边距 0、v2 边距 10、v3 边距 16（均为外框左上角坐标） */
+const BOUNDS_VERSION = 3;
+/** 各历史版本外框相对可视卡的边距，用于升级时把旧坐标无损换算到新外框 */
+const BOUNDS_MARGIN_BY_VERSION: Record<number, number> = { 1: 0, 2: 10, 3: MINI_SHADOW_MARGIN };
+
+/**
+ * 形态规格表（单位均为 BrowserWindow 外窗 DIP，含四边各 16px 透明边距）
+ * 可视主体尺寸 = 外窗尺寸 - 2 × MINI_SHADOW_MARGIN（pill 460×52/96，card 300×152/196）
+ */
 export const FORM_FACTORS: Record<MiniFormFactor, {
   width: number;
   foldedHeight: number;
@@ -30,8 +45,8 @@ export const FORM_FACTORS: Record<MiniFormFactor, {
   /** 展开时底边是否保持不动（胶囊贴底时向上长，卡片向下长） */
   anchorBottom: boolean;
 }> = {
-  pill: { width: 460, foldedHeight: 52, expandedHeight: 96, anchorBottom: true },
-  card: { width: 300, foldedHeight: 152, expandedHeight: 196, anchorBottom: false },
+  pill: { width: 492, foldedHeight: 84, expandedHeight: 128, anchorBottom: true },
+  card: { width: 332, foldedHeight: 184, expandedHeight: 228, anchorBottom: false },
 };
 
 const SETTING_FORM = 'mini_form_factor';
@@ -133,7 +148,7 @@ export async function setMiniFormFactor(form: MiniFormFactor): Promise<void> {
 
 // ========== 位置计算 ==========
 
-/** 默认位置：胶囊贴工作区底部居中（留 12px），卡片靠右下 */
+/** 默认位置：胶囊可视底边贴工作区底部居中（视觉留 12px），卡片靠右下（视觉右 24 / 底 56）；统一换算成外窗坐标 */
 function defaultBounds(form: MiniFormFactor, isExpanded: boolean) {
   const spec = FORM_FACTORS[form];
   const display = screen.getPrimaryDisplay();
@@ -143,14 +158,15 @@ function defaultBounds(form: MiniFormFactor, isExpanded: boolean) {
   if (form === 'pill') {
     return {
       x: area.x + Math.floor((area.width - spec.width) / 2),
-      y: area.y + area.height - height - 12,
+      // 外窗比可视卡向四周多伸出 MINI_SHADOW_MARGIN，故外窗底间距 = 视觉底间距 - MINI_SHADOW_MARGIN
+      y: area.y + area.height - height - (PILL_VISUAL_BOTTOM_GAP - MINI_SHADOW_MARGIN),
       width: spec.width,
       height,
     };
   }
   return {
-    x: area.x + area.width - spec.width - 24,
-    y: area.y + area.height - height - 56,
+    x: area.x + area.width - spec.width - (24 - MINI_SHADOW_MARGIN),
+    y: area.y + area.height - height - (56 - MINI_SHADOW_MARGIN),
     width: spec.width,
     height,
   };
@@ -185,15 +201,21 @@ async function computeBounds(form: MiniFormFactor, isExpanded: boolean) {
   if (!raw) return fallback;
 
   try {
-    const saved = JSON.parse(raw) as { x: number; y: number };
+    const saved = JSON.parse(raw) as { x: number; y: number; v?: number };
     if (typeof saved.x !== 'number' || typeof saved.y !== 'number') return fallback;
 
-    // 记忆的是折叠态左上角；展开时按锚点规则换算
-    const x = saved.x;
-    let y = saved.y;
+    // 旧版本记忆的是「各自边距下的外框左上角」，其可视左上角 = 记忆坐标 + 该版本边距；
+    // 换算成当前版本外框左上角需再减当前边距，保证可视卡位置不偏移。
+    const oldMargin = BOUNDS_MARGIN_BY_VERSION[saved.v ?? 1] ?? 0;
+    const baseX = saved.x + (oldMargin - MINI_SHADOW_MARGIN);
+    const baseY = saved.y + (oldMargin - MINI_SHADOW_MARGIN);
+
+    // 记忆的是折叠态左上角；展开时按锚点规则换算（外窗高度差即可视高度差，公式不变）
+    const x = baseX;
+    let y = baseY;
     if (isExpanded) {
       if (spec.anchorBottom) {
-        y = saved.y + spec.foldedHeight - spec.expandedHeight;
+        y = baseY + spec.foldedHeight - spec.expandedHeight;
       }
     }
 
@@ -214,7 +236,7 @@ function scheduleSaveBounds(win: BrowserWindow): void {
     try {
       if (win.isDestroyed() || expanded) return;
       const b = win.getBounds();
-      writeSetting(BOUNDS_KEY[currentForm], JSON.stringify({ x: b.x, y: b.y }));
+      writeSetting(BOUNDS_KEY[currentForm], JSON.stringify({ x: b.x, y: b.y, v: BOUNDS_VERSION }));
     } catch (err: any) {
       console.warn('[MiniWindow] 保存位置失败:', err?.message || err);
     }
@@ -259,6 +281,14 @@ export async function createMiniWindow(): Promise<BrowserWindow | null> {
         backgroundThrottling: false,
       },
     });
+
+    // Windows 下无边框透明窗在构造函数里可能被系统最小尺寸约束微抬几像素，
+    // 创建后用一次幂等 setBounds 校正回精确外窗尺寸，保证内卡严格等于 152 / 52 设计高。
+    try {
+      miniWin.setBounds(bounds);
+    } catch (err: any) {
+      console.warn('[MiniWindow] 初始窗口尺寸校正失败:', err?.message || err);
+    }
 
     // 置顶层级：Windows 忽略 level，macOS 用 floating 避免压住系统面板
     try {
@@ -396,7 +426,7 @@ export async function ensureMiniWindowOnScreen(): Promise<void> {
       const fallback = defaultBounds(currentForm, expanded);
       win.setBounds(fallback);
       if (!expanded) {
-        writeSetting(BOUNDS_KEY[currentForm], JSON.stringify({ x: fallback.x, y: fallback.y }));
+        writeSetting(BOUNDS_KEY[currentForm], JSON.stringify({ x: fallback.x, y: fallback.y, v: BOUNDS_VERSION }));
       }
       console.log('[MiniWindow] 窗口已离开可视区，已回落到默认位置');
       return;
@@ -406,10 +436,12 @@ export async function ensureMiniWindowOnScreen(): Promise<void> {
     if (currentForm !== 'pill') return;
 
     const area = screen.getDisplayMatching(b).workArea;
-    const bottomGap = area.y + area.height - (b.y + b.height);
-    if (bottomGap < 0 || bottomGap > 24) return;
+    // 贴底判定按「可视卡底间距」计算（外窗透明边距可能伸入任务栏几像素，不影响视觉贴底）
+    const outerBottomGap = area.y + area.height - (b.y + b.height);
+    const visualBottomGap = outerBottomGap + MINI_SHADOW_MARGIN;
+    if (visualBottomGap < 0 || visualBottomGap > 24) return;
 
-    const targetY = area.y + area.height - b.height - 12;
+    const targetY = area.y + area.height - b.height - (PILL_VISUAL_BOTTOM_GAP - MINI_SHADOW_MARGIN);
     if (Math.abs(targetY - b.y) < 1) return;
     win.setBounds({ ...b, y: targetY });
   } catch (err: any) {

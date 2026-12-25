@@ -1,106 +1,125 @@
 <template>
   <!--
-    mini 待机窗口（P1）
-    设计依据：docs/mini-window-prototype.html + docs/design-system.md 3.2 / 4.4「值守铭牌」
-    两形态共用同一套状态与交互，只有布局模板不同：
-    - pill：单行紧凑条（3.6 工牌→紧凑行 降级档）
-    - card：完整铭牌（含心跳折线与定时任务预览）
+    mini 待机窗口（P1 · 精修版）
+    设计依据：docs/mini-window-redesign-prototype.html + docs/design-system.md 4.6「值守铭牌」
+    两形态共用同一套状态与交互：
+    - 外层 .mini-root 是含 16px 透明边距的视口（不挂 drag，专用于让内卡短模糊柔影自然衰减收尾）
+    - 内层 .mini-shell 即可视卡片（pill 460×52 / 展开 96，card 300×152 / 展开 196），挂 drag 区
   -->
   <div class="mini-root" :class="[`form-${form}`, { expanded, busy }]">
     <!-- ========== FORM A：胶囊条 ========== -->
     <template v-if="form === 'pill'">
-      <div class="pill-main">
-        <div class="face-plate"><span class="alive">{{ face }}</span></div>
+      <div class="mini-shell">
+        <div class="pill-main">
+          <!-- 内嵌点阵表情屏：固定 100px 宽 + 脸主体帧，宽度永不抖动；点击可展开输入 -->
+          <button type="button" class="face-screen face-btn" title="点击展开对话输入" @click="toggleInput">
+            <span class="face-glyph" :class="faceAnimClass">{{ faceGlyph }}</span>
+          </button>
 
-        <div class="feed">
-          <div class="feed-top">
-            <i class="led" :class="{ busy }"></i>
-            <span class="state-word">{{ state.label }}</span>
-            <span class="dots" :class="{ on: busy }"><i></i><i></i><i></i></span>
-            <span class="state-code">{{ state.phase.toUpperCase() }}</span>
+          <div class="feed">
+            <div class="feed-top">
+              <i class="led" :class="{ busy }"></i>
+              <span class="state-word">{{ state.label }}</span>
+              <span class="dots" :class="{ on: busy }"><i></i><i></i><i></i></span>
+            </div>
+            <div class="sub-line" :title="pillSubText">{{ pillSubText }}</div>
           </div>
-          <div class="ticker">
-            <span :title="feedText">{{ feedText }}</span>
-          </div>
+
+          <button
+            class="talk"
+            type="button"
+            :class="{ active: expanded }"
+            :title="expanded ? '收起输入（Esc）' : '展开对话输入'"
+            @click="toggleInput"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.4 9.4 0 0 1-3.6-.7L3 21l1.8-4.6A8.2 8.2 0 0 1 3.6 11.5 8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z" />
+            </svg>
+          </button>
         </div>
 
-        <button class="talk" title="展开对话输入" @click="toggleInput">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.4 9.4 0 0 1-3.6-.7L3 21l1.8-4.6A8.2 8.2 0 0 1 3.6 11.5 8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z" />
-          </svg>
-        </button>
-      </div>
-
-      <div v-if="expanded" class="input-row">
-        <input
-          ref="inputRef"
-          v-model="draft"
-          type="text"
-          placeholder="说点什么，回车直接发送…"
-          aria-label="对话输入"
-          @keydown.enter.prevent="submit"
-          @keydown.esc="closeInput"
-        />
-        <button class="btn-primary" @click="submit">发送</button>
-        <span class="hint"><span class="kbd">Enter</span> 发送 · <span class="kbd">Esc</span> 收起</span>
+        <!-- 输入行：44px 高，展开时外窗增高 44px；键位说明放 placeholder 与 title，不占行宽 -->
+        <div v-if="expanded" class="input-row">
+          <input
+            ref="inputRef"
+            v-model="draft"
+            type="text"
+            placeholder="说点什么，回车直接发送…（Esc 收起）"
+            aria-label="对话输入"
+            @keydown.enter.prevent="submit"
+            @keydown.esc="closeInput"
+          />
+          <button class="send-btn" type="button" :disabled="!draft.trim()" @click="submit">发送</button>
+        </div>
       </div>
     </template>
 
     <!-- ========== FORM B：状态卡 ========== -->
     <template v-else>
-      <div class="card-head">
-        <div class="face-plate"><span class="alive">{{ face }}</span></div>
-        <div class="head-text">
-          <div class="head-line">
-            <i class="led" :class="{ busy }"></i>
-            <span class="state-word">{{ state.label }}</span>
+      <div class="mini-shell">
+        <div class="card-head">
+          <div class="face-screen"><span class="face-glyph" :class="faceAnimClass">{{ faceGlyph }}</span></div>
+          <div class="head-text">
+            <div class="head-line">
+              <i class="led" :class="{ busy }"></i>
+              <span class="state-word">{{ state.label }}</span>
+              <span class="dots" :class="{ on: busy }"><i></i><i></i><i></i></span>
+            </div>
+            <div class="card-sub" :title="cardSubText">{{ cardSubText }}</div>
           </div>
-          <div class="state-code">{{ state.phase.toUpperCase() }}</div>
+          <button
+            class="talk card-talk"
+            type="button"
+            :class="{ active: expanded }"
+            :title="expanded ? '收起输入（Esc）' : '展开对话输入'"
+            @click="toggleInput"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.4 9.4 0 0 1-3.6-.7L3 21l1.8-4.6A8.2 8.2 0 0 1 3.6 11.5 8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z" />
+            </svg>
+          </button>
         </div>
-        <button class="talk square" title="展开对话输入" @click="toggleInput">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.4 9.4 0 0 1-3.6-.7L3 21l1.8-4.6A8.2 8.2 0 0 1 3.6 11.5 8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z" />
-          </svg>
-        </button>
-      </div>
 
-      <div class="card-rows">
-        <div class="row">
-          <span class="row-key">心跳</span>
-          <!-- P2：真实波形（heartbeat:wave-point 累积），无数据时退回静态基线 -->
-          <svg class="pulse" :class="{ live: busy }" viewBox="0 0 120 18" preserveAspectRatio="none">
-            <polyline
-              :points="pulsePoints"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.4"
-            />
-          </svg>
-          <span class="row-val">{{ heartbeatText }}</span>
+        <div class="card-rows">
+          <div class="row">
+            <span class="row-key">心跳</span>
+            <!-- 凹槽波形轨道：--chip-bg 底 + 1px 弱描边，恢复原型丢失的轨道层 -->
+            <div class="pulse-well" :class="{ live: busy }">
+              <svg class="pulse" viewBox="0 0 120 18" preserveAspectRatio="none" aria-hidden="true">
+                <polyline
+                  :points="pulsePoints"
+                  vector-effect="non-scaling-stroke"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                />
+              </svg>
+            </div>
+          </div>
+          <div class="row">
+            <span class="row-key">下次</span>
+            <span class="row-main" :title="nextTaskText">{{ nextTaskText }}</span>
+          </div>
         </div>
-        <div class="row">
-          <span class="row-key">下次</span>
-          <span class="row-main" :title="nextTaskText">{{ nextTaskText }}</span>
+
+        <div v-if="expanded" class="input-row card-input">
+          <input
+            ref="inputRef"
+            v-model="draft"
+            type="text"
+            placeholder="说点什么，回车发送…"
+            aria-label="对话输入"
+            @keydown.enter.prevent="submit"
+            @keydown.esc="closeInput"
+          />
+          <button class="send-btn" type="button" :disabled="!draft.trim()" @click="submit">发送</button>
         </div>
-      </div>
 
-      <div v-if="expanded" class="input-row">
-        <input
-          ref="inputRef"
-          v-model="draft"
-          type="text"
-          placeholder="回车直接发送…"
-          aria-label="对话输入"
-          @keydown.enter.prevent="submit"
-          @keydown.esc="closeInput"
-        />
-        <button class="btn-primary" @click="submit">发送</button>
-      </div>
-
-      <!-- 台账页脚：普通 1px 分隔 + mono 元信息（常驻物件不用撕线，见 4.4） -->
-      <div class="card-foot">
-        <span class="meta">{{ heartbeatText }} · SESS {{ sessionCount }}</span>
-        <span class="meta">{{ shortId }}</span>
+        <!-- 台账页脚：只放真实派生数据（当前状态持续时长 + 最近任务时刻），不用撕线 -->
+        <div class="card-foot">
+          <span class="meta" title="进入当前状态后的持续时长">持续 <b>{{ elapsedText }}</b></span>
+          <span class="meta" title="最近的启用定时任务触发时刻">NEXT {{ nextClockText }}</span>
+        </div>
       </div>
     </template>
   </div>
@@ -136,15 +155,14 @@ const state = ref<AgentState>({
   updatedAt: Date.now(),
 })
 
-/** 是否处于"正在干活"：驱动状态点闪烁、折线走笔、脸标动画 */
+/** 是否处于"正在干活"：驱动状态点呼吸、波形走笔、卡描边转 accent */
 const busy = computed(() => state.value.activity !== 'idle')
 
 /**
  * 表情帧
  *
  * 复用 store/expression.ts 的 EXPRESSIONS（纯常量，不依赖 Pinia），
- * 按 phase 选定义、再按每帧 duration 轮播，观感与主界面完全一致。
- * 心跳相位没有对应定义，归到 thinking（同属"在动"）。
+ * 按 phase 选定义、再按每帧 duration 轮播，观感与主界面一致。
  */
 const faceFrameIndex = ref(0)
 let faceTimer: ReturnType<typeof setTimeout> | null = null
@@ -168,6 +186,22 @@ const face = computed(() => {
   return frames[faceFrameIndex.value % frames.length]?.text || '( •ᴗ• )'
 })
 
+/**
+ * 屏幕显示用的「脸主体」：只取括号部分（如 "( •⤙• ) ..." → "( •⤙• )"）。
+ * 省略号/加载符号改由右侧三点节拍表达，避免长后缀顶破固定屏宽。
+ */
+const faceGlyph = computed(() => {
+  const raw = face.value
+  const m = /\([^)]*\)/.exec(raw)
+  return m ? m[0] : raw
+})
+
+/** 表情动效类型与定义同步（breathe / pulse / float），只作用在屏内的脸上 */
+const faceAnimClass = computed(() => {
+  const def = EXPRESSIONS[expressionKey.value] || EXPRESSIONS.idle
+  return `anim-${def?.animation || 'breathe'}`
+})
+
 /** 按当前帧时长链式调度下一帧；单帧定义直接停表 */
 function scheduleFace() {
   if (faceTimer) clearTimeout(faceTimer)
@@ -185,30 +219,11 @@ watch(expressionKey, () => {
   scheduleFace()
 })
 
-/** 状态行文案：有 detail 时拼在后面，没有就走兜底说明 */
-const feedText = computed(() => {
-  const s = state.value
-  if (s.detail) return `${s.label} · ${s.detail}`
-  if (s.activity === 'idle') return '无进行中的任务 · 后台静默待命'
-  if (s.activity === 'conversation') return '对话进行中 · 点击右侧按钮接话'
-  return s.label
-})
-
-/** 心跳相位文案：直接用 agent:state 的 phase（心跳服务已把相位同步进聚合状态） */
-const heartbeatText = computed(() => {
-  const p = state.value.phase
-  if (p === 'thinking') return 'HB 思考'
-  if (p === 'acting') return 'HB 执行'
-  if (p === 'resting') return 'HB 休整'
-  return busy.value ? 'HB 执行中' : 'HB 静默'
-})
-
 /**
  * 心跳波形
  *
- * P2 起接真实数据：订阅 heartbeat:wave-point，累积最近 48 个点后
- * 归一化到 120×18 视口。一个点都还没有时退回原型里的静态基线，
- * 避免窗口刚起来就画出一条空线。
+ * 订阅 heartbeat:wave-point 累积最近 48 个点后归一化到 120×18 视口；
+ * 一个点都还没有时退回静态基线，避免窗口刚起来就画出一条空线。
  */
 const DEFAULT_PULSE = '0,9 14,9 18,4 22,14 26,9 46,9 50,6 54,12 58,9 78,9 82,5 86,13 90,9 120,9'
 const wavePoints = ref<number[]>([])
@@ -227,6 +242,10 @@ const nextTasks = ref<NextTask[]>([])
 const nowTick = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval> | null = null
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
 function formatRelative(iso: string): string {
   const target = new Date(iso).getTime()
   if (!Number.isFinite(target)) return ''
@@ -239,19 +258,67 @@ function formatRelative(iso: string): string {
   return `${Math.round(hour / 24)} 天后`
 }
 
-const nextTaskText = computed(() => {
+/** 最近的启用任务：nextTaskText 与页脚 NEXT 时刻共用同一排序口径 */
+const nearestTask = computed<NextTask | null>(() => {
   const list = nextTasks.value
-  if (!list.length) return '暂无计划任务'
-  const nearest = [...list].sort(
+  if (!list.length) return null
+  return [...list].sort(
     (a, b) => new Date(a.next_run_at).getTime() - new Date(b.next_run_at).getTime()
-  )[0]
+  )[0] || null
+})
+
+const nextTaskText = computed(() => {
+  const nearest = nearestTask.value
+  if (!nearest) return '暂无计划任务'
   const when = formatRelative(nearest.next_run_at)
   return when ? `${when} · ${nearest.title}` : nearest.title
 })
 
-/** 会话计数与短 ID 用于页脚台账 */
-const sessionCount = ref(0)
-const shortId = computed(() => `#${String(Math.abs(state.value.since) % 1000).padStart(3, '0')}`)
+/** 页脚右侧 NEXT：最近任务本地 HH:mm 时刻；无任务或时间非法时显示占位 — */
+const nextClockText = computed(() => {
+  const nearest = nearestTask.value
+  if (!nearest) return '—'
+  const t = new Date(nearest.next_run_at).getTime()
+  if (!Number.isFinite(t)) return '—'
+  const d = new Date(t)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+})
+
+/** 页脚左侧持续时长：由真实 agent:state.since 计算，格式 mm:ss（超 1 小时为 hh:mm:ss） */
+const elapsedText = computed(() => {
+  const sec = Math.max(0, Math.floor((nowTick.value - state.value.since) / 1000))
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  return h > 0 ? `${pad2(h)}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`
+})
+
+/**
+ * 胶囊副行文案：第一行已有 state.label，这里只补增量信息，不再 label · detail 重复拼接
+ */
+const pillSubText = computed(() => {
+  const s = state.value
+  if (s.detail && s.detail !== s.label) return s.detail
+  if (s.activity === 'idle' && s.phase === 'idle') {
+    return nextTasks.value.length ? nextTaskText.value : '随时叫我 · 点右侧直接说话'
+  }
+  if (s.phase === 'sleeping') return '后台低频值守 · 随时可唤醒'
+  if (s.phase === 'thinking') return '正在理解上下文与手头线索…'
+  if (s.phase === 'speaking') return '正在生成回复 · 点右侧进入完整对话'
+  if (s.phase === 'acting') return '按预设节律自主执行中'
+  return s.label
+})
+
+/** 状态卡头副行：下方已有「下次」行，此处不重复下次任务，优先给 detail 或场景短句 */
+const cardSubText = computed(() => {
+  const s = state.value
+  if (s.detail && s.detail !== s.label) return s.detail
+  if (s.phase === 'thinking') return '正在梳理上下文…'
+  if (s.phase === 'speaking') return '正在组织回复…'
+  if (s.phase === 'sleeping') return '低频值守 · 节律运行中'
+  if (s.activity !== 'idle') return '后台作业进行中'
+  return '桌面常驻 · 随时叫我'
+})
 
 /** 拉取启用中的定时任务（失败时保持"暂无计划任务"，不影响状态展示） */
 async function loadNextTasks() {
@@ -277,20 +344,14 @@ let offTheme: (() => void) | null = null
 /**
  * 应用主题
  *
- * style.css 的深色令牌挂在 `:root[data-theme="dark"]` 上，
- * mini 是独立 webContents，必须自己给 documentElement 打标记，
- * 否则主窗口切了深色 mini 仍是亮色。
+ * style.css 的深色令牌挂在 [data-theme="dark"] 上，
+ * mini 是独立 webContents，必须自己给 documentElement 打标记。
  */
 function applyTheme(theme: 'light' | 'dark') {
   document.documentElement.setAttribute('data-theme', theme)
 }
 
-/** 展开输入行
- *
- * 顺序很关键：先等主进程把窗口撑开，再渲染输入行。
- * 反过来（先 v-if 出内容、后调 setExpanded）会出现「内容已占位但窗口还没长高」的裁切抖动，
- * 这正是切换时卡顿感的来源。
- */
+/** 展开输入行：先等主进程把窗口撑开，再渲染输入行，避免内容已占位但窗口未长高的裁切抖动 */
 async function toggleInput() {
   if (expanded.value) {
     closeInput()
@@ -318,18 +379,12 @@ async function closeInput() {
   }
 }
 
-/**
- * 发送
- *
- * P1 只做"交接"：把内容暂存并切回完整窗口；
- * P2 由 ChatWindow 读取后自动发送并清空暂存。
- */
+/** 发送：交给主进程切回完整窗口并注入输入框，由 ChatWindow 负责自动发送 */
 async function submit() {
   const text = draft.value.trim()
   if (!text) return
   try {
     await closeInput()
-    // P2：交给主进程切回完整窗口并注入输入框，由 ChatWindow 负责自动发送
     await window.electron?.mini?.sendToChat(text)
   } catch (err) {
     console.error('[Mini] 发送失败:', err)
@@ -379,9 +434,9 @@ onMounted(async () => {
       wavePoints.value = [...wavePoints.value, value].slice(-48)
     })
 
-    // 下次任务与相对时间：30 秒刷新一次即可，常驻窗口不必秒级重算
+    // 下次任务与持续时长：1s 一跳更新 nowTick（仅驱动页脚两处文本与相对时间计算，开销极小）
     await loadNextTasks()
-    nowTimer = setInterval(() => { nowTick.value = Date.now() }, 30000)
+    nowTimer = setInterval(() => { nowTick.value = Date.now() }, 1000)
 
     // 任务执行后重新拉取列表，否则"下次"会一直停在已过期的时间上
     window.electron?.scheduler?.onTaskExecuted(() => { void loadNextTasks() })
@@ -408,10 +463,12 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 透明窗口：圆角与描边之外必须是桌面，故全局底色清空。
-   height: 100% 必须显式给到 html / body / #app：
-   否则 .mini-root 的 height:100% 会退化成 auto，内容只按自身高度铺开，
-   窗口明明是 52 / 152 高，看起来却"比设计值矮"（下方留出一片透明空白）。 */
+/* ============================================================
+   视口与可视卡分层
+   - html/body/#app 透明且撑满外窗
+   - .mini-root 留 10px padding 作为阴影缓冲带（不挂 drag）
+   - .mini-shell 才是可视卡，内部柔影在 10px 缓冲带内收尾，不被窗口硬切
+   ============================================================ */
 :global(html),
 :global(body),
 :global(#app) {
@@ -426,329 +483,381 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   width: 100%;
   height: 100%;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  /* 描边方案：改用 inset ring，不再用 border + 外部投影。
-     原因有两个，都是实测出来的：
-     1) border 占盒模型：52px 高的窗口内容区只剩 50px，胶囊底部会被裁掉 2px，看起来"比设计值矮"；
-     2) 外部投影绘制在元素之外，而元素正好等于窗口大小，阴影被透明窗口的边界硬切成一条直线，
-        底部不是模糊收尾而是被截断。
-     inset 描边完全在元素内部，既不占布局也不会被窗口裁切；
-     加重对比度靠颜色更实的描边（而非投影），符合「加粗加重边缘」的要求。 */
-  --mini-ring: rgba(28, 27, 24, .24);
-  --mini-ring-hi: transparent;
-  border: none;
-  box-shadow: inset 0 0 0 1px var(--mini-ring), inset 0 1px 0 var(--mini-ring-hi);
+  background: transparent;
   color: var(--text);
   font-family: inherit;
   user-select: none;
   overflow: hidden;
-  transition: border-color .15s;
-  /* 窗口整体可拖动，按钮与输入框单独声明 no-drag */
+  -webkit-app-region: no-drag;
+}
+
+/* 柔影只用短模糊（10px + 3px）与极轻偏移（≤2px）：
+   不用 --shadow-2（其 24px 模糊在 16px 缓冲带内仍会残留可见 alpha 被窗口边硬切）。
+   当前组合在 16px 外窗边距下，最外圈像素残余 alpha < 0.2/255，数学上不可见。 */
+.mini-shell {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  --mini-ring: rgba(28, 27, 24, .10);
+  box-shadow: 0 1px 3px rgba(28, 27, 24, .07), 0 2px 10px rgba(28, 27, 24, .09),
+              inset 0 0 0 1px var(--mini-ring), inset 0 1px 0 rgba(255, 255, 255, .7);
+  overflow: hidden;
+  transition: box-shadow .15s ease;
   -webkit-app-region: drag;
 }
 
-/* 深色下描边要有亮度差，投影改用纯黑并加重（与规范 2.5 深色阴影改黑一致）。
-   注意：这里用 `:root[data-theme="dark"] .mini-root` 而不是 :global() 包裹，
-   后者在 scoped 编译下不会命中，实测会导致深色描边/阴影不生效。 */
-/* 深色下描边改用亮度差（纯黑投影已被去掉，不再需要压暗）。
-   顶部高光只在深色出现：亮色面板本身就是白底，白色内高光看不见。 */
-:root[data-theme="dark"] .mini-root {
-  --mini-ring: rgba(255, 255, 255, .20);
-  --mini-ring-hi: rgba(255, 255, 255, .06);
+/* 深色下柔影转纯黑并控制峰值 alpha，顶部高光减弱（沿用 :root[data-theme="dark"] 写法确保 scoped 编译命中） */
+:root[data-theme="dark"] .mini-shell {
+  --mini-ring: rgba(255, 255, 255, .11);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .24), 0 2px 10px rgba(0, 0, 0, .28),
+              inset 0 0 0 1px var(--mini-ring), inset 0 1px 0 rgba(255, 255, 255, .05);
 }
+.mini-root:hover .mini-shell { --mini-ring: rgba(28, 27, 24, .18); }
+:root[data-theme="dark"] .mini-root:hover .mini-shell { --mini-ring: rgba(255, 255, 255, .20); }
+.mini-root.busy .mini-shell { --mini-ring: rgba(var(--accent-rgb), .34); }
 
 /* 胶囊态：折叠为胶囊，展开降为 --r-lg（96px 高做胶囊端会失真） */
-.form-pill { border-radius: var(--radius-full); }
-.form-pill.expanded { border-radius: var(--r-lg); }
-.form-card { border-radius: var(--r-lg); }
+.form-pill .mini-shell { border-radius: var(--radius-full); }
+.form-pill.expanded .mini-shell { border-radius: var(--r-lg); }
+.form-card .mini-shell { border-radius: var(--r-lg); }
 
-.form-pill:not(.expanded) .pill-main { height: 100%; }
-
-.pill-main {
-  flex: none;
-  height: 52px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: 0 var(--space-2);
-}
-
-/* 表情铭牌：点阵底纹 + 顶部内高光（规范 4.2 / 3.5.1） */
-.face-plate {
-  flex: none;
+/* ============================================================
+   共用：内嵌点阵表情屏（与侧栏 .expression-area 同一套材质）
+   ============================================================ */
+.face-screen {
   position: relative;
+  isolation: isolate;
+  flex: none;
+  width: 100px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 10px;
-  height: 30px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-soft);
-  background-color: var(--panel-2);
-  background-image: radial-gradient(rgba(var(--accent-rgb), .10) 1px, transparent 1px);
-  background-size: 8px 8px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4);
+  padding: 0;
+  background: var(--face-bg);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--border));
+  border-radius: var(--r-md);
+  box-shadow: inset 0 1px 2px rgba(28, 27, 24, .05), inset 0 1px 0 rgba(255, 255, 255, .35);
   overflow: hidden;
 }
-.alive {
-  font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1;
-  /* 与侧栏表情区（Sidebar .expression-text）保持同一套配色与字距 */
-  color: var(--accent);
-  letter-spacing: .5px;
-  white-space: nowrap;
-  animation: breathe 3.2s ease-in-out infinite;
+.face-screen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  color: var(--text);
+  background-image: radial-gradient(currentColor 1px, transparent 1px);
+  background-size: 8px 8px;
+  background-position: 2px 2px;
+  opacity: .10;
+  pointer-events: none;
 }
+.face-screen::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  z-index: 1;
+  border-radius: calc(var(--r-md) - 3px);
+  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+  pointer-events: none;
+}
+:root[data-theme="dark"] .face-screen {
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+:root[data-theme="dark"] .face-screen::before { opacity: .15; }
 
-.feed { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; }
-.feed-top { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.face-glyph {
+  position: relative;
+  z-index: 2;
+  font-family: var(--mono);
+  font-size: var(--fs-lg);
+  letter-spacing: .2px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.face-glyph.anim-breathe { animation: face-breathe 3.2s ease-in-out infinite; }
+.face-glyph.anim-pulse { animation: face-pulse 1.5s ease-in-out infinite; }
+.face-glyph.anim-float { animation: face-float 2.5s ease-in-out infinite; }
 
+.face-btn {
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: border-color .14s;
+}
+.face-btn:hover { border-color: rgba(var(--accent-rgb), .35); }
+
+/* ============================================================
+   共用：状态点 / 三点节拍 / 副行
+   ============================================================ */
 .led {
   flex: none;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--text-3);
   transition: background .2s;
 }
-.led.busy { background: rgba(var(--accent-rgb), .85); animation: blink 1.2s ease-in-out infinite; }
+.led.busy {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .15);
+  animation: led-pulse 1.8s ease-in-out infinite;
+}
 
-.state-word { font-size: var(--fs-sm); font-weight: 500; color: var(--text); white-space: nowrap; }
-
-.dots { display: inline-flex; gap: 2px; opacity: 0; transition: opacity .2s; }
-.dots.on { opacity: 1; }
+.dots { display: none; align-items: center; gap: 2px; flex: none; }
+.dots.on { display: inline-flex; }
 .dots i {
-  width: 2px;
-  height: 2px;
+  width: 3px;
+  height: 3px;
   border-radius: 50%;
-  background: var(--text-3);
-  animation: beat 1.1s ease-in-out infinite;
+  background: var(--accent);
+  animation: beat 1.05s ease-in-out infinite;
 }
-.dots.on i:nth-child(2) { animation-delay: .15s; }
-.dots.on i:nth-child(3) { animation-delay: .3s; }
+.dots.on i:nth-child(2) { animation-delay: .14s; }
+.dots.on i:nth-child(3) { animation-delay: .28s; }
 
-.state-code {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  letter-spacing: .06em;
-  font-variant-numeric: tabular-nums;
-}
-
-.ticker {
-  min-width: 0;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
+.state-word {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* ============================================================
+   FORM A：胶囊（头 52 + 输入行 44 = 展开 96，垂直严丝合缝）
+   ============================================================ */
+.pill-main {
+  flex: none;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+}
+.pill-main .face-screen { height: 36px; }
+
+.feed { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.feed-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.sub-line {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 圆形对话钮：与胶囊外轮廓呼应，hover / 展开态泛 accent-soft */
 .talk {
   flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-soft);
+  background: var(--panel-2);
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-soft);
-  background: transparent;
-  color: var(--text-2);
   cursor: pointer;
-  transition: border-color .12s, color .12s, background .12s;
+  transition: background .14s, border-color .14s, color .14s;
   -webkit-app-region: no-drag;
 }
-.talk:hover { border-color: var(--text-3); color: var(--text); background: var(--chip-bg); }
+.talk:hover, .talk.active {
+  background: var(--accent-soft);
+  border-color: rgba(var(--accent-rgb), .35);
+  color: var(--accent);
+}
 .talk svg { width: 15px; height: 15px; }
 
-/* 输入行：由主进程增高窗口承载，不使用越界浮层。
-   窗口是瞬时变高的，靠内容淡入 + 轻微上移把这次跳变"接住"，观感才连贯。 */
+/* 输入行：用 .send-btn 局部命名避免与全局 .btn-primary 家族撞名 */
 .input-row {
   flex: none;
+  height: 44px;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-2);
+  padding: 0 8px;
   border-top: 1px solid var(--border-soft);
-  animation: input-in .12s ease-out;
-}
-
-@keyframes input-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
+  -webkit-app-region: no-drag;
+  animation: input-in .14s ease-out;
 }
 .input-row input {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: 32px;
   border: 1px solid var(--border-soft);
   background: var(--chip-bg);
-  border-radius: var(--r-sm);
-  padding: 0 var(--space-2);
+  border-radius: var(--r-md);
+  padding: 0 10px;
   font-family: inherit;
   font-size: 12.5px;
   color: var(--text);
   outline: none;
+  transition: border-color .12s, background .12s, box-shadow .12s;
   -webkit-app-region: no-drag;
 }
 .input-row input::placeholder { color: var(--text-3); }
-.input-row input:focus { border-color: rgba(var(--accent-rgb), .5); }
-
-.btn-primary {
+.input-row input:focus {
+  border-color: rgba(var(--accent-rgb), .5);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .10);
+}
+.send-btn {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  padding: 0 13px;
+  height: 32px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-md);
   background: var(--accent);
   color: #fff;
   font-size: 12.5px;
   font-weight: 500;
   font-family: inherit;
   cursor: pointer;
+  box-shadow: 0 1px 3px rgba(var(--accent-rgb), .28);
+  transition: background .12s, opacity .12s;
   white-space: nowrap;
   -webkit-app-region: no-drag;
 }
-.btn-primary:hover { background: var(--accent-hover); }
+.send-btn:hover:not(:disabled) { background: var(--accent-hover); }
+.send-btn:disabled { opacity: .42; cursor: default; box-shadow: none; }
 
-.hint {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  white-space: nowrap;
-}
-.kbd {
-  display: inline-flex;
-  align-items: center;
-  height: 16px;
-  padding: 0 4px;
-  border: 1px solid var(--border-soft);
-  border-radius: 3px;
-  background: var(--panel-2);
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--text-2);
-}
-
-/* ===== FORM B ===== */
+/* ============================================================
+   FORM B：状态卡
+   垂直预算：头 62 + 体 flex（折叠/展开均 58）+ 脚 32 = 152；展开加 44 输入行 = 196，体高不变
+   ============================================================ */
 .card-head {
   flex: none;
-  height: 60px;
+  height: 62px;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
+  gap: 10px;
+  padding: 10px 12px;
 }
-/* 卡片脸标按原型 FORM B 规格对齐（44px 高），pill 侧保持 30px 紧凑档 */
-.form-card .face-plate { height: 44px; padding: 0 12px; }
-.head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.head-line { display: flex; align-items: center; gap: var(--space-2); }
+.card-head .face-screen { height: 42px; }
+.card-head .head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.card-head .head-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-head .state-word { font-size: 13px; }
+.card-sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-talk { width: 32px; height: 32px; }
 
 .card-rows {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 4px;
-  padding: 0 var(--space-3);
-  min-height: 0;
+  gap: 6px;
+  padding: 0 12px;
 }
 .row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.row-key {
-  flex: none;
-  width: 28px;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-}
-.row-val {
-  flex: none;
-  font-family: var(--mono);
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
+.row-key { flex: none; width: 24px; font-size: 11px; color: var(--text-2); }
 .row-main {
   flex: 1;
   min-width: 0;
-  font-size: var(--fs-sm);
+  font-size: 11.5px;
   color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.pulse {
+.pulse-well {
   flex: 1;
-  height: 18px;
-  color: var(--text-3);
-  opacity: .7;
   min-width: 0;
+  height: 22px;
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
+  border: 1px solid var(--border-soft);
+  position: relative;
+  overflow: hidden;
+  transition: border-color .2s;
 }
-.pulse.live {
-  color: rgba(var(--accent-rgb), .9);
-  opacity: 1;
+.pulse {
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: calc(100% - 12px);
+  height: 16px;
+  color: var(--text-3);
+  opacity: .75;
 }
-/* 执行态走笔：用 dash 偏移扫过折线。
-   原型里是整段图形 translateX(-50%) 位移，那是靠重复两段波形做到无缝的；
-   这里只有一段真实波形，位移会让折线走出视口只剩空白，故改成扫描式走笔。 */
-.pulse.live polyline {
-  stroke-dasharray: 48 72;
-  animation: dash-walk 1.6s linear infinite;
+.pulse-well.live { border-color: rgba(var(--accent-rgb), .28); }
+.pulse-well.live .pulse { color: var(--accent); opacity: 1; }
+.pulse-well.live polyline {
+  stroke-dasharray: 90 180;
+  animation: dash-walk 2.2s linear infinite;
 }
+
+.card-input { padding: 0 12px; }
 
 .card-foot {
   flex: none;
+  height: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: 0 12px;
   border-top: 1px solid var(--border-soft);
-  transition: border-color .15s;
 }
-.mini-root.busy .card-foot { border-top-color: rgba(var(--accent-rgb), .45); }
-
 .meta {
   font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: 10.5px;
   color: var(--text-3);
-  letter-spacing: .04em;
+  letter-spacing: .03em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.meta b { font-weight: 500; color: var(--text-2); }
 
-@keyframes breathe {
-  0%, 100% { opacity: .72; }
+@keyframes input-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes face-breathe {
+  0%, 100% { opacity: .76; }
   50% { opacity: 1; }
 }
-@keyframes blink {
-  0%, 100% { opacity: .35; }
-  50% { opacity: 1; }
+@keyframes face-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+@keyframes face-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1px); }
+}
+@keyframes led-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
 }
 @keyframes beat {
-  0%, 100% { opacity: .25; }
+  0%, 100% { opacity: .2; }
   50% { opacity: 1; }
 }
 @keyframes dash-walk {
-  0% { stroke-dashoffset: 120; }
+  0% { stroke-dashoffset: 270; }
   100% { stroke-dashoffset: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .alive, .led.busy, .dots.on i, .pulse.live polyline { animation: none; }
-  .input-row { animation: none; }
+  .face-glyph, .led.busy, .dots.on i, .pulse-well.live polyline, .input-row { animation: none; }
 }
 </style>
