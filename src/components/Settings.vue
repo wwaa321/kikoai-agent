@@ -2095,29 +2095,61 @@ async function kbScanNotes() {
           </div>
         </header>
 
-        <div class="general-card">
-          <div class="general-row">
-            <div class="general-main">
-              <h4>启动时进入仪表盘</h4>
-              <p>开启后，应用启动直接落在仪表盘；关闭则回到聊天。</p>
-            </div>
-            <label class="switch" :title="startupDashboard ? '关闭后启动进入聊天' : '开启后启动进入仪表盘'">
-              <input type="checkbox" :checked="startupDashboard" @change="toggleStartupDashboard">
-              <span class="slider"></span>
-              <span class="label-text">{{ startupDashboard ? '已开启' : '已关闭' }}</span>
-            </label>
+        <!-- 偏好登记卡：复用 .config-card 档案卡语言（铭牌 + 内容区），与知识库/笔记仓库页签一致 -->
+        <div class="config-card general-card">
+          <div class="config-strip">
+            <span class="strip-brand">PREFERENCES</span>
+            <span class="strip-state"><i></i>更改即时生效</span>
           </div>
 
-          <!-- mini 待机窗口形态（P1）：写入主进程 app_settings.mini_form_factor -->
-          <div class="general-row">
-            <div class="general-main">
-              <h4>mini 待机窗口</h4>
-              <p>开启后，关闭主窗口会收起为常驻小窗。紧凑条贴近任务栏、信息最少；状态卡可看心跳与下次任务。选择「关闭」则不显示待机窗口，关闭主窗口直接退到托盘。</p>
+          <div class="general-body">
+            <div class="general-row">
+              <div class="general-main">
+                <h4>启动时进入仪表盘</h4>
+                <p>开启后，应用启动直接落在仪表盘；关闭则回到聊天。</p>
+              </div>
+              <div class="general-control">
+                <label class="switch" :title="startupDashboard ? '关闭后启动进入聊天' : '开启后启动进入仪表盘'">
+                  <input
+                    type="checkbox"
+                    aria-label="启动时进入仪表盘"
+                    :checked="startupDashboard"
+                    @change="toggleStartupDashboard"
+                  >
+                  <span class="slider"></span>
+                  <span class="label-text">{{ startupDashboard ? '已开启' : '已关闭' }}</span>
+                </label>
+              </div>
             </div>
-            <div class="mode-toggle mini-form-toggle">
-              <button :class="{ active: miniEnabled && miniForm === 'pill' }" @click="enableMini('pill')">紧凑条</button>
-              <button :class="{ active: miniEnabled && miniForm === 'card' }" @click="enableMini('card')">状态卡</button>
-              <button :class="{ active: !miniEnabled }" @click="disableMini">关闭</button>
+
+            <!-- mini 待机窗口形态（P1）：写入主进程 app_settings.mini_form_factor -->
+            <div class="general-row">
+              <div class="general-main">
+                <h4>mini 待机窗口</h4>
+                <p>开启后，关闭主窗口会收起为常驻小窗。紧凑条贴近任务栏、信息最少；状态卡可看心跳与下次任务。选择「关闭」则不显示待机窗口，关闭主窗口直接退到托盘。</p>
+              </div>
+              <div class="general-control">
+                <div class="mode-toggle mini-form-toggle" role="group" aria-label="mini 待机窗口形态">
+                  <button
+                    type="button"
+                    :class="{ active: miniEnabled && miniForm === 'pill' }"
+                    :aria-pressed="miniEnabled && miniForm === 'pill'"
+                    @click="enableMini('pill')"
+                  >紧凑条</button>
+                  <button
+                    type="button"
+                    :class="{ active: miniEnabled && miniForm === 'card' }"
+                    :aria-pressed="miniEnabled && miniForm === 'card'"
+                    @click="enableMini('card')"
+                  >状态卡</button>
+                  <button
+                    type="button"
+                    :class="{ active: !miniEnabled }"
+                    :aria-pressed="!miniEnabled"
+                    @click="disableMini"
+                  >关闭</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -4458,25 +4490,25 @@ h3 {
   }
 }
 
-/* ========== 通用页签：设置行 ========== */
-.general-card {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
-  padding: 14px 16px;
+/* ========== 通用页签：偏好登记卡 ========== */
+/* 卡片底座与铭牌复用 .config-card / .config-strip，这里只写内容区与设置行 */
+.general-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 16px;
 }
 
 .general-row {
   display: flex;
   align-items: center;
-  gap: 16px;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 16px 0;
 }
 
-/* mini 形态分段控件：取消 .mode-toggle 默认的整行拉伸，只占内容宽度 */
-.mini-form-toggle {
-  flex: none;
-  width: auto;
+/* 设置行之间用弱分隔线区分，两行不再贴在一起 */
+.general-row + .general-row {
+  border-top: 1px solid var(--border-soft);
 }
 
 .general-main {
@@ -4487,14 +4519,43 @@ h3 {
 .general-main h4 {
   margin: 0;
   font-size: var(--fs-md);
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 1.5;
   color: var(--text);
 }
 
+/* 说明限宽 600px：长文案在 960px 容器中折成两行，避免单行过长 */
 .general-main p {
+  max-width: 600px;
   margin: 4px 0 0;
   font-size: var(--fs-sm);
   color: var(--text-3);
-  line-height: 1.55;
+  line-height: 1.6;
+}
+
+.general-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+/* mini 形态分段控件：取消 .mode-toggle 默认的整行拉伸，收敛到设置页紧凑密度 */
+.mini-form-toggle {
+  flex: none;
+  width: auto;
+}
+
+.mini-form-toggle button {
+  flex: none;
+  padding: 5px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 窄窗口下控件折到说明下方，保持左对齐 */
+@media (max-width: 720px) {
+  .general-row {
+    flex-wrap: wrap;
+  }
 }
 </style>
