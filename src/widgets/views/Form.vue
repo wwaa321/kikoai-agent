@@ -89,7 +89,7 @@ function onFallbackInput(field: FieldDef, e: Event) {
 
     <div v-if="showActions" class="form-actions">
       <button class="btn-cancel" type="button" @click="emit('cancel')">取消</button>
-      <button class="btn-submit" type="button" @click="emit('submit')">
+      <button class="btn-save" type="button" @click="emit('submit')">
         {{ submitText ?? '保存' }}
       </button>
     </div>
@@ -109,73 +109,48 @@ function onFallbackInput(field: FieldDef, e: Event) {
   gap: 6px;
 }
 
+/* 字段标签：次级文字色（--text-2），保持比输入内容弱一档但清晰可读 */
 .field-label {
   font-size: var(--fs-base);
-  color: var(--secondary);
+  color: var(--text-2);
   font-weight: 500;
 }
 
 .required-mark {
-  color: var(--error);
+  color: var(--danger);
   margin-left: 2px;
 }
 
 .field-desc {
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   line-height: 1.4;
 }
 
 .fallback-input {
   width: 100%;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px dashed var(--input-border);
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 12px;
+  background: var(--chip-bg);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: var(--fs-base);
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .fallback-input:focus {
-  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .form-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.btn-cancel {
-  padding: 8px 16px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  color: var(--text);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.btn-cancel:hover {
-  background: var(--hover-bg);
-}
-
-.btn-submit {
-  padding: 8px 16px;
-  background: var(--accent);
-  color: var(--bg);
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  transition: opacity 0.15s;
-}
-
-.btn-submit:hover {
-  opacity: 0.9;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
 }
 </style>

@@ -367,22 +367,30 @@ const chartData = computed<ChartData | null>(() => {
 
 <template>
   <div class="widget-chart">
-    <div v-if="rows.length === 0" class="chart-empty">暂无数据</div>
-    <BaseChart v-else-if="chartData" :data="chartData" :height="320" />
-    <div v-else class="chart-empty">图表配置不完整，请检查 chartConfig 或 statistics 配置</div>
+    <div v-if="rows.length === 0" class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">暂无数据</div>
+      <div class="hint">添加记录后，这里会生成图表</div>
+    </div>
+    <div v-else-if="chartData" class="chart-card card">
+      <BaseChart :data="chartData" :height="320" />
+    </div>
+    <div v-else class="empty-state">
+      <div class="face">·︿·</div>
+      <div class="title">图表配置不完整</div>
+      <div class="hint">检查图表字段映射后再试，或让 KIKO 调整视图配置</div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .widget-chart {
   width: 100%;
-  padding: 16px;
 }
 
-.chart-empty {
-  padding: 48px;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--fs-md);
+/* 图表容器：复用全局 .card 底座，圆角取 --r-lg 与成品架卡片同档 */
+.chart-card {
+  padding: 16px;
+  border-radius: var(--r-lg);
 }
 </style>

@@ -6,6 +6,7 @@
  * 选项来自 field.options，支持 string[] 与 { value, label }[] 两种格式
  */
 import { computed } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
 import type { WidgetProps, WidgetEmits } from '../types';
 
 const props = withDefaults(defineProps<WidgetProps>(), {
@@ -29,45 +30,52 @@ function onChange(e: Event) {
 </script>
 
 <template>
-  <select
-    class="widget-select"
-    :value="modelValue ?? ''"
-    :disabled="disabled"
-    @change="onChange"
-  >
-    <option value="">{{ placeholder ?? `请选择${field.label}` }}</option>
-    <option
-      v-for="opt in normalizedOptions"
-      :key="opt.value"
-      :value="opt.value"
+  <div class="widget-select-wrap">
+    <select
+      class="widget-select"
+      :value="modelValue ?? ''"
+      :disabled="disabled"
+      @change="onChange"
     >
-      {{ opt.label }}
-    </option>
-  </select>
+      <option value="">{{ placeholder ?? `请选择${field.label}` }}</option>
+      <option
+        v-for="opt in normalizedOptions"
+        :key="opt.value"
+        :value="opt.value"
+      >
+        {{ opt.label }}
+      </option>
+    </select>
+    <!-- 下拉箭头走 lucide 图标，随主题自动变色（替代写死颜色的内联 SVG） -->
+    <ChevronDown class="select-arrow" :size="14" :stroke-width="1.8" aria-hidden="true" />
+  </div>
 </template>
 
 <style scoped>
+.widget-select-wrap {
+  position: relative;
+  width: 100%;
+}
+
 .widget-select {
   width: 100%;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 32px 0 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: var(--fs-base);
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238b9097' d='M6 8L2 4h8z'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  padding-right: 32px;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .widget-select:focus {
-  outline: none;
   border-color: var(--accent);
-  background-color: var(--hover-bg);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .widget-select:disabled {
@@ -78,5 +86,14 @@ function onChange(e: Event) {
 .widget-select option {
   background: var(--panel);
   color: var(--text);
+}
+
+.select-arrow {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
 }
 </style>

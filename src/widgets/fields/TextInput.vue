@@ -41,19 +41,22 @@ function onInput(e: Event) {
 <style scoped>
 .widget-text-input {
   width: 100%;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
-  transition: border-color 0.15s, background 0.15s;
+  font-family: inherit;
+  font-size: var(--fs-base);
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
+/* 聚焦态：强调色描边 + 3px 柔光环，与全局搜索框同语言 */
 .widget-text-input:focus {
-  outline: none;
   border-color: var(--accent);
-  background: var(--hover-bg);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .widget-text-input:disabled {
@@ -62,6 +65,6 @@ function onInput(e: Event) {
 }
 
 .widget-text-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 </style>

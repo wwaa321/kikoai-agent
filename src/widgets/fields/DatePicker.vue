@@ -39,20 +39,28 @@ function onInput(e: Event) {
 <style scoped>
 .widget-date-picker {
   width: 100%;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 10px 0 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
-  transition: border-color 0.15s, background 0.15s;
+  font-family: inherit;
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+  color-scheme: light;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+/* 日期控件原生图标随主题切换明暗 */
+:root[data-theme='dark'] .widget-date-picker {
   color-scheme: dark;
 }
 
 .widget-date-picker:focus {
-  outline: none;
   border-color: var(--accent);
-  background: var(--hover-bg);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .widget-date-picker:disabled {
@@ -61,6 +69,6 @@ function onInput(e: Event) {
 }
 
 .widget-date-picker::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 </style>

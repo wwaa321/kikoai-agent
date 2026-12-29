@@ -16,6 +16,7 @@
  * - thead 使用 position: sticky 固定在顶部
  */
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { Pencil, Trash2 } from 'lucide-vue-next';
 import type { FieldDef, CustomCapabilityBinding, AIActionDef } from '../../aaa-runtime/types';
 
 const props = withDefaults(defineProps<{
@@ -233,22 +234,42 @@ watch(() => props.rows, () => {
               {{ formatCell(row[field.id], field) }}
             </td>
             <td v-if="showActions" class="actions-col" @click.stop>
-              <button class="row-btn edit-btn" type="button" @click="emit('edit', row)">编辑</button>
-              <button
-                v-for="cap in customActions"
-                :key="cap.capabilityId"
-                class="row-btn custom-btn"
-                type="button"
-                @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
-              >{{ cap.buttonLabel }}</button>
-              <button
-                v-for="act in aiActions"
-                :key="act.id"
-                class="row-btn ai-btn"
-                type="button"
-                @click="emit('ai-action', { actionId: act.id, row })"
-              >{{ act.buttonLabel }}</button>
-              <button class="row-btn delete-btn" type="button" @click="emit('delete', row)">删除</button>
+              <div class="row-actions">
+                <button
+                  class="icon-btn row-icon-btn"
+                  type="button"
+                  title="编辑"
+                  aria-label="编辑"
+                  @click="emit('edit', row)"
+                >
+                  <Pencil :size="14" />
+                </button>
+                <button
+                  v-for="cap in customActions"
+                  :key="cap.capabilityId"
+                  class="row-chip"
+                  type="button"
+                  :title="cap.buttonLabel"
+                  @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
+                >{{ cap.buttonLabel }}</button>
+                <button
+                  v-for="act in aiActions"
+                  :key="act.id"
+                  class="row-chip row-chip-ai"
+                  type="button"
+                  :title="act.buttonLabel"
+                  @click="emit('ai-action', { actionId: act.id, row })"
+                >{{ act.buttonLabel }}</button>
+                <button
+                  class="icon-btn danger row-icon-btn"
+                  type="button"
+                  title="删除"
+                  aria-label="删除"
+                  @click="emit('delete', row)"
+                >
+                  <Trash2 :size="14" />
+                </button>
+              </div>
             </td>
           </tr>
 
@@ -276,7 +297,7 @@ watch(() => props.rows, () => {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   table-layout: fixed;
 }
 
@@ -287,22 +308,24 @@ watch(() => props.rows, () => {
   z-index: 1;
   text-align: left;
   padding: 10px 12px;
-  color: var(--muted);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
   font-weight: 500;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   white-space: nowrap;
   background: var(--panel);
 }
 
-/* 操作列：自适应内容宽度，不被截断 */
+/* 操作列：靠右排布，按内容自适应宽度 */
 .data-table thead th.actions-col {
   width: auto;
   white-space: nowrap;
+  text-align: right;
 }
 
 .data-table tbody td {
   padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-soft);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -313,6 +336,7 @@ watch(() => props.rows, () => {
 .data-table tbody td.actions-col {
   overflow: visible;
   white-space: nowrap;
+  text-align: right;
 }
 
 /* 虚拟滚动模式：固定行高，防止内容溢出 */
@@ -323,11 +347,11 @@ watch(() => props.rows, () => {
 
 .data-row {
   cursor: pointer;
-  transition: background 0.1s;
+  transition: background 0.12s;
 }
 
 .data-row:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 /* 空/加载行：内层复用全局 .empty-state / .state-block，单元格自身不再叠加留白 */
@@ -347,34 +371,40 @@ watch(() => props.rows, () => {
   line-height: 0;
 }
 
-.row-btn {
-  padding: 4px 8px;
-  background: none;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: var(--fs-sm);
+/* 行操作组：图标操作常显，动态能力标签用紧凑描边 chip */
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.row-icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
+.row-chip {
+  height: 24px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
   cursor: pointer;
-  margin-left: 4px;
-  transition: all 0.15s;
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s;
 }
 
-.row-btn:hover {
-  background: var(--hover-bg);
+.row-chip:hover {
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
-.delete-btn:hover {
-  border-color: var(--error);
-  color: var(--error);
-}
-
-.custom-btn:hover {
-  border-color: var(--warning);
-  color: var(--warning);
-}
-
-.ai-btn:hover {
-  border-color: var(--accent);
+.row-chip-ai:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
   color: var(--accent);
 }
 </style>

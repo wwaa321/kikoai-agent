@@ -7,6 +7,7 @@
  * 值为 string[]；支持 field.options 预设候选标签（显示为快捷按钮）
  */
 import { ref, computed } from 'vue';
+import { X } from 'lucide-vue-next';
 import type { WidgetProps, WidgetEmits } from '../types';
 
 const props = withDefaults(defineProps<WidgetProps>(), {
@@ -81,8 +82,11 @@ function addSuggestion(s: string) {
           type="button"
           class="tag-remove"
           :disabled="disabled"
+          aria-label="移除标签"
           @click="removeTag(idx)"
-        >×</button>
+        >
+          <X :size="11" :stroke-width="2" />
+        </button>
       </span>
 
       <input
@@ -121,41 +125,50 @@ function addSuggestion(s: string) {
   align-items: center;
   padding: 6px 8px;
   min-height: 36px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  transition: border-color 0.15s;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .tags-area:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
+/* 已选标签：强调浅底 + 描边，遵守"实心强调只留主行动" */
 .tag-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  background: var(--accent);
-  color: var(--bg);
-  border-radius: var(--radius-sm);
+  padding: 2px 6px 2px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgba(var(--accent-rgb), 0.32);
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   user-select: none;
 }
 
 .tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   background: none;
   border: none;
+  border-radius: var(--r-sm);
   color: inherit;
   cursor: pointer;
-  font-size: var(--fs-md);
-  line-height: 1;
   padding: 0;
-  opacity: 0.8;
+  opacity: 0.75;
+  transition: background 0.12s, opacity 0.12s;
 }
 
 .tag-remove:hover:not(:disabled) {
   opacity: 1;
+  background: rgba(var(--accent-rgb), 0.12);
 }
 
 .tag-remove:disabled {
@@ -170,12 +183,13 @@ function addSuggestion(s: string) {
   border: none;
   outline: none;
   color: var(--text);
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: var(--fs-base);
   padding: 2px 0;
 }
 
 .tag-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .tag-suggestions {
@@ -187,17 +201,17 @@ function addSuggestion(s: string) {
 
 .suggestion-chip {
   padding: 2px 8px;
-  background: var(--hover-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-3);
   font-size: var(--fs-sm);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .suggestion-chip:hover {
-  border-color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.5);
   color: var(--accent);
 }
 

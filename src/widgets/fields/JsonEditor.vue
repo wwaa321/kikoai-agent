@@ -112,37 +112,42 @@ function format() {
 }
 
 .json-btn {
-  padding: 2px 8px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
+  height: 24px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
   font-size: var(--fs-sm);
   cursor: pointer;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .json-btn:hover {
-  background: var(--hover-bg);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .json-textarea {
   width: 100%;
   min-height: 120px;
   padding: 10px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
+  font-family: var(--mono);
   font-size: var(--fs-base);
   line-height: 1.5;
   resize: vertical;
-  transition: border-color 0.15s;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .json-textarea:focus {
-  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .json-textarea:disabled {
@@ -152,8 +157,8 @@ function format() {
 
 .json-error {
   margin-top: 4px;
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-sm);
-  font-family: 'SF Mono', monospace;
+  font-family: var(--mono);
 }
 </style>

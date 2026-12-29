@@ -61,6 +61,8 @@ const showFormModalRef = ref<HTMLElement | null>(null);
 const { modalAttrs: showFormModalAttrs } = useModalA11y(showForm, showFormModalRef, cancelForm);
 const editingId = ref<string | null>(null);
 const formData = ref<Record<string, any>>({});
+/** 表单提交中：禁用操作按钮，防止重复创建/保存 */
+const saving = ref(false);
 
 // ── 行操作区能力按钮（custom capability + ai action）──
 const customActions = computed(() => props.app.capability.customCapabilities || []);
@@ -416,6 +418,9 @@ function sanitizeForIPC(value: Record<string, any>): Record<string, any> {
 
 /** 提交表单 */
 async function submitForm() {
+  // 提交中忽略重复点击，避免 IPC 返回慢时创建两条相同记录
+  if (saving.value) return;
+  saving.value = true;
   try {
     // 提交前净化：剥离 Vue 响应式 Proxy，确保可被 Electron IPC 结构化克隆
     const payload = sanitizeForIPC(formData.value);
@@ -425,6 +430,8 @@ async function submitForm() {
       await window.electron.aaa.crud.create(props.app.id, payload);
     }
     showForm.value = false;
+    // 写入成功后立即释放保存态，后续列表刷新不阻塞再次打开表单
+    saving.value = false;
     await loadData();
     // 若当前在非列表视图，同步刷新全量数据
     if (!isListView.value) {
@@ -432,11 +439,15 @@ async function submitForm() {
     }
   } catch (err: any) {
     showAlert('保存失败', err.message);
+  } finally {
+    saving.value = false;
   }
 }
 
 /** 取消表单 */
 function cancelForm() {
+  // 保存请求进行中不允许关闭，避免界面状态与实际写入结果不一致
+  if (saving.value) return;
   showForm.value = false;
 }
 
@@ -723,15 +734,18 @@ watch(() => props.app, (newApp) => {
       />
     </div>
 
-    <!-- 表单弹窗 -->
+    <!-- 表单弹窗：固定头尾、仅表单区内部滚动，长表单不丢失标题与操作按钮 -->
     <Teleport to="body">
       <div v-if="showForm" class="modal-overlay" @click.self="cancelForm">
-        <div class="modal-card modal-lg" ref="showFormModalRef" v-bind="showFormModalAttrs">
-          <div class="modal-header">
-            <h3>{{ editingId ? '编辑记录' : '新建记录' }}</h3>
-            <button class="modal-close" type="button" @click="cancelForm">✕</button>
+        <div class="modal-card modal-lg record-modal" ref="showFormModalRef" v-bind="showFormModalAttrs">
+          <div class="modal-header record-modal-header">
+            <div class="record-modal-title">
+              <span class="record-modal-app" :title="app.name">{{ app.name }}</span>
+              <h3>{{ editingId ? '编辑记录' : '新建记录' }}</h3>
+            </div>
+            <button class="modal-close" type="button" aria-label="关闭" :disabled="saving" @click="cancelForm">✕</button>
           </div>
-          <div class="modal-body">
+          <div class="modal-body record-modal-body">
             <Form
               v-if="hasFormWidget"
               :modelValue="formData"
@@ -741,10 +755,10 @@ watch(() => props.app, (newApp) => {
             />
             <p v-else class="form-unavailable">Form Widget 未注册</p>
           </div>
-          <div class="modal-actions">
-            <button class="btn-cancel" type="button" @click="cancelForm">取消</button>
-            <button class="btn-save" type="button" @click="submitForm">
-              {{ editingId ? '保存' : '创建' }}
+          <div class="modal-actions record-modal-actions">
+            <button class="btn-cancel" type="button" :disabled="saving" @click="cancelForm">取消</button>
+            <button class="btn-save" type="button" :disabled="saving" @click="submitForm">
+              {{ saving ? (editingId ? '保存中...' : '创建中...') : (editingId ? '保存' : '创建') }}
             </button>
           </div>
         </div>
@@ -918,6 +932,69 @@ watch(() => props.app, (newApp) => {
   color: var(--text-2);
   text-align: center;
   padding: 32px;
+}
+
+/* ========== 记录编辑模态窗 ========== */
+/* 覆盖全局 .modal-lg 的整卡滚动：改为 flex 纵向布局，头尾固定、仅表单区滚动 */
+.modal-card.record-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.record-modal-header {
+  flex: none;
+  gap: 12px;
+}
+
+/* 标题区：应用名小标 + 操作标题，延续全局 brand-label 的 mono 小标语言 */
+.record-modal-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.record-modal-app {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.record-modal-title h3 {
+  margin: 0;
+}
+
+.record-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-bottom: 0;
+  padding: 2px 4px 20px 0;
+}
+
+/* 底部操作栏：弱分隔线收尾，与表单主体区分 */
+.record-modal-actions {
+  flex: none;
+  margin-top: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+
+/* 全局 .btn-cancel 未定义禁用态，这里补齐 */
+.record-modal-actions .btn-cancel:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 保存中模态关闭按钮同样降权 */
+.record-modal-header .modal-close:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* 空态行动按钮：描边次级按钮，避免与页头主行动争抢实心强调色 */

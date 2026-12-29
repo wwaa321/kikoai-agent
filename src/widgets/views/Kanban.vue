@@ -9,6 +9,7 @@
  * 未匹配任何列的记录归入"未分组"列
  */
 import { computed } from 'vue';
+import { Pencil } from 'lucide-vue-next';
 import type { FieldDef, CustomCapabilityBinding, AIActionDef } from '../../aaa-runtime/types';
 
 const props = withDefaults(defineProps<{
@@ -130,29 +131,34 @@ function getTitle(row: Record<string, any>): string {
             class="kanban-card card card-hover"
             @click="emit('row-click', row)"
           >
-            <div class="card-row">
-              <div class="card-title" :title="getTitle(row)">{{ getTitle(row) }}</div>
-              <div class="card-actions" @click.stop>
-                <button
-                  v-for="cap in customActions"
-                  :key="cap.capabilityId"
-                  class="card-action-btn"
-                  type="button"
-                  @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
-                >{{ cap.buttonLabel }}</button>
-                <button
-                  v-for="act in aiActions"
-                  :key="act.id"
-                  class="card-action-btn card-action-ai"
-                  type="button"
-                  @click="emit('ai-action', { actionId: act.id, row })"
-                >{{ act.buttonLabel }}</button>
-                <button
-                  class="card-edit-btn"
-                  type="button"
-                  @click="emit('edit', row)"
-                >编辑</button>
-              </div>
+            <div class="card-title" :title="getTitle(row)">{{ getTitle(row) }}</div>
+            <!-- 操作组常显：卡片底部一行，不再 hover 才浮现 -->
+            <div class="card-actions" @click.stop>
+              <button
+                v-for="cap in customActions"
+                :key="cap.capabilityId"
+                class="card-action-btn"
+                type="button"
+                :title="cap.buttonLabel"
+                @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
+              >{{ cap.buttonLabel }}</button>
+              <button
+                v-for="act in aiActions"
+                :key="act.id"
+                class="card-action-btn card-action-ai"
+                type="button"
+                :title="act.buttonLabel"
+                @click="emit('ai-action', { actionId: act.id, row })"
+              >{{ act.buttonLabel }}</button>
+              <button
+                class="icon-btn card-edit-btn"
+                type="button"
+                title="编辑"
+                aria-label="编辑"
+                @click="emit('edit', row)"
+              >
+                <Pencil :size="13" />
+              </button>
             </div>
           </div>
         </div>
@@ -179,24 +185,38 @@ function getTitle(row: Record<string, any>): string {
   flex: 0 0 240px;
   display: flex;
   flex-direction: column;
-  background: var(--input-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-lg);
   max-height: 100%;
+  overflow: hidden;
 }
 
 .column-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-soft);
 }
 
 .column-title {
   font-size: var(--fs-base);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 分组计数：mono 数字与全局编号语言一致 */
+.count-tag {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
 }
 
 .column-body {
@@ -205,26 +225,17 @@ function getTitle(row: Record<string, any>): string {
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
-/* 卡片底座由全局 .card / .card-hover 提供，本地仅留内距与定位 */
+/* 卡片底座由全局 .card / .card-hover 提供，本地仅留内距与常显操作行 */
 .kanban-card {
   position: relative;
-  padding: 8px 10px;
+  padding: 10px 10px 6px;
   cursor: pointer;
 }
 
-/* 标题与操作同一行：操作位不再单独占一行，消除卡片底部空白 */
-.card-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .card-title {
-  flex: 1;
-  min-width: 0;
   font-size: var(--fs-base);
   color: var(--text);
   overflow: hidden;
@@ -233,41 +244,42 @@ function getTitle(row: Record<string, any>): string {
 }
 
 .card-actions {
-  flex-shrink: 0;
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
-  opacity: 0;
-  transition: opacity 0.15s;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
 }
 
-.kanban-card:hover .card-actions {
-  opacity: 1;
-}
-
-.card-action-btn,
-.card-edit-btn {
-  padding: 2px 6px;
-  background: none;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-xs);
-  color: var(--muted);
-  font-size: var(--fs-sm);
+.card-action-btn {
+  height: 24px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
   cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .card-action-btn:hover {
-  color: var(--warning);
-  border-color: var(--warning);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .card-action-ai:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
   color: var(--accent);
-  border-color: var(--accent);
 }
 
-.card-edit-btn:hover {
-  color: var(--accent);
-  border-color: var(--accent);
+.card-edit-btn {
+  width: 26px;
+  height: 26px;
 }
 </style>

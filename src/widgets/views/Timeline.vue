@@ -8,6 +8,7 @@
  * 每条记录显示为时间轴上的节点，含时间标签与标题
  */
 import { computed } from 'vue';
+import { Pencil } from 'lucide-vue-next';
 import type { FieldDef } from '../../aaa-runtime/types';
 
 const props = withDefaults(defineProps<{
@@ -104,14 +105,20 @@ function getDesc(row: Record<string, any>): string {
         </div>
 
         <div class="timeline-content">
-          <div class="content-time">{{ formatTime(row[timeField]) }}</div>
+          <div class="content-head">
+            <span class="content-time">{{ formatTime(row[timeField]) }}</span>
+            <button
+              class="icon-btn content-edit"
+              type="button"
+              title="编辑"
+              aria-label="编辑"
+              @click.stop="emit('edit', row)"
+            >
+              <Pencil :size="13" />
+            </button>
+          </div>
           <div class="content-title">{{ getTitle(row) }}</div>
           <div v-if="getDesc(row)" class="content-desc">{{ getDesc(row) }}</div>
-          <button
-            class="content-edit"
-            type="button"
-            @click.stop="emit('edit', row)"
-          >编辑</button>
         </div>
       </div>
     </div>
@@ -176,49 +183,40 @@ function getDesc(row: Record<string, any>): string {
   padding-bottom: 8px;
 }
 
+/* 时间行：时间在左、编辑钮常显在右 */
+.content-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+/* 时间标签：mono + 表格数字，与日志簿时刻轨同一套数字语言 */
 .content-time {
+  font-family: var(--mono);
   font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+
+.content-edit {
+  width: 24px;
+  height: 24px;
+  flex: none;
 }
 
 .content-title {
   font-size: var(--fs-md);
   font-weight: 500;
   color: var(--text);
-  transition: color 0.15s;
+  transition: color 0.12s;
 }
 
 .content-desc {
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-2);
   line-height: 1.5;
-}
-
-/* 编辑钮：定位在时间行右侧，默认隐藏，hover 条目才出现（不占文档流高度、不叠加噪音） */
-.content-edit {
-  position: absolute;
-  top: 0;
-  right: 0;
-  padding: 1px 8px;
-  background: var(--panel);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-xs);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.timeline-item:hover .content-edit,
-.content-edit:focus-visible {
-  opacity: 1;
-}
-
-.content-edit:hover {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 </style>

@@ -8,6 +8,7 @@
  * 卡片显示：封面图（首个 image 字段）+ 标题（首个 string 字段）+ 副标题
  */
 import { computed } from 'vue';
+import { Pencil, Trash2 } from 'lucide-vue-next';
 import type { FieldDef, CustomCapabilityBinding, AIActionDef } from '../../aaa-runtime/types';
 
 const props = withDefaults(defineProps<{
@@ -121,29 +122,47 @@ function getSubtitle(row: Record<string, any>): string {
           <img :src="getCover(row)" :alt="getTitle(row)" class="cover-img" />
         </div>
 
-        <!-- 操作区固定在卡片右上角覆盖显示，无封面时不占额外高度 -->
-        <div class="card-actions" @click.stop>
-          <button class="card-btn" type="button" @click="emit('edit', row)">编辑</button>
+        <div class="card-body">
+          <div class="card-title" :title="getTitle(row)">{{ getTitle(row) }}</div>
+          <div v-if="getSubtitle(row)" class="card-subtitle" :title="getSubtitle(row)">{{ getSubtitle(row) }}</div>
+        </div>
+
+        <!-- 操作组常显：放在卡片底座条，与成品架卡脚同语言 -->
+        <div class="card-foot" @click.stop>
+          <button
+            class="icon-btn foot-icon-btn"
+            type="button"
+            title="编辑"
+            aria-label="编辑"
+            @click="emit('edit', row)"
+          >
+            <Pencil :size="14" />
+          </button>
           <button
             v-for="cap in customActions"
             :key="cap.capabilityId"
-            class="card-btn card-btn-custom"
+            class="foot-chip"
             type="button"
+            :title="cap.buttonLabel"
             @click="emit('custom-action', { capabilityId: cap.capabilityId, row })"
           >{{ cap.buttonLabel }}</button>
           <button
             v-for="act in aiActions"
             :key="act.id"
-            class="card-btn card-btn-ai"
+            class="foot-chip foot-chip-ai"
             type="button"
+            :title="act.buttonLabel"
             @click="emit('ai-action', { actionId: act.id, row })"
           >{{ act.buttonLabel }}</button>
-          <button class="card-btn card-btn-danger" type="button" @click="emit('delete', row)">删除</button>
-        </div>
-
-        <div class="card-body">
-          <div class="card-title" :title="getTitle(row)">{{ getTitle(row) }}</div>
-          <div v-if="getSubtitle(row)" class="card-subtitle">{{ getSubtitle(row) }}</div>
+          <button
+            class="icon-btn danger foot-icon-btn foot-danger"
+            type="button"
+            title="删除"
+            aria-label="删除"
+            @click="emit('delete', row)"
+          >
+            <Trash2 :size="14" />
+          </button>
         </div>
       </div>
     </div>
@@ -161,19 +180,23 @@ function getSubtitle(row: Record<string, any>): string {
   gap: 16px;
 }
 
-/* 卡片底座由全局 .card / .card-hover 提供；本地仅留定位、圆角裁剪与布局 */
+/* 卡片底座由全局 .card / .card-hover 提供；本地只补圆角档位与纵向布局 */
 .gallery-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-lg);
   overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: border-color 0.12s;
 }
 
-/* 封面：仅有真实封面时才渲染（无封面由 v-if 直接省略，避免 140px 空块） */
+/* 封面：仅有真实封面时才渲染（无封面由 v-if 直接省略，避免空块） */
 .card-cover {
   width: 100%;
   height: 140px;
-  background: var(--input-bg);
+  flex: none;
+  background: var(--chip-bg);
   overflow: hidden;
 }
 
@@ -181,49 +204,13 @@ function getSubtitle(row: Record<string, any>): string {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-/* 操作区：绝对定位于卡片右上角，不占用文档流高度（卡片需 position:relative） */
-.card-actions {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.gallery-card:hover .card-actions {
-  opacity: 1;
-}
-
-.card-btn {
-  padding: 2px 8px;
-  background: rgba(0, 0, 0, 0.6);
-  border: none;
-  border-radius: var(--radius-sm);
-  color: #fff;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  backdrop-filter: blur(4px);
-}
-
-.card-btn:hover {
-  background: rgba(0, 0, 0, 0.8);
-}
-
-.card-btn-danger:hover {
-  background: var(--error);
-}
-
-.card-btn-ai:hover {
-  background: var(--accent);
-  color: var(--bg);
+  display: block;
 }
 
 .card-body {
-  padding: 8px 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px 8px;
 }
 
 .card-title {
@@ -238,9 +225,53 @@ function getSubtitle(row: Record<string, any>): string {
 .card-subtitle {
   margin-top: 2px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 卡片底座条：与成品架卡脚同语言（panel-2 底 + 弱分隔线） */
+.card-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+
+.foot-icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
+.foot-danger {
+  margin-left: auto;
+}
+
+.foot-chip {
+  height: 24px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s;
+}
+
+.foot-chip:hover {
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.foot-chip-ai:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--accent);
 }
 </style>

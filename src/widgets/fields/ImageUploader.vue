@@ -10,6 +10,7 @@
  * 大文件场景建议未来扩展为文件系统路径存储。
  */
 import { ref } from 'vue';
+import { Image as ImageIcon } from 'lucide-vue-next';
 import type { WidgetProps, WidgetEmits } from '../types';
 
 const props = withDefaults(defineProps<WidgetProps>(), {
@@ -92,7 +93,7 @@ function clearImage() {
       :disabled="disabled"
       @click="pickFile"
     >
-      <span class="upload-icon">📷</span>
+      <ImageIcon class="upload-icon" :size="20" :stroke-width="1.6" aria-hidden="true" />
       <span class="upload-text">点击上传图片</span>
     </button>
 
@@ -119,10 +120,10 @@ function clearImage() {
 .preview-img {
   max-width: 100%;
   max-height: 200px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   object-fit: contain;
-  background: var(--input-bg);
+  background: var(--chip-bg);
 }
 
 .preview-actions {
@@ -131,28 +132,31 @@ function clearImage() {
 }
 
 .img-btn {
-  padding: 4px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
+  height: 26px;
+  padding: 0 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
   font-size: var(--fs-sm);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .img-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .img-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .img-btn-danger:hover:not(:disabled) {
-  border-color: var(--error);
-  color: var(--error);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .upload-trigger {
@@ -163,12 +167,13 @@ function clearImage() {
   justify-content: center;
   gap: 6px;
   padding: 24px;
-  background: var(--input-bg);
-  border: 1px dashed var(--input-border);
-  border-radius: var(--radius-md);
-  color: var(--muted);
+  background: var(--chip-bg);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  font-family: inherit;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .upload-trigger:hover:not(:disabled) {
@@ -182,7 +187,7 @@ function clearImage() {
 }
 
 .upload-icon {
-  font-size: var(--fs-2xl);
+  flex: none;
 }
 
 .upload-text {
@@ -191,7 +196,7 @@ function clearImage() {
 
 .upload-error {
   margin-top: 6px;
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-sm);
 }
 </style>

@@ -39,21 +39,21 @@ function onInput(e: Event) {
 .widget-textarea {
   width: 100%;
   padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   font-family: inherit;
   resize: vertical;
   min-height: 80px;
-  transition: border-color 0.15s, background 0.15s;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .widget-textarea:focus {
-  outline: none;
   border-color: var(--accent);
-  background: var(--hover-bg);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .widget-textarea:disabled {
@@ -62,6 +62,6 @@ function onInput(e: Event) {
 }
 
 .widget-textarea::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 </style>

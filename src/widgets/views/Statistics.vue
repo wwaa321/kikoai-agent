@@ -128,9 +128,11 @@ const cards = computed(() => {
         v-for="(card, idx) in cards"
         :key="card.label + '-' + idx"
         class="stat-card card"
-        :class="{ 'stat-card-grouped': card.groupLabel }"
       >
-        <div class="stat-icon">{{ card.icon }}</div>
+        <!-- 聚合器符号放在全局点阵图标牌内：不再每卡一块实心强调色 -->
+        <span class="icon-plate stat-icon" aria-hidden="true">
+          <span class="stat-glyph">{{ card.icon }}</span>
+        </span>
         <div class="stat-body">
           <div class="stat-value">{{ formatValue(card.value) }}</div>
           <!-- 标签本身已含分组值与字段名，不再重复渲染 group/field 两行 -->
@@ -148,8 +150,8 @@ const cards = computed(() => {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 16px;
 }
 
 /* 卡片底座由全局 .card 提供，本地仅留内距与横向排布 */
@@ -157,26 +159,20 @@ const cards = computed(() => {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px;
+  padding: 14px 16px;
 }
 
-/* 分组卡片左侧加彩色边条区分 */
-.stat-card-grouped {
-  border-left: 3px solid var(--accent);
-}
-
+/* 聚合器铭牌：沿用全局点阵材质，尺寸收紧到 36px 以适配指标卡高度 */
 .stat-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 36px;
   height: 36px;
-  background: var(--accent);
-  color: var(--bg);
-  border-radius: var(--radius-md);
-  font-size: var(--fs-xl);
-  font-weight: 700;
-  flex-shrink: 0;
+}
+
+.stat-glyph {
+  font-family: var(--mono);
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  color: var(--text-2);
 }
 
 .stat-body {
@@ -184,9 +180,12 @@ const cards = computed(() => {
   min-width: 0;
 }
 
+/* 指标数字：等宽字体 + 表格数字，多卡横向对齐 */
 .stat-value {
+  font-family: var(--mono);
   font-size: var(--fs-2xl);
-  font-weight: 700;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   color: var(--text);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -195,7 +194,7 @@ const cards = computed(() => {
 .stat-label {
   margin-top: 2px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

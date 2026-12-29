@@ -10,6 +10,7 @@
  * 注意：base64 存储会增大数据库体积，仅适用于中小型文件。
  */
 import { ref, computed } from 'vue';
+import { FileText, Paperclip } from 'lucide-vue-next';
 import type { WidgetProps, WidgetEmits } from '../types';
 
 const props = withDefaults(defineProps<WidgetProps>(), {
@@ -109,7 +110,7 @@ function clearFile() {
 
     <!-- 已有文件 -->
     <div v-if="currentValue" class="file-card">
-      <span class="file-icon">📄</span>
+      <FileText class="file-icon" :size="18" :stroke-width="1.6" aria-hidden="true" />
       <div class="file-info">
         <span class="file-name" :title="currentValue.name">{{ currentValue.name }}</span>
         <span class="file-meta">{{ formatSize(currentValue.size) }}</span>
@@ -129,7 +130,7 @@ function clearFile() {
       :disabled="disabled"
       @click="pickFile"
     >
-      <span class="upload-icon">📎</span>
+      <Paperclip class="upload-icon" :size="16" :stroke-width="1.6" aria-hidden="true" />
       <span class="upload-text">点击上传文件</span>
     </button>
 
@@ -151,13 +152,14 @@ function clearFile() {
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
 }
 
 .file-icon {
-  font-size: var(--fs-2xl);
+  flex: none;
+  color: var(--text-2);
 }
 
 .file-info {
@@ -176,9 +178,12 @@ function clearFile() {
   white-space: nowrap;
 }
 
+/* 文件大小：mono + 表格数字，与全局尺寸/编号数字一致 */
 .file-meta {
-  font-size: var(--fs-sm);
-  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
 }
 
 .file-actions {
@@ -187,28 +192,31 @@ function clearFile() {
 }
 
 .file-btn {
-  padding: 4px 8px;
-  background: none;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
+  height: 24px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
   font-size: var(--fs-sm);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .file-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .file-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .file-btn-danger:hover:not(:disabled) {
-  border-color: var(--error);
-  color: var(--error);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .upload-trigger {
@@ -218,12 +226,13 @@ function clearFile() {
   justify-content: center;
   gap: 8px;
   padding: 16px;
-  background: var(--input-bg);
-  border: 1px dashed var(--input-border);
-  border-radius: var(--radius-md);
-  color: var(--muted);
+  background: var(--chip-bg);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  font-family: inherit;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .upload-trigger:hover:not(:disabled) {
@@ -237,7 +246,7 @@ function clearFile() {
 }
 
 .upload-icon {
-  font-size: var(--fs-xl);
+  flex: none;
 }
 
 .upload-text {
@@ -246,7 +255,7 @@ function clearFile() {
 
 .upload-error {
   margin-top: 6px;
-  color: var(--error);
+  color: var(--danger);
   font-size: var(--fs-sm);
 }
 </style>

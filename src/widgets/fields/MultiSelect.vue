@@ -7,6 +7,7 @@
  * 值为 string[]，通过 checkbox 列表选择，支持全选/清空
  */
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
 import type { WidgetProps, WidgetEmits } from '../types';
 
 const props = withDefaults(defineProps<WidgetProps>(), {
@@ -89,7 +90,7 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
       <span class="ms-text" :class="{ placeholder: selected.length === 0 }">
         {{ displayText }}
       </span>
-      <span class="ms-arrow" :class="{ open }">▾</span>
+      <ChevronDown class="ms-arrow" :class="{ open }" :size="14" :stroke-width="1.8" aria-hidden="true" />
     </button>
 
     <div v-if="open" class="ms-dropdown">
@@ -124,22 +125,25 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
 
 .ms-trigger {
   width: 100%;
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  padding: 0 10px 0 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: var(--fs-base);
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .ms-trigger:focus {
-  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .ms-trigger:disabled {
@@ -156,14 +160,14 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
 }
 
 .ms-text.placeholder {
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .ms-arrow {
   margin-left: 8px;
-  font-size: var(--fs-xs);
-  transition: transform 0.15s;
-  color: var(--muted);
+  flex: none;
+  color: var(--text-3);
+  transition: transform 0.12s;
 }
 
 .ms-arrow.open {
@@ -178,9 +182,9 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
   max-height: 240px;
   overflow-y: auto;
   background: var(--panel);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-2);
   z-index: var(--z-dropdown);
   padding: 4px 0;
 }
@@ -189,22 +193,26 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
   display: flex;
   gap: 8px;
   padding: 4px 12px 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border-soft);
   margin-bottom: 4px;
 }
 
 .ms-action-btn {
-  background: none;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
+  height: 24px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
   font-size: var(--fs-sm);
-  padding: 2px 8px;
+  padding: 0 8px;
   cursor: pointer;
+  transition: border-color 0.12s, color 0.12s;
 }
 
 .ms-action-btn:hover {
-  background: var(--hover-bg);
+  border-color: var(--text-3);
+  color: var(--text);
 }
 
 .ms-option {
@@ -213,12 +221,12 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
   gap: 8px;
   padding: 6px 12px;
   cursor: pointer;
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   color: var(--text);
 }
 
 .ms-option:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
 .ms-option input[type="checkbox"] {
@@ -228,7 +236,7 @@ watch(() => props.modelValue, () => {/* 触发 displayText 重算 */});
 .ms-empty {
   padding: 16px;
   text-align: center;
-  color: var(--muted);
+  color: var(--text-3);
   font-size: var(--fs-base);
 }
 </style>

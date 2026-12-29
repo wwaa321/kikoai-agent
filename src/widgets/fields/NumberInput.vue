@@ -42,21 +42,25 @@ function onInput(e: Event) {
 </template>
 
 <style scoped>
+/* 数值输入：等宽数字字体，避免多位数字输入时宽度抖动 */
 .widget-number-input {
   width: 100%;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
-  transition: border-color 0.15s, background 0.15s;
+  font-family: var(--mono);
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .widget-number-input:focus {
-  outline: none;
   border-color: var(--accent);
-  background: var(--hover-bg);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .widget-number-input:disabled {
@@ -65,6 +69,7 @@ function onInput(e: Event) {
 }
 
 .widget-number-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
+  font-family: var(--sans);
 }
 </style>

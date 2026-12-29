@@ -14,6 +14,7 @@
  * 加载上限 100 条，超出时显示提示；提供搜索框本地过滤已加载选项。
  */
 import { ref, computed, watch, onMounted } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
 import type { WidgetProps, WidgetEmits } from '../types';
 import type { AAAApp } from '../../aaa-runtime/types';
 
@@ -146,20 +147,22 @@ watch(targetAppId, () => loadOptions());
     />
 
     <!-- 单选模式 -->
-    <select
-      v-if="!isMultiple"
-      class="relation-select"
-      :value="modelValue ?? ''"
-      :disabled="disabled || loading"
-      @change="onChange"
-    >
-      <option value="">{{ placeholder ?? `请选择${field.label}` }}</option>
-      <option
-        v-for="opt in filteredOptions"
-        :key="opt.id"
-        :value="opt.id"
-      >{{ opt.label }}</option>
-    </select>
+    <div v-if="!isMultiple" class="relation-select-wrap">
+      <select
+        class="relation-select"
+        :value="modelValue ?? ''"
+        :disabled="disabled || loading"
+        @change="onChange"
+      >
+        <option value="">{{ placeholder ?? `请选择${field.label}` }}</option>
+        <option
+          v-for="opt in filteredOptions"
+          :key="opt.id"
+          :value="opt.id"
+        >{{ opt.label }}</option>
+      </select>
+      <ChevronDown class="relation-arrow" :size="14" :stroke-width="1.8" aria-hidden="true" />
+    </div>
 
     <!-- 多选模式：复选框列表 -->
     <div v-else class="relation-multi">
@@ -204,41 +207,48 @@ watch(targetAppId, () => loadOptions());
 
 .relation-search {
   width: 100%;
-  padding: 6px 10px;
+  height: 32px;
+  padding: 0 10px;
   margin-bottom: 8px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
+  font-family: inherit;
   font-size: var(--fs-base);
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .relation-search:focus {
-  outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
+}
+
+.relation-select-wrap {
+  position: relative;
+  width: 100%;
 }
 
 .relation-select {
   width: 100%;
-  padding: 8px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  height: 34px;
+  padding: 0 32px 0 12px;
+  background: var(--chip-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
   color: var(--text);
-  font-size: var(--fs-md);
+  font-family: inherit;
+  font-size: var(--fs-base);
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238b9097' d='M6 8L2 4h8z'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  padding-right: 32px;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .relation-select:focus {
-  outline: none;
   border-color: var(--accent);
-  background-color: var(--hover-bg);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .relation-select:disabled {
@@ -251,11 +261,20 @@ watch(targetAppId, () => loadOptions());
   color: var(--text);
 }
 
+.relation-arrow {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
 /* 多选列表 */
 .relation-multi {
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--chip-bg);
 }
 
 .multi-list {
@@ -269,27 +288,29 @@ watch(targetAppId, () => loadOptions());
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--r-sm);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.12s;
 }
 
 .multi-item:hover {
-  background: var(--hover-bg);
+  background: var(--hover);
 }
 
+/* 已选行：强调浅底，与全站选中态语言一致 */
 .multi-item.checked {
-  background: var(--hover-bg);
+  background: var(--accent-soft);
 }
 
 .multi-item input[type='checkbox'] {
   margin: 0;
   cursor: pointer;
+  accent-color: var(--accent);
 }
 
 .multi-label {
   flex: 1;
-  font-size: var(--fs-md);
+  font-size: var(--fs-base);
   color: var(--text);
   word-break: break-all;
 }
@@ -298,26 +319,26 @@ watch(targetAppId, () => loadOptions());
   padding: 12px;
   text-align: center;
   font-size: var(--fs-base);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .multi-count {
   padding: 6px 10px;
-  border-top: 1px solid var(--input-border);
+  border-top: 1px solid var(--border-soft);
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
   margin: 0;
 }
 
 .relation-hint {
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--muted);
+  color: var(--text-3);
 }
 
 .relation-error {
   margin-top: 4px;
   font-size: var(--fs-sm);
-  color: var(--error);
+  color: var(--danger);
 }
 </style>
