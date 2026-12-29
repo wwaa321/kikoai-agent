@@ -190,11 +190,8 @@ const toolbarActions = computed<ToolbarAction[]>(() => {
   if (cfg && cfg.actions && cfg.actions.length > 0) {
     return cfg.actions;
   }
-  // 默认按钮：仅列表视图有"新建"
-  if (isListView.value) {
-    return [{ id: 'create', label: '新建', icon: '+', variant: 'primary' as const }];
-  }
-  return [];
+  // 默认按钮：所有视图都提供「新建」，避免看板/画廊等视图缺少创建入口
+  return [{ id: 'create', label: '新建', icon: '+', variant: 'primary' as const }];
 });
 
 /** 工具栏按钮事件路由 */
@@ -356,6 +353,13 @@ const viewLoading = computed(() => {
   if (isListView.value) return loading.value;
   return allRowsLoading.value;
 });
+
+/** 切回列表视图（配置类空态的兜底出口） */
+function switchToListView() {
+  if (listView.value) {
+    currentViewId.value = listView.value.id;
+  }
+}
 
 /** 搜索 */
 function onSearch(keyword: string) {
@@ -561,8 +565,8 @@ watch(() => props.app, (newApp) => {
       </div>
     </div>
 
-    <!-- 搜索栏（仅列表视图显示） -->
-    <div v-if="isListView" class="view-toolbar">
+    <!-- 搜索栏（所有视图常显：搜索词同时作用于列表分页与非列表全量数据，避免隐藏过滤） -->
+    <div class="view-toolbar">
       <SearchBar
         v-model="searchKeyword"
         placeholder="搜索..."
@@ -582,9 +586,9 @@ watch(() => props.app, (newApp) => {
       >{{ view.name }}</button>
     </div>
 
-    <!-- 数据截断提示（非列表视图数据量超过 10000 条上限时显示） -->
+    <!-- 数据截断提示（非列表视图数据量超过加载上限时显示） -->
     <div v-if="isAllRowsTruncated" class="truncation-banner">
-      ⚠️ 数据量超过 {{ allRows.length }} 条上限，当前仅显示前 {{ allRows.length }} 条（共 {{ allRowsTotal }} 条），统计/分组结果可能不准确
+      当前数据较多，这里只加载了前 {{ allRows.length }} 条（共 {{ allRowsTotal }} 条），统计与分组结果可能不完整
     </div>
 
     <!-- 列表视图：SearchBar + Table + Pagination -->
@@ -599,6 +603,7 @@ watch(() => props.app, (newApp) => {
           :custom-actions="customActions"
           :ai-actions="aiActions"
           :virtual-scroll="virtualScrollEnabled"
+          @row-click="openEditForm"
           @edit="openEditForm"
           @delete="onDelete"
           @custom-action="({ capabilityId, row }) => executeCustomCapability(capabilityId, row)"
@@ -630,6 +635,7 @@ watch(() => props.app, (newApp) => {
         :subtitle-field="currentView?.subtitleField"
         :custom-actions="customActions"
         :ai-actions="aiActions"
+        @row-click="openEditForm"
         @edit="openEditForm"
         @delete="onDelete"
         @custom-action="({ capabilityId, row }) => executeCustomCapability(capabilityId, row)"
@@ -641,8 +647,9 @@ watch(() => props.app, (newApp) => {
     <div v-else-if="currentViewType === 'kanban'" class="view-content">
       <div v-if="!kanbanGroupField" class="empty-state">
         <div class="face">·︿·</div>
-        <div class="title">看板视图需要至少一个 enum 类型字段</div>
-        <div class="hint">请在应用中添加 enum 字段，或在视图配置中指定 kanbanColumnField</div>
+        <div class="title">看板视图还不能用</div>
+        <div class="hint">它需要一个单选（状态）字段来分列，可以让 KIKO 调整视图配置</div>
+        <button v-if="listView" class="empty-action" type="button" @click="switchToListView">切到列表视图</button>
       </div>
       <Kanban
         v-else
@@ -652,6 +659,7 @@ watch(() => props.app, (newApp) => {
         :loading="viewLoading"
         :custom-actions="customActions"
         :ai-actions="aiActions"
+        @row-click="openEditForm"
         @edit="openEditForm"
         @custom-action="({ capabilityId, row }) => executeCustomCapability(capabilityId, row)"
         @ai-action="({ actionId, row }) => executeAIAction(actionId, row)"
@@ -683,8 +691,9 @@ watch(() => props.app, (newApp) => {
     <div v-else-if="currentViewType === 'timeline'" class="view-content">
       <div v-if="!timelineConfig.timeField" class="empty-state">
         <div class="face">·︿·</div>
-        <div class="title">时间线视图需要至少一个 date 或 datetime 类型字段</div>
-        <div class="hint">请在应用中添加时间字段，或在视图配置中指定 timeField</div>
+        <div class="title">时间线视图还不能用</div>
+        <div class="hint">它需要一个日期或日期时间字段来排时间轴，可以让 KIKO 调整视图配置</div>
+        <button v-if="listView" class="empty-action" type="button" @click="switchToListView">切到列表视图</button>
       </div>
       <Timeline
         v-else
@@ -694,6 +703,7 @@ watch(() => props.app, (newApp) => {
         :title-field="timelineConfig.titleField"
         :desc-field="timelineConfig.descField"
         :loading="viewLoading"
+        @row-click="openEditForm"
         @edit="openEditForm"
       />
     </div>
@@ -732,6 +742,7 @@ watch(() => props.app, (newApp) => {
         <div class="modal-card modal-sm" ref="confirmModalRef" v-bind="confirmModalAttrs">
           <div class="modal-header">
             <h3>确认删除</h3>
+            <button class="modal-close" type="button" @click="onConfirmCancel">✕</button>
           </div>
           <div class="modal-body">{{ confirmMessage }}</div>
           <div class="modal-actions">
@@ -763,7 +774,7 @@ watch(() => props.app, (newApp) => {
       <div v-if="aiActionVisible" class="modal-overlay" @click.self="closeAIAction">
         <div class="modal-card ai-action-modal" ref="aiActionModalRef" v-bind="aiActionModalAttrs">
           <div class="modal-header">
-            <h3>✨ {{ aiActionTitle }}</h3>
+            <h3>{{ aiActionTitle }}</h3>
             <button class="modal-close" type="button" @click="closeAIAction">✕</button>
           </div>
           <div class="modal-body">
@@ -913,6 +924,27 @@ watch(() => props.app, (newApp) => {
   color: var(--text-2);
   text-align: center;
   padding: 32px;
+}
+
+/* 空态行动按钮：描边次级按钮，避免与页头主行动争抢实心强调色 */
+.empty-action {
+  margin-top: 4px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.empty-action:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: var(--text-3);
 }
 
 /* 顶部栏操作区 */
