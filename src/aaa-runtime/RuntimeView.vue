@@ -14,7 +14,7 @@
  */
 import { ref, computed, onMounted, watch, toRaw } from 'vue';
 import type { Component } from 'vue';
-import { AppWindow } from 'lucide-vue-next';
+import { AppWindow, ArrowLeft } from 'lucide-vue-next';
 import type { AAAApp, QueryOptions, ViewDef } from './types';
 import { widgetRegistry } from './widget-registry';
 import { resolveIcon } from '../toolbox/icon-resolver';
@@ -191,7 +191,7 @@ const toolbarActions = computed<ToolbarAction[]>(() => {
     return cfg.actions;
   }
   // 默认按钮：所有视图都提供「新建」，避免看板/画廊等视图缺少创建入口
-  return [{ id: 'create', label: '新建', icon: '+', variant: 'primary' as const }];
+  return [{ id: 'create', label: '新建', variant: 'primary' as const }];
 });
 
 /** 工具栏按钮事件路由 */
@@ -542,22 +542,30 @@ watch(() => props.app, (newApp) => {
 
 <template>
   <div class="runtime-view">
-    <!-- 顶部栏 -->
-    <div class="view-topbar">
-      <button class="back-btn" type="button" @click="emit('back')">← 返回</button>
-      <div class="view-brand">
-        <span class="app-icon">
+    <!-- 页头：复用全局 .page-topbar / .page-brand，返回改为 .icon-btn + 点阵图标牌 -->
+    <div class="page-topbar runtime-topbar">
+      <div class="topbar-left">
+        <button
+          class="icon-btn back-btn"
+          type="button"
+          title="返回我的应用"
+          aria-label="返回我的应用"
+          @click="emit('back')"
+        >
+          <ArrowLeft :size="16" :stroke-width="1.8" />
+        </button>
+        <span class="icon-plate runtime-app-icon" aria-hidden="true">
           <component
             :is="appIconComponent(app.icon)"
             v-if="appIconComponent(app.icon)"
-            :size="22"
+            :size="18"
             :stroke-width="1.75"
           />
           <template v-else>{{ appIconEmoji(app.icon) }}</template>
         </span>
-        <div class="brand-text">
-          <span class="brand-label">{{ app.schema.name }}</span>
-          <h2>{{ app.name }}</h2>
+        <div class="page-brand">
+          <span class="brand-label" :title="app.schema.name">{{ app.schema.name }}</span>
+          <h2 :title="app.name">{{ app.name }}</h2>
         </div>
       </div>
       <div class="topbar-actions">
@@ -565,25 +573,32 @@ watch(() => props.app, (newApp) => {
       </div>
     </div>
 
-    <!-- 搜索栏（所有视图常显：搜索词同时作用于列表分页与非列表全量数据，避免隐藏过滤） -->
-    <div class="view-toolbar">
-      <SearchBar
-        v-model="searchKeyword"
-        placeholder="搜索..."
-        @search="onSearch"
-      />
-    </div>
-
-    <!-- 视图切换标签 -->
-    <div v-if="app.layout.views.length > 1" class="view-tabs">
-      <button
-        v-for="view in app.layout.views"
-        :key="view.id"
-        class="view-tab"
-        :class="{ active: view.id === currentViewId }"
-        type="button"
-        @click="currentViewId = view.id"
-      >{{ view.name }}</button>
+    <!-- 控制行：视图切换（全局 .mode-toggle）+ 搜索栏（所有视图常显，搜索词同时作用于分页数据与全量数据） -->
+    <div class="view-controls">
+      <div
+        v-if="app.layout.views.length > 1"
+        class="mode-toggle view-tabs"
+        role="tablist"
+        aria-label="视图切换"
+      >
+        <button
+          v-for="view in app.layout.views"
+          :key="view.id"
+          class="view-tab"
+          :class="{ active: view.id === currentViewId }"
+          type="button"
+          role="tab"
+          :aria-selected="view.id === currentViewId"
+          @click="currentViewId = view.id"
+        >{{ view.name }}</button>
+      </div>
+      <div class="view-search">
+        <SearchBar
+          v-model="searchKeyword"
+          placeholder="搜索，回车确认"
+          @search="onSearch"
+        />
+      </div>
     </div>
 
     <!-- 数据截断提示（非列表视图数据量超过加载上限时显示） -->
@@ -804,103 +819,82 @@ watch(() => props.app, (newApp) => {
   padding-top: 38px;
 }
 
-/* 页头范式：20px 顶距 + 14px 底距 + 底部分隔线（与 MemoView/NoteVaultView 同规格） */
-.view-topbar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 20px 0 14px;
-  border-bottom: 1px solid var(--border);
+/* 页头：全局 .page-topbar 已提供 20/14 内距与底部分隔线，这里只补子元素间距 */
+.runtime-topbar {
   gap: 16px;
 }
 
-.back-btn {
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  color: var(--text);
-  padding: 6px 12px;
-  cursor: pointer;
-  font-size: var(--fs-base);
-  transition: background 0.15s;
-}
-
-.back-btn:hover {
-  background: var(--hover);
-}
-
-.view-brand {
+.topbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
   flex: 1;
 }
 
-.app-icon {
+.back-btn {
+  flex: none;
+}
+
+/* 页头图标牌：沿用全局点阵材质，尺寸收紧到 36px 以匹配标题区高度 */
+.runtime-app-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.topbar-left .page-brand {
+  min-width: 0;
+}
+
+/* 应用名过长时单行截断，完整名称通过 title 提示 */
+.topbar-left .brand-label,
+.topbar-left .page-brand h2 {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 控制行：视图切换在左、搜索在右；窄屏自动折行 */
+.view-controls {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  color: var(--text-2);
-  font-size: var(--fs-2xl);
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 0;
 }
 
-.brand-text {
-  display: flex;
-  flex-direction: column;
-}
-
-/* 页头标题：18px · 500 字重（页头范式定型值，与各列表页一致） */
-.view-brand h2 {
-  margin: 0;
-  font-size: var(--fs-xl);
-  font-weight: 500;
-  color: var(--text);
-}
-
-.view-toolbar {
-  flex-shrink: 0;
-  padding: 12px 0; /* 左右归零，横向留白统一由 App main-content 提供 */
-}
-
-/* 视图切换标签 */
+/* 视图切换：复用全局 .mode-toggle 底槽，仅按标签内容自适应宽度（不铺满整行） */
 .view-tabs {
-  flex-shrink: 0;
-  display: flex;
-  gap: 4px;
-  padding: 0;
-  border-bottom: 1px solid var(--border);
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.view-tabs button {
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 搜索框贴右：有无视图切换时位置保持一致，避免切换视图时跳动 */
+.view-search {
+  margin-left: auto;
+  min-width: 0;
 }
 
 /* 数据截断提示 banner */
 .truncation-banner {
   flex-shrink: 0;
-  padding: 8px 0;
-  background: var(--warn-bg, rgba(246, 168, 54, 0.12));
-  color: var(--warn-text);
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  background: var(--warn-bg);
+  color: var(--warn);
   font-size: var(--fs-sm);
   text-align: center;
-  border-bottom: 1px solid var(--warn-border, rgba(246, 168, 54, 0.3));
-}
-
-.view-tab {
-  padding: 8px 16px;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--text-2);
-  font-size: var(--fs-base);
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-
-.view-tab:hover {
-  color: var(--text);
-}
-
-.view-tab.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-  font-weight: 500;
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-sm);
 }
 
 .view-content {
@@ -952,6 +946,7 @@ watch(() => props.app, (newApp) => {
   display: flex;
   gap: 8px;
   align-items: center;
+  flex: none;
 }
 
 /* AI Action 结果展示弹窗：宽度覆盖全局 440px 基准（.modal-card 允许使用处覆盖宽高） */

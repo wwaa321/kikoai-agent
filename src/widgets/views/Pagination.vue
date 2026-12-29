@@ -129,13 +129,14 @@ function onSizeChange(e: Event) {
   justify-content: center;
   gap: 16px;
   padding: 12px 0;
-  font-size: var(--fs-base);
-  color: var(--muted);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
   flex-wrap: wrap;
 }
 
 .page-info {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .page-nav {
@@ -144,24 +145,35 @@ function onSizeChange(e: Event) {
   gap: 4px;
 }
 
+/* 页码与翻页钮：描边 + 面板底；数字走等宽字体保证多行对齐 */
 .page-btn,
 .page-num {
   min-width: 28px;
   height: 28px;
   padding: 0 6px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: var(--mono);
   font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 
 .page-btn:hover:not(:disabled),
 .page-num:hover:not(.ellipsis):not(.active) {
-  background: var(--hover-bg);
-  border-color: var(--accent);
+  background: var(--hover);
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.page-btn:focus-visible,
+.page-num:focus-visible,
+.size-selector:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.4);
+  outline-offset: 1px;
 }
 
 .page-btn:disabled,
@@ -170,19 +182,22 @@ function onSizeChange(e: Event) {
   cursor: default;
 }
 
+/* 当前页：强调浅底 + 描边，不再占用整屏唯一的实心强调色 */
 .page-num.active {
-  background: var(--accent);
-  color: var(--bg);
-  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.45);
   font-weight: 600;
 }
 
 .size-selector {
-  padding: 4px 8px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
+  height: 28px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-family: inherit;
   font-size: var(--fs-sm);
   cursor: pointer;
 }

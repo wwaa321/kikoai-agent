@@ -8,6 +8,7 @@
  * v-model 绑定搜索关键词；search 事件触发实际查询。
  */
 import { ref, watch } from 'vue';
+import { Search, X } from 'lucide-vue-next';
 
 const props = withDefaults(defineProps<{
   /** 搜索关键词（v-model） */
@@ -31,12 +32,6 @@ watch(() => props.modelValue, (val) => {
   keyword.value = val ?? '';
 });
 
-function onInput(e: Event) {
-  const target = e.target as HTMLInputElement;
-  keyword.value = target.value;
-  emit('update:modelValue', target.value);
-}
-
 function onSearch() {
   emit('search', keyword.value);
 }
@@ -57,7 +52,7 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <div class="widget-search-bar">
     <div class="search-input-wrap">
-      <span class="search-icon">🔍</span>
+      <Search class="search-icon" :size="12" :stroke-width="1.9" />
       <input
         class="search-input"
         type="text"
@@ -69,88 +64,84 @@ function onKeydown(e: KeyboardEvent) {
         v-if="keyword"
         class="clear-btn"
         type="button"
-        @click="onClear"
         title="清除"
-      >✕</button>
+        aria-label="清除搜索"
+        @click="onClear"
+      >
+        <X :size="12" :stroke-width="2" />
+      </button>
     </div>
-    <button class="search-btn" type="button" @click="onSearch">搜索</button>
   </div>
 </template>
 
 <style scoped>
+/* 紧凑搜索框：与 AppGallery 页头搜索框同规格（28px 高 / --r-sm / --panel 底） */
 .widget-search-bar {
   display: flex;
-  gap: 8px;
   align-items: center;
+  width: 240px;
+  max-width: 100%;
 }
 
 .search-input-wrap {
   position: relative;
   flex: 1;
+  min-width: 0;
 }
 
 .search-icon {
   position: absolute;
-  left: 10px;
+  left: 9px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: var(--fs-sm);
-  opacity: 0.6;
+  color: var(--text-3);
   pointer-events: none;
 }
 
 .search-input {
   width: 100%;
-  padding: 8px 32px 8px 30px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
+  height: 28px;
+  padding: 0 28px 0 27px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
   color: var(--text);
-  font-size: var(--fs-md);
-  transition: border-color 0.15s;
-}
-
-.search-input:focus {
+  font-family: inherit;
+  font-size: var(--fs-sm);
   outline: none;
-  border-color: var(--accent);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 
 .search-input::placeholder {
-  color: var(--muted);
+  color: var(--text-3);
+}
+
+.search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
 
 .clear-btn {
   position: absolute;
-  right: 8px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
-  background: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
-  color: var(--muted);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-3);
   cursor: pointer;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-sm);
+  transition: background 0.12s, color 0.12s;
 }
 
 .clear-btn:hover {
+  background: var(--hover);
   color: var(--text);
-  background: var(--hover-bg);
-}
-
-.search-btn {
-  padding: 8px 16px;
-  background: var(--accent);
-  color: var(--bg);
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--fs-md);
-  cursor: pointer;
-  transition: opacity 0.15s;
-  white-space: nowrap;
-}
-
-.search-btn:hover {
-  opacity: 0.9;
 }
 </style>

@@ -87,8 +87,8 @@ function onClick(action: ToolbarAction) {
   gap: 12px;
   padding: 10px 16px;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   flex-wrap: wrap;
 }
 
@@ -124,49 +124,65 @@ function onClick(action: ToolbarAction) {
   flex-wrap: wrap;
 }
 
+/* 次级按钮：与全局 .chip 同语言（28px 高 / 7px 圆角 / 面板底 + 主描边） */
 .toolbar-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-md);
-  color: var(--text);
-  font-size: var(--fs-base);
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-sm);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
 
 .toolbar-btn:hover:not(:disabled) {
-  background: var(--hover-bg);
+  border-color: var(--text-3);
+  color: var(--text);
+}
+
+.toolbar-btn:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.4);
+  outline-offset: 1px;
 }
 
 .toolbar-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
+/* 主行动：与全局 .btn-primary 同规格（本组件 scoped 优先级更高，需完整声明） */
 .btn-primary {
+  height: 30px;
+  padding: 0 13px;
   background: var(--accent);
-  color: var(--bg);
+  color: #fff;
   border-color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 1px 3px rgba(var(--accent-rgb), 0.3);
 }
 
-/* 覆盖 .toolbar-btn:hover 的 background，避免亮色主题下 hover-bg（接近白色）
-   与 color: var(--bg)（米白）混淆造成文字"消失"——参考 docs/design-system.md */
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent);
-  opacity: 0.9;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #fff;
 }
 
 .btn-danger {
-  border-color: var(--error);
-  color: var(--error);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: var(--error);
+  background: var(--danger);
+  border-color: var(--danger);
   color: #fff;
 }
 
